@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { CRITERIA_KEYS, OBJECTIVE_LABELS, INTERVENTION_LABELS, RESULT_OUTCOME_LABELS, AGENT_LABELS } from './domain'
 import type { IpcApiChannel } from './ipc'
 import { PROVIDER_IDS } from './providers'
-import { COFACTORS, METABOLIC_TARGET_CATEGORIES, PATHWAY_EVIDENCE, YIELD_KINDS } from './engineering'
+import { COFACTORS, MAX_PATHWAY_REACTIONS, METABOLIC_TARGET_CATEGORIES, PATHWAY_EVIDENCE, YIELD_KINDS } from './engineering'
 
 const text = z.string().max(100_000)
 const required = text.trim().min(1)
@@ -84,6 +84,12 @@ export const pathwayDraftSchema = z.object({
   { path: ['citations'], message: 'Provide a reference for a reported pathway' }
 )
 
+const reactionLabel = z.string().trim().min(1).max(160)
+const reactionSide = z.array(reactionLabel).min(1).max(12).transform((names) => [...new Set(names)])
+export const pathwayReactionsSchema = z.array(z.object({
+  name: reactionLabel, reactants: reactionSide, products: reactionSide, reversible: z.boolean()
+})).max(MAX_PATHWAY_REACTIONS)
+
 export const metabolicTargetSchema = z.object({
   name: required, category: z.enum(METABOLIC_TARGET_CATEGORIES),
   cofactors: z.array(z.enum(COFACTORS)).max(COFACTORS.length).optional(),
@@ -95,6 +101,7 @@ const engineeringDecisionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('set-host'), host: confirmedHostSchema }),
   z.object({ action: z.literal('select-host'), optionId: id }),
   z.object({ action: z.literal('add-pathway'), pathway: pathwayDraftSchema }),
+  z.object({ action: z.literal('set-pathway-reactions'), optionId: id, reactions: pathwayReactionsSchema }),
   z.object({ action: z.literal('select-pathway'), optionId: id }),
   z.object({ action: z.literal('clear-pathway') })
 ])

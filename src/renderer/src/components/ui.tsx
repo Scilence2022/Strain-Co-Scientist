@@ -1,5 +1,6 @@
 import type {
   CampaignStatus,
+  Citation,
   DesignStatus,
   EvidenceGrade,
   ResultOutcome,
@@ -132,5 +133,22 @@ export function Empty({
       {hint && <div style={{ maxWidth: 420 }}>{hint}</div>}
       {action && <div style={{ marginTop: 4 }}>{action}</div>}
     </div>
+  )
+}
+
+export function References({ citations }: { citations?: Citation[] }): JSX.Element | null {
+  if (!citations?.length) return null
+  return (
+    <details>
+      <summary>Supplied references ({citations.length})</summary>
+      <ul className="list-tight">
+        {citations.map((citation, index) => (
+          <li key={index}>
+            {citation.url ? <a href={citation.url} target="_blank" rel="noreferrer">{citation.title}</a> : citation.title}
+            {citation.note && <div className="hint">{citation.note}</div>}
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }

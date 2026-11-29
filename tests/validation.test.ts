@@ -41,6 +41,15 @@ describe('IPC input validation', () => {
     expect(ipcArguments.recordExperimentalResult.safeParse([{ ...input, replicates: 1.5 }]).success).toBe(false)
   })
 
+  it('requires both reaction sides and trims and deduplicates participant names', () => {
+    const reaction = { name: 'Conversion', reactants: [' A ', 'A'], products: ['B'], reversible: true }
+    const args = ipcArguments.updateEngineeringPlan
+    const decision = { action: 'set-pathway-reactions', optionId: 'route1', reactions: [reaction] }
+    expect(args.parse(['campaign1', decision])[1].reactions[0].reactants).toEqual(['A'])
+    expect(args.safeParse(['campaign1', { ...decision, reactions: [{ ...reaction, products: [' '] }] }]).success).toBe(false)
+    expect(args.safeParse(['campaign1', { ...decision, reactions: [] }]).success).toBe(true)
+  })
+
   it.each(['file:///etc/passwd', 'javascript:alert(1)', 'http://user:secret@localhost'])('rejects unsafe server URLs %s', (url) => {
     const settings = structuredClone(DEFAULT_SETTINGS)
     settings.mcp.deepResearch = { enabled: true, url }

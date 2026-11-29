@@ -1,20 +1,20 @@
 import { useState } from 'react'
-import type { Campaign, Citation, HostContext } from '@shared/domain'
+import type { Campaign, HostContext } from '@shared/domain'
 import {
-  availablePathways, effectiveHost, formatHost, PATHWAY_EVIDENCE, PATHWAY_EVIDENCE_LABELS,
-  pathwayLeaders, selectedHost, YIELD_KINDS,
-  type EngineeringDecision, type PathwayDraft, type PathwayOption, type PlanningStage
+  availablePathways, effectiveHost, formatHost, hostKey, PATHWAY_EVIDENCE, PATHWAY_EVIDENCE_LABELS,
+  selectedHost, YIELD_KINDS,
+  type EngineeringDecision, type PathwayDraft, type PlanningStage
 } from '@shared/engineering'
 import { HOST_PRESET_LIST, HOST_PRESETS } from '@shared/hosts'
 import { pathwayDraftSchema } from '@shared/validation'
 import { useStore } from '../store/useStore'
-import { Empty } from '../components/ui'
+import { Empty, References } from '../components/ui'
+import { PathwayExplorer } from './PathwayExplorer'
 
 export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.Element {
   const { snapshot, setView } = useStore()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [unvalidatedOnly, setUnvalidatedOnly] = useState(false)
   const campaign = snapshot?.campaign
   if (!campaign) return <div className="page"><Empty title="Choose a research project" /></div>
 
@@ -23,7 +23,6 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
   const hosts = campaign.engineering?.hosts ?? []
   const pathways = availablePathways(campaign)
   const pathwayId = campaign.engineering?.selectedPathwayId
-  const visiblePathways = unvalidatedOnly ? pathways.filter((p) => p.evidence === 'hypothetical') : pathways
   const editingDisabled = busy || campaign.status === 'running'
 
   const run = async (action: () => Promise<Campaign>): Promise<boolean> => {
@@ -121,15 +120,8 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
               </div>
             </div>
             {pathways.length > 0 ? (
-              <>
-                <label className="checkbox-row">
-                  <input type="checkbox" checked={unvalidatedOnly} onChange={(e) => setUnvalidatedOnly(e.target.checked)} />
-                  Show only unvalidated hypotheses
-                </label>
-                <p className="hint">Highlights compare available values on a shared basis. Reported evidence from model suggestions requires source review.</p>
-                <PathwayTable pathways={visiblePathways} selectedId={pathwayId} disabled={editingDisabled}
-                  onSelect={(optionId) => void decide({ action: 'select-pathway', optionId })} />
-              </>
+              <PathwayExplorer key={hostKey(host)} pathways={pathways} selectedId={pathwayId}
+                disabled={editingDisabled} saveError={error} onDecision={decide} />
             ) : (
               <Empty title="No pathways listed for this host" hint="Add a pathway or request model suggestions for this project." />
             )}
@@ -138,23 +130,6 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
         </>
       )}
     </div>
-  )
-}
-
-function References({ citations }: { citations?: Citation[] }): JSX.Element | null {
-  if (!citations?.length) return null
-  return (
-    <details>
-      <summary>Supplied references ({citations.length})</summary>
-      <ul className="list-tight">
-        {citations.map((c, index) => (
-          <li key={index}>
-            {c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.title}</a> : c.title}
-            {c.note && <div className="hint">{c.note}</div>}
-          </li>
-        ))}
-      </ul>
-    </details>
   )
 }
 
@@ -204,61 +179,6 @@ function HostEditor({ host, disabled, onSave }: {
       </form>
     </details>
   )
-}
-
-function PathwayTable({ pathways, selectedId, disabled, onSelect }: {
-  pathways: PathwayOption[]; selectedId?: string; disabled: boolean; onSelect: (id: string) => void
-}): JSX.Element {
-  const leaders = pathwayLeaders(pathways)
-  if (!pathways.length) return <Empty title="No unvalidated hypotheses in this list" />
-  return (
-    <div className="table-scroll" tabIndex={0} role="region" aria-label="Pathway comparison">
-      <table className="table pathway-table">
-        <thead><tr>
-          <th scope="col">Pathway and evidence</th>
-          <th scope="col">Time to first validation</th>
-          <th scope="col">Yield</th>
-          <th scope="col">Reaction steps</th>
-          <th scope="col">Selection</th>
-        </tr></thead>
-        <tbody>
-          {pathways.map((p) => (
-            <tr key={p.id} className={selectedId === p.id ? 'pathway-selected' : undefined}>
-              <th scope="row">
-                <h3>{p.title}</h3>
-                <div className="row wrap gap-sm">
-                  <span className={p.evidence === 'hypothetical' ? 'badge warn' : 'badge'}>{PATHWAY_EVIDENCE_LABELS[p.evidence]}</span>
-                  <span className="hint">{p.source === 'model' ? 'Model suggestion' : 'Scientist entry'}</span>
-                </div>
-                <p className="prose">{p.summary}</p>
-                <p className="hint">{p.limitations}</p>
-                <References citations={p.citations} />
-              </th>
-              <td><Metric value={p.timeToValidation && `${p.timeToValidation.days} days (estimated)`}
-                basis={p.timeToValidation?.basis} leader={leaders.time.has(p.id) ? 'Shortest estimate' : undefined} /></td>
-              <td><Metric value={p.yield && `${p.yield.value} ${p.yield.unit} (${p.yield.kind})`}
-                basis={p.yield?.basis} leader={leaders.yield.has(p.id) ? 'Highest comparable yield' : undefined} /></td>
-              <td><Metric value={p.steps && String(p.steps.count)} basis={p.steps?.basis}
-                leader={leaders.steps.has(p.id) ? 'Fewest steps' : undefined} /></td>
-              <td><button className={selectedId === p.id ? 'btn btn-sm' : 'btn btn-primary btn-sm'}
-                disabled={disabled || selectedId === p.id} onClick={() => onSelect(p.id)}>
-                {selectedId === p.id ? 'Selected' : 'Use pathway'}
-              </button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-function Metric({ value, basis, leader }: { value?: string; basis?: string; leader?: string }): JSX.Element {
-  if (!value) return <span className="hint">Unknown</span>
-  return <div className="col gap-sm">
-    <b>{value}</b>
-    <span className="hint">{basis}</span>
-    {leader && <span className="badge accent">{leader}</span>}
-  </div>
 }
 
 function PathwayEditor({ disabled, onSave }: {

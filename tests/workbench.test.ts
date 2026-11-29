@@ -11,7 +11,7 @@ import {
   resultsCsv
 } from '../src/shared/workbench'
 import { campaignInputSchema, ipcArguments } from '../src/shared/validation'
-import { pathwayLeaders, type PathwayOption } from '../src/shared/engineering'
+import { filterPathways, pathwayLeaders, type PathwayOption } from '../src/shared/engineering'
 import { suggestEngineeringOptions } from '../src/main/engine/EngineeringPlanning'
 import { goalContext, generationPrompt, resultsToText } from '../src/main/engine/prompts'
 
@@ -169,6 +169,14 @@ describe('engineering pathway comparison', () => {
     yield: { value: 0.5, unit: 'g/g', basis: 'glucose', kind: 'theoretical' },
     steps: { count: 2, basis: 'glucose to product, no transport' }
   }
+
+  it('filters by evidence and matches terms across pathway names, reactions and metabolites', () => {
+    const mapped = { ...b, evidence: 'unknown' as const,
+      reactions: [{ name: 'Conversion', reactants: ['Substrate A'], products: ['Intermediate'], reversible: false }] }
+    expect(filterPathways([a, mapped], '  ＲＯＵＴＥ conversion intermediate  ', '')).toEqual([mapped])
+    expect(filterPathways([a, mapped], 'intermediate', 'hypothetical')).toEqual([])
+    expect(filterPathways([a, mapped], '', 'hypothetical')).toEqual([a])
+  })
 
   it('highlights a different route for each comparable metric and handles unknown values', () => {
     const leaders = pathwayLeaders([a, b, { ...a, id: 'c', steps: undefined, yield: undefined, timeToValidation: undefined }])
