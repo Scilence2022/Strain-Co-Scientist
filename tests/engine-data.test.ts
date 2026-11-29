@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { snapshot, design } from './fixtures'
 import { evidenceGradeFor, type StrainDesign } from '../src/shared/domain'
-import { availablePathways } from '../src/shared/engineering'
+import { availablePathways, engineeringScope, type PathwayReaction } from '../src/shared/engineering'
 import { experimentBrief, resultsCsv } from '../src/shared/workbench'
 import type { EngineEvent, RecordResultInput } from '../src/shared/ipc'
 
@@ -107,6 +107,9 @@ describe('campaign data consistency', () => {
         hypothesis: 'Named causal assumption', readout: 'Compare matched controls', limitation: 'Possible batch effects' }]
     })
     expect(scoped.engineeringScope?.pathway?.id).toBe(pathway.id)
+    const reactions: PathwayReaction[] = [{ name: 'Conversion', reactants: ['A'], products: ['B'], reversible: false }]
+    await engine.updateEngineeringPlan(campaignId, { action: 'set-pathway-reactions', optionId: pathway.id, reactions })
+    expect(engineeringScope(engine.getSnapshot(campaignId)!.campaign)?.pathway).toEqual(pathway)
     const targetId = scoped.metabolicTargets![0].id
     const input: RecordResultInput = {
       campaignId, designId: scoped.id, targetId, metric: 'titer', outcome: 'confirmed',
@@ -127,12 +130,15 @@ describe('campaign data consistency', () => {
     await engine.updateEngineeringPlan(campaignId, { action: 'set-host', host: { preset: 'cglutamicum' } })
     await expect(engine.updateEngineeringPlan(campaignId, { action: 'select-pathway', optionId: pathway.id }))
       .rejects.toThrow('does not belong')
+    await expect(engine.updateEngineeringPlan(campaignId, { action: 'set-pathway-reactions', optionId: pathway.id, reactions: [] }))
+      .rejects.toThrow('does not belong')
     const saved = active.at(-1)!
     await engine.shutdown()
     const reloaded = saved.engine = new Engine(() => {}, saved.root)
     const reloadedSnapshot = reloaded.getSnapshot(campaignId)!
     expect(reloadedSnapshot.campaign.engineering?.selectedPathwayId).toBeUndefined()
-    expect(reloadedSnapshot.designs.find((entry) => entry.id === scoped.id)?.engineeringScope?.pathway?.id).toBe(pathway.id)
+    expect(reloadedSnapshot.campaign.engineering?.pathways[0].reactions).toEqual(reactions)
+    expect(reloadedSnapshot.designs.find((entry) => entry.id === scoped.id)?.engineeringScope?.pathway).toEqual(pathway)
     expect(reloadedSnapshot.results[0]).toMatchObject({ targetId, status: 'recorded' })
   })
 

@@ -46,7 +46,7 @@ export function decideEngineeringPlan(
       const host = effectiveHost(campaign)
       if (host.preset === 'agnostic') throw new Error('Choose a host before adding a pathway')
       const key = hostKey(host)
-      const duplicate = availablePathways(campaign).some(({ id, hostKey: storedHostKey, source, ...draft }) =>
+      const duplicate = availablePathways(campaign).some(({ id, hostKey: storedHostKey, source, reactions, ...draft }) =>
         source === 'scientist' && JSON.stringify(draft) === JSON.stringify(decision.pathway)
       )
       if (!duplicate) {
@@ -54,6 +54,14 @@ export function decideEngineeringPlan(
           ...decision.pathway, id: newId(), hostKey: key, source: 'scientist'
         }]
       }
+      break
+    }
+    case 'set-pathway-reactions': {
+      const option = availablePathways(campaign).find((p) => p.id === decision.optionId)
+      if (!option) throw new Error('Pathway option does not belong to the current host')
+      plan.pathways = plan.pathways.map((p) => p.id === option.id
+        ? { ...p, reactions: decision.reactions.length ? decision.reactions : undefined }
+        : p)
       break
     }
     case 'select-pathway':

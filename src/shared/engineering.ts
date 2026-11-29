@@ -20,6 +20,15 @@ export const PATHWAY_EVIDENCE_LABELS: Record<(typeof PATHWAY_EVIDENCE)[number], 
 
 export const YIELD_KINDS = ['theoretical', 'estimated', 'reported'] as const
 
+export const MAX_PATHWAY_REACTIONS = 40
+
+export interface PathwayReaction {
+  name: string
+  reactants: string[]
+  products: string[]
+  reversible: boolean
+}
+
 export interface PathwayDraft {
   title: string
   summary: string
@@ -35,6 +44,7 @@ export interface PathwayOption extends PathwayDraft {
   id: string
   hostKey: string
   source: HostOption['source']
+  reactions?: PathwayReaction[]
 }
 
 export interface EngineeringPlan {
@@ -47,7 +57,7 @@ export interface EngineeringPlan {
 export interface EngineeringScope {
   id: string
   host: HostContext
-  pathway?: PathwayOption
+  pathway?: Omit<PathwayOption, 'reactions'>
   labContext?: LabContext
 }
 
@@ -57,6 +67,7 @@ export type EngineeringDecision =
   | { action: 'set-host'; host: HostContext }
   | { action: 'select-host'; optionId: string }
   | { action: 'add-pathway'; pathway: PathwayDraft }
+  | { action: 'set-pathway-reactions'; optionId: string; reactions: PathwayReaction[] }
   | { action: 'select-pathway'; optionId: string }
   | { action: 'clear-pathway' }
 
@@ -118,6 +129,21 @@ export function availablePathways(campaign: Campaign): PathwayOption[] {
   return campaign.engineering?.pathways.filter((pathway) => pathway.hostKey === key) ?? []
 }
 
+export function filterPathways(pathways: PathwayOption[], query: string, evidence: PathwayDraft['evidence'] | ''): PathwayOption[] {
+  const normalize = (value: string) => value.normalize('NFKC').toLowerCase()
+  const terms = normalize(query).trim().split(/\s+/).filter(Boolean)
+  return pathways.filter((pathway) => {
+    if (evidence && pathway.evidence !== evidence) return false
+    if (!terms.length) return true
+    const fields = [
+      pathway.title, pathway.summary, pathway.limitations,
+      ...(pathway.citations ?? []).map((citation) => citation.title),
+      ...(pathway.reactions ?? []).flatMap(({ name, reactants, products }) => [name, ...reactants, ...products])
+    ].map(normalize)
+    return terms.every((term) => fields.some((field) => field.includes(term)))
+  })
+}
+
 export function engineeringScopeId(campaign: Campaign): string | undefined {
   return campaign.engineering?.selectedPathwayId ?? campaign.engineering?.selectedHostId
 }
@@ -125,7 +151,12 @@ export function engineeringScopeId(campaign: Campaign): string | undefined {
 export function engineeringScope(campaign: Campaign): EngineeringScope | undefined {
   const id = engineeringScopeId(campaign)
   if (!id) return undefined
-  const pathway = availablePathways(campaign).find((p) => p.id === campaign.engineering?.selectedPathwayId)
+  const selected = availablePathways(campaign).find((p) => p.id === campaign.engineering?.selectedPathwayId)
+  let pathway: EngineeringScope['pathway']
+  if (selected) {
+    const { reactions, ...metadata } = selected
+    pathway = metadata
+  }
   return structuredClone({ id, host: effectiveHost(campaign), pathway, labContext: campaign.labContext })
 }
 
