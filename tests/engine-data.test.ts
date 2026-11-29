@@ -49,7 +49,7 @@ describe('campaign data consistency', () => {
 
   it('preserves experiment traceability across a store reload and prevents shortlisting an unreviewed design', async () => {
     const { engine } = await setup('reviewing')
-    const input: RecordResultInput = { campaignId: 'campaign1', designId: 'a', outcome: 'inconclusive', observations: 'Assay variability', runLabel: 'Batch-12', strainLabel: 'Strain-03', conditions: 'Different carbon source' }
+    const input: RecordResultInput = { campaignId: 'campaign1', designId: 'a', outcome: 'inconclusive', observations: 'Assay variability', runLabel: 'Batch-12', strainLabel: 'Strain-03', controlStrain: 'Parent-01', assay: 'Method B', samplingPoint: 'Endpoint', conditions: 'Different carbon source' }
     const recorded = await engine.recordExperimentalResult(input)
     expect(recorded).toMatchObject(input)
     const saved = active[active.length - 1]

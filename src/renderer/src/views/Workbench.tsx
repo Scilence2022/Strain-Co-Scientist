@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { currentBatch } from '@shared/resultNotebook'
 import { LabReferenceEditor } from '../components/LabReferenceEditor'
 import { useStore } from '../store/useStore'
 import { compareDesigns } from '@shared/domain'
@@ -15,7 +16,7 @@ import { Empty, EvidenceBadge, CampaignStatusPill } from '../components/ui'
 import { ExportButton } from '../components/ExportButton'
 
 export function Workbench(): JSX.Element {
-  const { snapshot, settings, setView, openDesign } = useStore()
+  const { snapshot, settings, setView, openDesign, openExperiments } = useStore()
   const [editingReference, setEditingReference] = useState(false)
   if (!snapshot)
     return (
@@ -59,10 +60,9 @@ export function Workbench(): JSX.Element {
   const candidates = currentDesigns
     .filter((d) => d.status === 'active' || d.status === 'flagged')
     .sort(compareDesigns)
-  const shortlist = candidates.filter((d) => d.status === 'flagged')
-  const awaiting = shortlist.filter(
-    (d) => !results.some((r) => r.designId === d.id && r.status === 'recorded' && !r.targetId)
-  )
+  const queue = currentBatch(snapshot)
+  const shortlist = queue.map(({ design }) => design)
+  const pendingCount = queue.filter(({ whole }) => !whole).length
   const recorded = results.filter((r) => r.status === 'recorded')
   const tested = new Set(recorded.map((r) => r.designId)).size
   const supported = candidates.filter(
@@ -75,8 +75,8 @@ export function Workbench(): JSX.Element {
     ? { title: 'Choose a host for this goal', text: 'Compare candidate chassis or specify the organism and strain you already use.', action: 'Review hosts', view: 'hosts' as const }
     : !pathway && !candidates.length && campaign.status !== 'running'
       ? { title: 'Compare pathways in your host', text: 'Select a route to focus the target analysis on its likely production bottlenecks.', action: 'Review pathways', view: 'pathways' as const }
-      : awaiting.length
-        ? { title: `${awaiting.length} shortlisted design${awaiting.length === 1 ? '' : 's'} awaiting whole-design results`, text: 'Record the control, batch conditions and any target-specific observations.', action: 'Open experiments', view: 'experiments' as const }
+      : pendingCount
+        ? { title: `${pendingCount} shortlisted design${pendingCount === 1 ? '' : 's'} awaiting whole-design results`, text: 'Record the control, batch conditions and any target-specific observations.', action: 'Open experiments', view: 'experiments' as const }
         : recorded.length
           ? { title: 'Use measured results to refine the targets', text: 'Review support, refutation and unresolved observations, then resume or restart research.', action: 'Review feedback', view: 'experiments' as const }
           : candidates.length
@@ -104,7 +104,7 @@ export function Workbench(): JSX.Element {
           { label: 'Metabolic targets', value: `${candidates.length} designs · ${shortlist.length} shortlisted`, view: 'designs' },
           { label: 'Target feedback', value: `${tested} design${tested === 1 ? '' : 's'} with results · ${targetFeedback} target record${targetFeedback === 1 ? '' : 's'}`, view: 'experiments' }
         ] as const).map((step) => (
-          <button key={step.view} className="workflow-step" onClick={() => setView(step.view)}>
+          <button key={step.view} className="workflow-step" onClick={() => step.view === 'experiments' ? openExperiments('notebook') : setView(step.view)}>
             <div><b>{step.label}</b><small>{step.value}</small></div>
           </button>
         ))}
@@ -115,7 +115,7 @@ export function Workbench(): JSX.Element {
           <h2>{next.title}</h2>
           <p>{next.text}</p>
         </div>
-        <button className="btn btn-primary" onClick={() => setView(next.view)}>
+        <button className="btn btn-primary" onClick={() => next.view === 'experiments' ? openExperiments(pendingCount ? 'queue' : 'notebook') : setView(next.view)}>
           {next.action} →
         </button>
       </div>
@@ -224,8 +224,8 @@ export function Workbench(): JSX.Element {
               {recorded.length} active result records across {tested} designs, including {targetFeedback} target-specific records. Review controls,
               replicates and conditions before drawing conclusions.
             </p>
-            <button className="btn btn-sm" onClick={() => setView('experiments')}>
-              Record or review results →
+            <button className="btn btn-sm" onClick={() => openExperiments('notebook')}>
+              Open result notebook →
             </button>
           </section>
           <section className="card pad-lg">

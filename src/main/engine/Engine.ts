@@ -548,6 +548,9 @@ export class Engine {
       author: input.author?.trim() || 'Scientist',
       runLabel: input.runLabel,
       strainLabel: input.strainLabel,
+      controlStrain: input.controlStrain,
+      assay: input.assay,
+      samplingPoint: input.samplingPoint,
       conditions: input.conditions,
       status: 'recorded'
     }

@@ -11,6 +11,7 @@ import {
   resultsCsv
 } from '../src/shared/workbench'
 import { campaignInputSchema, ipcArguments } from '../src/shared/validation'
+import { ALL_RECORDS, controlChange, currentBatch, filterNotebook, notebookEntries } from '../src/shared/resultNotebook'
 import { filterPathways, pathwayLeaders, type PathwayOption } from '../src/shared/engineering'
 import { suggestEngineeringOptions } from '../src/main/engine/EngineeringPlanning'
 import { goalContext, generationPrompt, resultsToText } from '../src/main/engine/prompts'
@@ -226,5 +227,60 @@ describe('engineering pathway comparison', () => {
     expect(hasConflictingResults([support, { ...result('refuted'), targetId: 'two' }])).toBe(false)
     expect(hasConflictingResults([support, { ...result('refuted'), targetId: 'one' }])).toBe(true)
     expect(hasConflictingResults([support, result('refuted')])).toBe(false)
+  })
+})
+
+describe('experimental record review', () => {
+  it('prioritizes pending current designs and counts target-only or disputed evidence separately', () => {
+    const snap = snapshot()
+    const flagged = { ...design('tested'), status: 'flagged' as const }
+    snap.designs = [flagged, { ...flagged, id: 'pending' },
+      { ...flagged, id: 'past', engineeringScope: { id: 'past-plan', host: snap.campaign.host } }, design('unlisted')]
+    snap.results = [
+      { ...result('partial'), designId: 'tested' },
+      { ...result('confirmed'), designId: 'pending', targetId: 'target' },
+      { ...result('refuted', 'disputed'), designId: 'pending' }
+    ]
+    expect(currentBatch(snap).map(({ design, whole, targets }) => [design.id, whole, targets]))
+      .toEqual([['pending', 0, 1], ['tested', 1, 0]])
+  })
+
+  it('combines search, provenance and review filters and exports only the displayed records', () => {
+    const snap = snapshot()
+    snap.designs = [design()]
+    const quantitative = { ...result('partial'), runLabel: 'Batch-17', measuredValue: 0, baselineValue: 0,
+      controlStrain: 'Parent-A', assay: 'Method-2', samplingPoint: 'Endpoint' }
+    snap.results = [quantitative, { ...result('refuted', 'superseded'), targetId: 'other' }]
+    const entries = notebookEntries(snap)
+    const filtered = filterNotebook(entries, { ...ALL_RECORDS, search: '  ＢＡＴＣＨ parent-a METHOD-2  ',
+      plan: 'current', evidence: 'active', scope: 'design', outcome: 'partial', review: 'missing' })
+    expect(filtered.map((e) => e.result)).toEqual([quantitative])
+    expect(filtered[0].missingContext).toContain('Unit')
+    expect(filtered[0].missingContext).not.toContain('Control value')
+    expect(filterNotebook(entries, { ...ALL_RECORDS, review: 'conflict' })).toEqual([])
+    expect(filterNotebook(entries, { ...ALL_RECORDS, evidence: 'excluded', scope: 'target' })).toHaveLength(1)
+    expect(filterNotebook(entries, { ...ALL_RECORDS, plan: 'previous' })).toEqual([])
+    const csv = resultsCsv(snap, filtered.map((e) => e.result))
+    expect(csv.split('\r\n')).toHaveLength(2)
+    expect(csv).toContain('"Parent-A","Method-2","Endpoint","partial"')
+    expect(csv).not.toContain('superseded')
+    expect(ipcArguments.recordExperimentalResult.parse([quantitative])[0]).toMatchObject({
+      controlStrain: 'Parent-A', assay: 'Method-2', samplingPoint: 'Endpoint'
+    })
+  })
+
+  it('locates opposing active records only for the same design and hypothesis', () => {
+    const snap = snapshot()
+    snap.results = [result('confirmed'), result('refuted'), result('inconclusive'),
+      { ...result('partial'), targetId: 'target' }, { ...result('refuted'), id: 'another', designId: 'different' }]
+    const conflicts = filterNotebook(notebookEntries(snap), { ...ALL_RECORDS, review: 'conflict' })
+    expect(conflicts.map((e) => e.result.id).sort()).toEqual(['confirmed', 'refuted'])
+  })
+
+  it('keeps zero readings distinct from missing and undefined relative changes', () => {
+    expect(controlChange(0, 2)).toBe('-100%')
+    expect(controlChange(3, 0)).toBeUndefined()
+    expect(controlChange(undefined, 2)).toBeUndefined()
+    expect(controlChange(1.256, 1)).toBe('+25.6%')
   })
 })

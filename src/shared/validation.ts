@@ -125,7 +125,8 @@ const result = z.object({
   metric: z.enum(['titer', 'rate', 'yield', 'tolerance', 'other']).optional(),
   measuredValue: finite.optional(), baselineValue: finite.optional(),
   unit: text.optional(), replicates: integer(1, 1_000_000).optional(), observations: required, author: text.optional(),
-  runLabel: text.optional(), strainLabel: text.optional(), conditions: text.optional()
+  runLabel: text.optional(), strainLabel: text.optional(), conditions: text.optional(),
+  controlStrain: text.optional(), assay: text.optional(), samplingPoint: text.optional()
 })
 
 /** Validate every renderer request at the privileged-process boundary. */

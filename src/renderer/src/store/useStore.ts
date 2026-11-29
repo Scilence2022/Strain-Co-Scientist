@@ -21,7 +21,11 @@ export type ViewKey =
   | 'log'
   | 'settings'
 
+export type ExperimentSection = 'queue' | 'record' | 'notebook' | 'calibration'
+
 interface State {
+  experimentSection: ExperimentSection
+  openExperiments: (section: ExperimentSection) => void
   ready: boolean
   error: string | null
   loadingSnapshot: boolean
@@ -59,7 +63,7 @@ export function createAppStore(bridge: () => PreloadBridge) {
     const loadSnapshot = async (id: string | null, clear: boolean): Promise<void> => {
       const version = ++requestVersion
       pending = id ? { id, events: [] } : null
-      set({ selectedId: id, loadingSnapshot: !!id && (clear || !get().snapshot), error: null, ...(clear ? { snapshot: null, selectedDesignId: null } : {}) })
+      set({ selectedId: id, loadingSnapshot: !!id && (clear || !get().snapshot), error: null, ...(clear ? { snapshot: null, selectedDesignId: null, experimentSection: 'queue' as const } : {}) })
       if (!id) {
         set({ snapshot: null })
         return
@@ -87,6 +91,8 @@ export function createAppStore(bridge: () => PreloadBridge) {
       selectedId: null,
       snapshot: null,
       view: 'dashboard',
+      experimentSection: 'queue',
+      openExperiments: (experimentSection) => set({ view: 'experiments', experimentSection }),
       selectedDesignId: null,
 
       init: () => {
