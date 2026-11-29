@@ -692,7 +692,7 @@ export function DesignDrawer({
             <div className="detail-block" ref={resultFormRef}>
               <h3>Record a measured outcome</h3>
               <RecordResultForm
-                key={design.id}
+                key={JSON.stringify([design.id, recordTargetId])}
                 campaignId={design.campaignId}
                 designId={design.id}
                 initialTargetId={recordTargetId}

@@ -70,6 +70,9 @@ export interface RecordResultInput {
   author?: string
   runLabel?: string
   strainLabel?: string
+  controlStrain?: string
+  assay?: string
+  samplingPoint?: string
   conditions?: string
 }
 

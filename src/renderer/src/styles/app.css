@@ -1353,3 +1353,41 @@ input, select, textarea { font-size: 14px; }
   .provider-workspace { grid-template-columns: minmax(0, 1fr); }
   .provider-list { max-height: 240px; }
 }
+
+/* Experimental batch entry and retrospective review */
+.experiment-tabs { flex-wrap: wrap; }
+.experiment-tabs .tab { display: inline-flex; align-items: center; gap: 8px; }
+.experiment-tabs .tab span {
+  background: var(--bg-surface-2); border: 1px solid var(--border); border-radius: 12px;
+  font: 11px var(--font-mono); padding: 2px 6px;
+}
+.result-entry { border: 0; margin: 0; padding: 0; min-width: 0; }
+.result-entry .field { margin: 0; }
+.entry-section { border-top: 1px solid var(--border); padding-top: 18px; margin: 8px 0 0; font-size: 15px; }
+.notebook { min-width: 0; container-type: inline-size; }
+.notebook-filters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.notebook-filters .field { margin: 0; color: var(--text-muted); font-size: var(--fs-sm); }
+.notebook-search { grid-column: 1 / -1; }
+.notebook-summary { padding: 18px 0 12px; font-size: var(--fs-sm); }
+.notebook-ledger { min-width: 595px; }
+.notebook-ledger td { vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
+.notebook-ledger td:first-child { width: 1%; }
+.notebook-ledger input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent-strong); }
+.notebook-ledger small, .notebook-design { display: block; margin-top: 5px; }
+.notebook-ledger small { color: var(--text-muted); }
+.notebook-design { text-align: left; overflow-wrap: anywhere; }
+.notebook-ledger .context-note, .context-review small { color: var(--warn); }
+.notebook-pair { border: 1px solid var(--border-strong); border-radius: var(--r-lg); padding: 12px; margin-bottom: 16px; }
+.notebook-comparison { table-layout: fixed; }
+.notebook-comparison caption { text-align: left; padding: 0 0 12px; }
+.notebook-comparison :is(th, td) { white-space: pre-wrap; overflow-wrap: anywhere; vertical-align: top; }
+.notebook-comparison th:first-child { width: 25%; }
+.notebook-comparison tbody th { text-transform: none; font-weight: 500; }
+.context-review small { display: block; font-size: var(--fs-xs); }
+.notebook-comparison tbody th { position: static; }
+@container (max-width: 790px) {
+  .notebook-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 520px) {
+  .notebook-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

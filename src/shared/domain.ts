@@ -487,6 +487,9 @@ export interface ExperimentalResult {
   /** Traceability and comparability of the measured batch. */
   runLabel?: string
   strainLabel?: string
+  controlStrain?: string
+  assay?: string
+  samplingPoint?: string
   conditions?: string
   /**
    * An expert can dispute a result; `disputed`/`superseded` results drop out of

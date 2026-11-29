@@ -237,22 +237,24 @@ scientific conclusions.
 
 ### 4. Plan a batch and record results
 
-**Experiments & results** starts with the lab shortlist and highlights candidates
-awaiting an active result. Choose **Record result** on a candidate, or select any
-tested design in the recording form, including unsuccessful experiments.
+In **Experiments & results**, the **Batch queue** shows shortlisted designs in the
+current plan. Designs awaiting a whole-design result appear first. The queue
+counts active whole-design records and target-specific observations separately.
 
-There is no preselected successful outcome. The scientist explicitly records
-confirmed, partial, refuted, inconclusive or build-failed. Add the experiment /
-batch ID, tested strain ID, measured engineered and control values in a shared
-unit, biological replicate count, actual conditions and observations. A paired
-control value is entered explicitly rather than copied from the project's
-historical baseline. Qualitative observations may omit both numerical values.
-Failed saves preserve the form for retry.
+Choose **Record result** on a candidate, or select a tested design from any plan.
+Record the batch, tested strain, actual control strain, assay and sampling point.
+Enter the measured and control values in the same unit, then add replicates,
+conditions and your interpretation. Qualitative observations and failed builds
+can omit both values. Drafts stay available for the same design and entry point
+while the app window is open.
 
-Observed percentage changes are signed, without assuming an increase is always
-desirable. A zero baseline is retained but has no relative percentage. Conflicting
-active conclusions are highlighted. **Exclude from evidence** disputes a result;
-restore it when resolved. Excluded records remain visible and in exports.
+Open **Result notebook** to search by batch, strain, assay or observation. Use
+**Needs review** to find quantitative records with missing context or opposing
+active conclusions about the same design and target. Select two records and
+choose **Compare batches** to review their controls and conditions side by side.
+Each percentage uses that record's own control. A zero control is retained and
+its relative change is undefined. Expand **Details** to exclude a record from
+evidence or restore it.
 
 A result can address the whole design or an individual target hypothesis.
 Whole-design results update the evidence grade and, for comparable phenotypes,
@@ -269,10 +271,10 @@ mechanism, predictions, DBTL plan, evidence gaps, reviews, result history and
 supplied reference notes. Missing information is labelled rather than filled in
 with a generated protocol.
 
-Export **CSV result records** from Experiments & results for lab notebooks and
-further analysis. Exports preserve batch/strain identity, measurement/control
-values, units, replicates, actual conditions, observations, design host and
-pathway, and the result scope.
+The CSV export in **Result notebook** contains the records matching the current
+filters. Clear the filters for the full project history, including excluded
+records. Each row includes its record ID, design and scope, batch, tested and
+control strains, measurements, method, sampling point and observations.
 
 Use **Scientist input** to refine the goal, contribute a design or provide an
 expert review. The **Engineering roadmap** synthesizes the research; **Research

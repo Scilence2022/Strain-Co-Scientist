@@ -152,7 +152,7 @@ export function experimentBrief(snapshot: CampaignSnapshot, designs: StrainDesig
       ...(results.length
         ? results.map(
             (r) =>
-              `- [${r.status}] ${RESULT_OUTCOME_LABELS[r.outcome]} · ${resultScopeLabel(r, d)}; ${r.metric ?? 'metric unspecified'}; measured ${r.measuredValue ?? '—'} vs reference ${r.baselineValue ?? '—'} ${r.unit ?? ''}; n=${r.replicates ?? 'unspecified'}; run=${r.runLabel ?? 'unspecified'}; strain=${r.strainLabel ?? 'unspecified'}; conditions=${r.conditions ?? 'unspecified'}. ${r.observations}`
+              `- [${r.status}] ${RESULT_OUTCOME_LABELS[r.outcome]} · ${resultScopeLabel(r, d)}; ${r.metric ?? 'metric unspecified'}; measured ${r.measuredValue ?? '—'} vs reference ${r.baselineValue ?? '—'} ${r.unit ?? ''}; n=${r.replicates ?? 'unspecified'}; run=${r.runLabel ?? 'unspecified'}; strain=${r.strainLabel ?? 'unspecified'}; control strain=${r.controlStrain ?? 'unspecified'}; assay=${r.assay ?? 'unspecified'}; sampling point=${r.samplingPoint ?? 'unspecified'}; conditions=${r.conditions ?? 'unspecified'}. ${r.observations}`
           )
         : ['No measurements recorded.']),
       '',
@@ -166,7 +166,7 @@ export function experimentBrief(snapshot: CampaignSnapshot, designs: StrainDesig
   return lines.join('\n')
 }
 
-export function resultsCsv(snapshot: CampaignSnapshot): string {
+export function resultsCsv(snapshot: CampaignSnapshot, records = snapshot.results): string {
   const cell = (value: unknown): string => {
     const raw = String(value ?? '')
     // Keep free text inert when opened in spreadsheet applications.
@@ -193,10 +193,14 @@ export function resultsCsv(snapshot: CampaignSnapshot): string {
     'Design host',
     'Pathway',
     'Target ID',
-    'Result scope'
+    'Result scope',
+    'Control strain',
+    'Assay',
+    'Sampling point',
+    'Record ID'
   ]
   const designs = new Map(snapshot.designs.map((d) => [d.id, d]))
-  const rows = snapshot.results.map((r) => {
+  const rows = records.map((r) => {
     const design = designs.get(r.designId)
     return [
       snapshot.campaign.title,
@@ -218,7 +222,11 @@ export function resultsCsv(snapshot: CampaignSnapshot): string {
       design?.chassis,
       design?.engineeringScope?.pathway?.title,
       r.targetId,
-      resultScopeLabel(r, design)
+      resultScopeLabel(r, design),
+      r.controlStrain,
+      r.assay,
+      r.samplingPoint,
+      r.id
     ]
   })
   return [header, ...rows].map((row) => row.map(cell).join(',')).join('\r\n')
