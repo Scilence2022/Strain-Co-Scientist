@@ -9,6 +9,7 @@ import { HOST_PRESET_LIST, HOST_PRESETS } from '@shared/hosts'
 import { pathwayDraftSchema } from '@shared/validation'
 import { useStore } from '../store/useStore'
 import { Empty, References } from '../components/ui'
+import { MetabolicReference } from './MetabolicReference'
 import { PathwayExplorer } from './PathwayExplorer'
 
 export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.Element {
@@ -16,7 +17,12 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const campaign = snapshot?.campaign
-  if (!campaign) return <div className="page"><Empty title="Choose a research project" /></div>
+  if (!campaign) return (
+    <div className="page col gap-lg">
+      {stage === 'pathways' && <MetabolicReference />}
+      <Empty title="Choose a research project" />
+    </div>
+  )
 
   const host = effectiveHost(campaign)
   const hostOption = selectedHost(campaign)
@@ -129,6 +135,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
           <PathwayEditor key={formatHost(host)} disabled={editingDisabled} onSave={decide} />
         </>
       )}
+      {stage === 'pathways' && <MetabolicReference />}
     </div>
   )
 }

@@ -138,6 +138,7 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   updateTournamentConfig: z.tuple([id, tournamentConfigSchema]),
   suggestEngineeringOptions: z.tuple([id, z.enum(['hosts', 'pathways'])]),
   updateEngineeringPlan: z.tuple([id, engineeringDecisionSchema]),
+  lookupMetabolicReference: z.tuple([z.string().trim().min(1).max(32)]),
   startCampaign: z.tuple([id]), pauseCampaign: z.tuple([id]), resumeCampaign: z.tuple([id]), stopCampaign: z.tuple([id]), reopenCampaign: z.tuple([id]),
   updateLabContext: z.tuple([id, labContextSchema]),
   regenerateOverview: z.tuple([id]), refineGoal: z.tuple([id, required]), flagDesign: z.tuple([id, z.boolean()]),
