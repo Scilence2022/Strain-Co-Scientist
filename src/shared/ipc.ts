@@ -1,4 +1,5 @@
 import type { EngineeringDecision, MetabolicTargetDraft, PlanningStage } from './engineering'
+import type { MetabolicReference } from './metabolicReference'
 /**
  * IPC contract shared between the Electron main process and the renderer.
  *
@@ -163,6 +164,7 @@ export interface IpcApi {
 
   suggestEngineeringOptions(campaignId: string, stage: PlanningStage): Promise<Campaign>
   updateEngineeringPlan(campaignId: string, decision: EngineeringDecision): Promise<Campaign>
+  lookupMetabolicReference(id: string): Promise<MetabolicReference>
 
   // Engine control
   startCampaign(campaignId: string): Promise<void>

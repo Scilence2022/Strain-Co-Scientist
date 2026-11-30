@@ -109,6 +109,19 @@ In **Settings → Grounding**, connect either or both servers (with a
 When a server is unreachable, the corresponding agent step degrades gracefully
 (the design is annotated rather than failing).
 
+### Metabolic database lookup
+
+Open **Metabolic pathways → Metabolic database lookup** to retrieve representative
+KEGG reactions for glycolysis (`map00010`) and the citrate cycle (`map00020`).
+The table shows reaction IDs, equations and EC numbers alongside an interactive
+network. Enter a reaction ID from either network to inspect it on its own, or
+enter an EC number from the table to retrieve its accepted name and catalytic
+activity from ExPASy ENZYME.
+
+Lookup is read-only and available independently of project and host selection.
+It requires an internet connection. KEGG's REST API is available for academic
+use by academic users under its [API terms](https://www.kegg.jp/kegg/rest/).
+
 ## Running
 
 ```bash

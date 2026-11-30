@@ -4,6 +4,7 @@ import type { ExportFileInput, ExportFileResult, IpcApiChannel } from '@shared/i
 import type { Engine } from '../engine/Engine'
 import { ipcArguments } from '@shared/validation'
 import type { IpcMainInvokeEvent } from 'electron'
+import { lookupMetabolicReference } from '../reference/metabolicReference'
 
 /** Show a native save dialog and write the supplied contents to disk. */
 async function exportFile(input: ExportFileInput): Promise<ExportFileResult> {
@@ -49,6 +50,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
 
     suggestEngineeringOptions: (id, stage) => engine.suggestEngineeringOptions(id, stage),
     updateEngineeringPlan: (id, decision) => engine.updateEngineeringPlan(id, decision),
+    lookupMetabolicReference,
 
     startCampaign: (id) => engine.startCampaign(id),
     pauseCampaign: (id) => engine.pauseCampaign(id),
