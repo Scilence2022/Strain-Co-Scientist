@@ -25,10 +25,12 @@
     "@anthropic-ai/sdk": "^0.39.0",
     "@modelcontextprotocol/sdk": "^1.10.0",
     "d3-force": "^3.0.0",
+    "n3": "2.13.12",
     "zod": "^3.24.1"
   },
   "devDependencies": {
     "@types/d3-force": "^3.0.10",
+    "@types/n3": "1.26.6",
     "@types/node": "^20.17.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { engineeringScope, inEngineeringScope, METABOLIC_TARGET_CATEGORIES, METABOLIC_TARGET_LABELS, PATHWAY_EVIDENCE_LABELS } from '@shared/engineering'
 import { useStore } from '../store/useStore'
 import {
@@ -29,6 +29,8 @@ import {
   hasConflictingResults,
   predictionLabel
 } from '@shared/workbench'
+
+const RelatedEvidence = lazy(() => import('../components/RelatedEvidence'))
 
 type Filter = 'active' | 'all' | 'flagged' | 'rejected'
 
@@ -596,6 +598,9 @@ export function DesignDrawer({
               )}
               <ResultsList results={results} design={design} onChanged={refreshSnapshot} />
             </div>
+            <Suspense fallback={<p className="hint">Loading related evidence…</p>}>
+              <RelatedEvidence snapshot={snapshot} designId={design.id} />
+            </Suspense>
             <div className="detail-block">
               <h3>References supplied with the proposal ({design.citations.length})</h3>
               <p className="hint">
