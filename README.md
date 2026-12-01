@@ -243,6 +243,13 @@ Open a design from the workbench, strategies, experiment queue, roadmap or map:
 - **Plan & record results** — proposed DBTL steps, construct suggestions and
   direct result entry. Model-generated sequences are labelled as suggestions.
 
+Under **Evidence & reviews**, **Related designs & evidence** uses a local
+[N3.js](https://github.com/rdfjs/N3.js) graph to find parent and derived designs,
+shared source URLs, and matching target names within the project. Open a design
+or expand its experimental records to inspect the original scope, conditions
+and status. Matching names require identity review. Design and result updates
+refresh the graph from the project snapshot.
+
 A citation is a reference to inspect, not proof of validation. Elo is an AI
 comparison score, not a success probability. Evidence labels summarize recorded
 conclusions; inspect controls, replicates and culture conditions before drawing

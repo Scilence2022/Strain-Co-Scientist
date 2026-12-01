@@ -402,11 +402,13 @@ export function RecordResultForm({
 export function ResultsList({
   results,
   design,
-  onChanged
+  onChanged,
+  readOnly = false
 }: {
   results: ExperimentalResult[]
   design?: StrainDesign
   onChanged?: () => void
+  readOnly?: boolean
 }): JSX.Element {
   if (results.length === 0) return <span className="faint">No results recorded yet.</span>
   return (
@@ -444,7 +446,7 @@ export function ResultsList({
                 <span className="faint" style={{ fontSize: 'var(--fs-xs)' }}>
                   {r.author} · {timeAgo(r.createdAt)}
                 </span>
-                <button
+                {!readOnly && <button
                   className="btn btn-sm btn-ghost"
                   onClick={async () => {
                     await window.api.disputeResult(r.campaignId, r.id, !disputed)
@@ -452,7 +454,7 @@ export function ResultsList({
                   }}
                 >
                   {disputed ? 'Restore to evidence' : 'Exclude from evidence'}
-                </button>
+                </button>}
               </div>
               <div className="muted prose">{r.observations}</div>
               {(r.runLabel || r.strainLabel) && (
