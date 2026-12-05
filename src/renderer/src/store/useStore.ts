@@ -4,6 +4,7 @@ import type {
   Campaign,
   CampaignSnapshot
 } from '@shared/domain'
+import type { PlanningStage } from '@shared/engineering'
 import type { EngineEvent, PreloadBridge } from '@shared/ipc'
 import type { MetabolicReference } from '@shared/metabolicReference'
 
@@ -35,6 +36,10 @@ type WorkspaceTaskState =
   | (WorkspaceTask & { status: 'failed'; message: string })
 
 export const REFERENCE_TASK = 'reference'
+export type PlanningSuggestion =
+  | { status: 'running'; startedAt: number }
+  | { status: 'complete'; addedIds: string[] }
+  | { status: 'failed'; message: string }
 
 interface State {
   experimentSection: ExperimentSection
@@ -50,6 +55,7 @@ interface State {
   selectedDesignId: string | null
   workspaceTasks: ReadonlyMap<string, WorkspaceTaskState>
   referenceLookup: { query: string; result?: MetabolicReference }
+  planningSuggestions: Record<string, Partial<Record<PlanningStage, PlanningSuggestion>> | undefined>
 
   init: () => Promise<void>
   dispose: () => void
@@ -61,6 +67,7 @@ interface State {
   refreshSnapshot: () => Promise<void>
   setSettings: (s: AppSettings) => void
   openDesign: (id: string | null) => void
+  suggestOptions: (id: string, stage: PlanningStage) => Promise<void>
   applyEvent: (e: EngineEvent) => void
   runWorkspaceTask: (key: string, task: WorkspaceTask, action: () => Promise<unknown>) => Promise<boolean>
   setReferenceQuery: (query: string) => void
@@ -78,6 +85,11 @@ export function createAppStore(bridge: () => PreloadBridge) {
   let starting: EngineEvent[] | null = null
 
   return create<State>((set, get) => {
+    const setSuggestion = (id: string, stage: PlanningStage, suggestion: PlanningSuggestion) =>
+      set(({ planningSuggestions }) => ({
+        planningSuggestions: { ...planningSuggestions, [id]: { ...planningSuggestions[id], [stage]: suggestion } }
+      }))
+
     const loadSnapshot = async (id: string | null, clear: boolean): Promise<void> => {
       const version = ++requestVersion
       pending = id ? { id, events: [] } : null
@@ -148,6 +160,7 @@ export function createAppStore(bridge: () => PreloadBridge) {
           set({ referenceLookup: { query, result } })
         }
       ),
+      planningSuggestions: {},
 
       init: () => {
         if (initialization) return initialization
@@ -197,6 +210,22 @@ export function createAppStore(bridge: () => PreloadBridge) {
       },
       setSettings: (settings) => set({ settings }),
       openDesign: (selectedDesignId) => set({ selectedDesignId }),
+      suggestOptions: async (id, stage) => {
+        const { campaigns, planningSuggestions, snapshot } = get()
+        const campaign = snapshot?.campaign.id === id ? snapshot.campaign : campaigns.find((item) => item.id === id)
+        if (!campaign || campaign.status === 'running' ||
+          Object.values(planningSuggestions[id] ?? {}).some((suggestion) => suggestion.status === 'running')) return
+
+        const existingIds = new Set(campaign.engineering?.[stage].map((option) => option.id))
+        setSuggestion(id, stage, { status: 'running', startedAt: Date.now() })
+        try {
+          const updated = await bridge().suggestEngineeringOptions(id, stage)
+          const addedIds = (updated.engineering?.[stage] ?? []).map((option) => option.id).filter((id) => !existingIds.has(id))
+          setSuggestion(id, stage, { status: 'complete', addedIds })
+        } catch (err) {
+          setSuggestion(id, stage, { status: 'failed', message: messageOf(err) })
+        }
+      },
 
       applyEvent: (event) => {
         if (starting) {

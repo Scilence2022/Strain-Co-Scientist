@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { HostContext } from '@shared/domain'
 import {
   availablePathways, effectiveHost, formatHost, hostKey, PATHWAY_EVIDENCE, PATHWAY_EVIDENCE_LABELS,
@@ -7,13 +7,15 @@ import {
 } from '@shared/engineering'
 import { HOST_PRESET_LIST, HOST_PRESETS } from '@shared/hosts'
 import { pathwayDraftSchema } from '@shared/validation'
-import { useStore } from '../store/useStore'
-import { Empty, References } from '../components/ui'
+import { useStore, type PlanningSuggestion } from '../store/useStore'
+import { IconBeaker, IconCheck } from '../components/Icons'
+import { Empty } from '../components/ui'
+import { HostExplorer } from './HostExplorer'
 import { MetabolicReference } from './MetabolicReference'
 import { PathwayExplorer } from './PathwayExplorer'
 
 export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.Element {
-  const { snapshot, setView, workspaceTasks, runWorkspaceTask } = useStore()
+  const { snapshot, setView, suggestOptions, planningSuggestions, workspaceTasks, runWorkspaceTask } = useStore()
   const campaign = snapshot?.campaign
   if (!campaign) return (
     <div className="page col gap-lg">
@@ -27,21 +29,27 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
   const hosts = campaign.engineering?.hosts ?? []
   const pathways = availablePathways(campaign)
   const pathwayId = campaign.engineering?.selectedPathwayId
+  const requests = planningSuggestions[campaign.id]
+  const otherStage = stage === 'hosts' ? 'pathways' : 'hosts'
+  const activeStage = requests?.[stage]?.status === 'running' ? stage
+    : requests?.[otherStage]?.status === 'running' ? otherStage : undefined
+  const feedbackStage = activeStage ?? stage
+  const suggestion = requests?.[feedbackStage]
+  const suggesting = activeStage === stage
   const taskKey = `planning:${campaign.id}`
   const task = workspaceTasks.get(taskKey)
   const busy = task?.status === 'running'
   const error = task?.status === 'failed' && task.view === stage ? task.message : ''
-  const editingDisabled = busy || campaign.status === 'running'
+  const editingDisabled = busy || !!activeStage || campaign.status === 'running'
 
-  const run = (label: string, action: () => Promise<unknown>): Promise<boolean> => {
+  const decide = (decision: EngineeringDecision): Promise<boolean> => {
     if (editingDisabled) return Promise.resolve(false)
-    return runWorkspaceTask(taskKey, { view: stage, campaignId: campaign.id, label }, action)
+    return runWorkspaceTask(taskKey, { view: stage, campaignId: campaign.id, label: 'Updating the plan' },
+      () => window.api.updateEngineeringPlan(campaign.id, decision))
   }
-  const decide = (decision: EngineeringDecision) =>
-    run('Updating the plan', () => window.api.updateEngineeringPlan(campaign.id, decision))
-  const suggest = () =>
-    run(stage === 'hosts' ? 'Generating host suggestions' : 'Generating pathway suggestions',
-      () => window.api.suggestEngineeringOptions(campaign.id, stage))
+  const suggest = () => {
+    if (!editingDisabled) void suggestOptions(campaign.id, stage)
+  }
 
   return (
     <div className="page col gap-lg engineering-planning">
@@ -65,61 +73,62 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
       </div>
 
       {error && <div className="form-error" role="alert">{error}</div>}
-      {busy && <div className="hint" role="status">{task.label}…</div>}
+      {busy && <div className="hint" role="status">Updating the plan…</div>}
       {campaign.status === 'running' && <p className="hint">Pause research to change the host or pathway for the next round.</p>}
 
       {stage === 'hosts' ? (
         <>
           <section className="card pad-lg">
             <div className="card-head row wrap gap-sm">
-              <h2 className="card-title">Host options</h2>
-              <button className="btn btn-primary" disabled={editingDisabled}
-                onClick={() => void suggest()}>
-                Suggest hosts
+              <div className="col gap-sm">
+                <h2 className="card-title">Host options</h2>
+                <div className="hint row wrap gap-sm">
+                  {host.preset === 'agnostic' ? 'No host selected' : <>
+                    <span className="host-is-selected"><IconCheck size={14} /> Current host</span>
+                    <strong>{formatHost(host)}</strong>
+                    {!hostOption && <span>From project brief</span>}
+                  </>}
+                </div>
+              </div>
+              <button className="btn btn-primary" disabled={editingDisabled} onClick={suggest}>
+                {suggesting ? 'Suggesting hosts…' : suggestion?.status === 'failed' ? 'Retry host suggestions' : 'Suggest hosts'}
               </button>
             </div>
-            <p className="hint">{host.preset === 'agnostic' ? 'No host selected.' : `Current host: ${formatHost(host)}.`}</p>
-            {hosts.length === 0 && <p className="muted">Add a host yourself or generate options with your configured model.</p>}
-            <div className="planning-hosts">
-              {hosts.map((option) => (
-                <article className="card col gap-sm" key={option.id}>
-                  <div className="row wrap gap-sm">
-                    <h3>{formatHost(option.host)}</h3>
-                    <span className={option.id === hostOption?.id ? 'badge accent' : 'badge'}>
-                      {option.id === hostOption?.id ? 'Selected' : option.source === 'model' ? 'Model suggestion' : 'Scientist entry'}
-                    </span>
-                  </div>
-                  {option.rationale && <p className="prose">{option.rationale}</p>}
-                  {option.limitations && <p className="hint">{option.limitations}</p>}
-                  <References citations={option.citations} />
-                  <div>
-                    <button className="btn btn-sm" disabled={editingDisabled || option.id === hostOption?.id}
-                      onClick={() => void decide({ action: 'select-host', optionId: option.id })}>
-                      {option.id === hostOption?.id ? 'Host selected' : 'Use this host'}
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </div>
+            <SuggestionFeedback stage={feedbackStage} suggestion={suggestion} />
+            {hosts.length > 0 ? (
+              <HostExplorer hosts={hosts} selectedId={hostOption?.id} disabled={editingDisabled}
+                addedIds={requests?.hosts?.status === 'complete' ? requests.hosts.addedIds : undefined}
+                onSelect={(optionId) => void decide({ action: 'select-host', optionId })} />
+            ) : !suggesting && (
+              <div className="host-empty">
+                <Empty icon={<IconBeaker size={24} />} title="No candidate hosts yet"
+                  hint="Request suggestions for this project or specify a host manually below." />
+              </div>
+            )}
           </section>
           <HostEditor key={hostOption?.id ?? 'brief'} host={host} disabled={editingDisabled} onSave={decide} />
         </>
       ) : host.preset === 'agnostic' ? (
-        <Empty title="Choose a host to compare pathways"
-          action={<button className="btn btn-primary" onClick={() => setView('hosts')}>Choose host</button>} />
+        <>
+          <SuggestionFeedback stage={feedbackStage} suggestion={suggestion} />
+          <Empty title="Choose a host to compare pathways"
+            action={<button className="btn btn-primary" onClick={() => setView('hosts')}>Choose host</button>} />
+        </>
       ) : (
         <>
           <section className="card pad-lg col gap-md">
-            <div className="card-head row wrap gap-sm">
-              <h2 className="card-title">Pathway options</h2>
-              <div className="row wrap gap-sm">
-                {pathwayId && <button className="btn" disabled={editingDisabled}
-                  onClick={() => void decide({ action: 'clear-pathway' })}>Clear pathway selection</button>}
-                <button className="btn btn-primary" disabled={editingDisabled}
-                  onClick={() => void suggest()}>
-                  Suggest pathways
-                </button>
+            <div>
+              <div className="card-head row wrap gap-sm">
+                <h2 className="card-title">Pathway options</h2>
+                <div className="row wrap gap-sm">
+                  {pathwayId && <button className="btn" disabled={editingDisabled}
+                    onClick={() => void decide({ action: 'clear-pathway' })}>Clear pathway selection</button>}
+                  <button className="btn btn-primary" disabled={editingDisabled} onClick={suggest}>
+                    {suggesting ? 'Suggesting pathways…' : 'Suggest pathways'}
+                  </button>
+                </div>
               </div>
+              <SuggestionFeedback stage={feedbackStage} suggestion={suggestion} />
             </div>
             {pathways.length > 0 ? (
               <PathwayExplorer key={hostKey(host)} pathways={pathways} selectedId={pathwayId}
@@ -132,6 +141,45 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
         </>
       )}
       {stage === 'pathways' && <MetabolicReference />}
+    </div>
+  )
+}
+
+function SuggestionFeedback({ stage, suggestion }: {
+  stage: PlanningStage; suggestion?: PlanningSuggestion
+}): JSX.Element {
+  const startedAt = suggestion?.status === 'running' ? suggestion.startedAt : undefined
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (startedAt === undefined) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [startedAt])
+
+  const elapsed = startedAt === undefined ? 0 : Math.max(0, Math.floor((now - startedAt) / 1000))
+  const duration = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`
+  const subject = stage === 'hosts' ? 'host' : 'pathway'
+  const added = suggestion?.status === 'complete' ? suggestion.addedIds.length : 0
+
+  return (
+    <div className="suggestion-feedback">
+      <div role="status">
+        {startedAt !== undefined && <div className="suggestion-progress">
+          <div className="row wrap gap-sm suggestion-progress-heading">
+            <strong>Generating {subject} suggestions</strong>
+            <span className="hint mono" aria-hidden="true">{duration} elapsed</span>
+          </div>
+          <p className="hint">Waiting for the model to return options for this project.</p>
+          <div className="suggestion-progress-track" role="progressbar" aria-label={`Generating ${subject} suggestions`}><span /></div>
+        </div>}
+        {suggestion?.status === 'complete' && <p className="hint suggestion-complete">
+          <IconCheck size={16} />{added ? `${added} new ${subject} option${added === 1 ? '' : 's'} added` : `No new ${subject} options added`}
+        </p>}
+      </div>
+      {suggestion?.status === 'failed' && <p className="form-error" role="alert">
+        Could not suggest {stage}. {suggestion.message}
+      </p>}
     </div>
   )
 }
