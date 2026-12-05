@@ -184,3 +184,31 @@ export const IconDownload = (p: P) => (
     </>
   </S>
 )
+
+export const IconTarget = (p: P) => (
+  <S {...p}>
+    <circle cx="12" cy="12" r="8" />
+    <circle cx="12" cy="12" r="3" />
+  </S>
+)
+
+export const IconMonitor = (p: P) => (
+  <S {...p}>
+    <rect x="2.5" y="4" width="19" height="14" rx="2" />
+    <path d="M5 12h3l2-4 3 7 2-4h4M9 21h6" />
+  </S>
+)
+
+export const IconMap = (p: P) => (
+  <S {...p}>
+    <path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15M15 6v15" />
+  </S>
+)
+
+export const IconSidePanel = ({ compact, ...p }: P & { compact: boolean }) => (
+  <S {...p}>
+    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path d="M9 4v16" />
+    <path d={compact ? "m13 9 3 3-3 3" : "m16 9-3 3 3 3"} />
+  </S>
+)

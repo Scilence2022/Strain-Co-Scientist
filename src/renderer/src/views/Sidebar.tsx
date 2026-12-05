@@ -1,13 +1,14 @@
 import { useI18n } from '../i18n'
 import { useStore, type ViewKey } from '../store/useStore'
-import { NAV } from '../App'
-import { IconSettings } from '../components/Icons'
+import { navigation } from '../navigation'
+import { ProjectPicker } from '../components/ProjectPicker'
+import { IconSettings, IconSidePanel } from '../components/Icons'
 
-export function Sidebar(): JSX.Element {
-  const { t } = useI18n()
+export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () => void }): JSX.Element {
+  const { t, number } = useI18n()
   const { view, setView, snapshot, openDesign, campaigns, workspaceTasks, planningSuggestions } = useStore()
 
-  const counts: Partial<Record<string, number>> = {
+  const counts: Partial<Record<ViewKey, number>> = {
     designs: snapshot?.designs.filter((d) => d.status !== 'rejected').length,
     tournament: snapshot?.matches.length,
     experiments: snapshot?.results?.length,
@@ -38,88 +39,97 @@ export function Sidebar(): JSX.Element {
     runningCount++
   }
 
+  const navigate = (next: ViewKey) => {
+    openDesign(null)
+    setView(next)
+  }
+  const toggleLabel = t(compact ? 'navigation.expandSidebar' : 'navigation.collapseSidebar')
+  const taskSummary = t('sidebar.runningTasks', { count: runningCount })
+
   return (
-    <aside className="sidebar">
-      <div className="brand">
-        <div className="brand-mark">
-          <Logo />
-          <div>
-            <div className="brand-title">Strain Co-Scientist</div>
+    <aside id="research-sidebar" className={`sidebar${compact ? ' compact' : ''}`}>
+      <div className="brand" title="Strain Co-Scientist">
+        <div className="brand-mark"><Logo /></div>
+        {!compact && <span className="brand-title">Strain Co-Scientist</span>}
+      </div>
+      {!compact && <ProjectPicker />}
+      <nav className="nav" aria-label={t('navigation.mainNavigation')}>
+        {navigation.map((group) => (
+          <div className="nav-group" role="group" aria-label={t(group.label)} key={group.label}>
+            {!compact && <div className="nav-section" aria-hidden="true">{t(group.label)}</div>}
+            {group.items.map(({ key, label, icon: Icon }) => {
+              const name = t(label)
+              const count = counts[key]
+              const running = activity.get(key)?.join('\n')
+              const details = count ? `${name} (${number(count)})` : name
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className="nav-item"
+                  aria-current={view === key ? 'page' : undefined}
+                  aria-label={details}
+                  aria-description={running}
+                  title={running ? `${details}\n${running}` : details}
+                  onClick={() => navigate(key)}
+                >
+                  <span className="nav-symbol">
+                    <Icon size={17} />
+                    {running && <span className="nav-activity" />}
+                  </span>
+                  {!compact && <>
+                    <span className="nav-label">{name}</span>
+                    {!!count && <span className="nav-count">{number(count)}</span>}
+                  </>}
+                </button>
+              )
+            })}
           </div>
-        </div>
-        <div className="brand-sub">{t('sidebar.rationalStrainEngineering')}</div>
-      </div>
-      <nav className="nav">
-        {NAV.map((item, index) => {
-          const Icon = item.icon
-          const count = counts[item.key]
-          const running = activity.get(item.key)?.join('\n')
-          return (
-            <div key={item.key}>
-              {(index === 0 || NAV[index - 1].group !== item.group) && (
-                <div className="nav-section">{t(item.group)}</div>
-              )}
-              <button
-                type="button"
-                aria-current={view === item.key ? 'page' : undefined}
-                aria-description={running}
-                title={running}
-                className={`nav-item ${view === item.key ? 'active' : ''}`}
-                onClick={() => {
-                  openDesign(null)
-                  setView(item.key)
-                }}
-              >
-                <Icon size={16} />
-                <span>{t(item.label)}</span>
-                {running && <span className="nav-activity" aria-hidden="true" />}
-                {typeof count === 'number' && count > 0 && (
-                  <span className="nav-count">{count}</span>
-                )}
-              </button>
-            </div>
-          )
-        })}
+        ))}
       </nav>
-      <button
-        className={`nav-item ${view === 'settings' ? 'active' : ''}`}
-        style={{
-          margin: '0 8px',
-          borderTop: '1px solid var(--border-subtle)',
-          borderRadius: 0,
-          paddingTop: 10
-        }}
-        onClick={() => {
-          openDesign(null)
-          setView('settings')
-        }}
-      >
-        <IconSettings size={16} />
-        <span>{t('common.settings')}</span>
-      </button>
-      <div className="sidebar-footer">
-        <div className="sidebar-activity" role="status">
-          {runningCount > 0 && t('sidebar.runningTasks', { count: runningCount })}
+      <footer className="sidebar-footer">
+        <div className="sidebar-activity" role="status" title={runningCount ? taskSummary : undefined}>
+          {runningCount > 0 && <>
+            <span className="activity-dot" aria-hidden="true" />
+            {compact && <span aria-hidden="true">{number(runningCount)}</span>}
+            <span className={compact ? 'visually-hidden' : undefined}>{taskSummary}</span>
+          </>}
         </div>
-        {runningCount === 0 && t('sidebar.designBuildTestLearn')}
-      </div>
+        <div className="sidebar-actions">
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={view === 'settings' ? 'page' : undefined}
+            aria-label={t('common.settings')}
+            title={t('common.settings')}
+            onClick={() => navigate('settings')}
+          >
+            <IconSettings size={17} />
+            {!compact && <span className="nav-label">{t('common.settings')}</span>}
+          </button>
+          <button type="button" className="sidebar-toggle" aria-label={toggleLabel}
+            title={toggleLabel} aria-expanded={!compact} aria-controls="research-sidebar" onClick={onToggle}>
+            <IconSidePanel size={17} compact={compact} />
+          </button>
+        </div>
+      </footer>
     </aside>
   )
 }
 
 function Logo(): JSX.Element {
   return (
-    <svg className="brand-logo" viewBox="0 0 24 24" fill="none">
-      <circle cx="12" cy="12" r="10" stroke="var(--accent)" strokeWidth="1.5" />
+    <svg aria-hidden="true" className="brand-logo" viewBox="0 0 24 24" fill="none">
+      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.5" />
       {/* upturned mouth → smile */}
       <path
         d="M8 13.5c1.6 2.5 6.4 2.5 8 0"
-        stroke="var(--accent-strong)"
+        stroke="currentColor"
         strokeWidth="1.5"
         strokeLinecap="round"
       />
-      <circle cx="9" cy="9.5" r="1.4" fill="var(--accent-strong)" />
-      <circle cx="15" cy="9.5" r="1.4" fill="var(--accent-strong)" />
+      <circle cx="9" cy="9.5" r="1.4" fill="currentColor" />
+      <circle cx="15" cy="9.5" r="1.4" fill="currentColor" />
     </svg>
   )
 }
