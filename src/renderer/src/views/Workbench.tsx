@@ -72,7 +72,7 @@ export function Workbench(): JSX.Element {
         : recorded.length
           ? { title: t('workbench.useMeasuredResultsToRefineThe'), text: t('workbench.reviewSupportRefutationAndUnresolvedObservations'), action: t('workbench.reviewFeedback'), view: 'experiments' as const }
           : candidates.length
-            ? { title: t('workbench.chooseTargetHypothesesToTest'), text: t('workbench.compareTheExpectedEffectReadoutAnd'), action: t('workbench.compareTargets'), view: 'designs' as const }
+            ? { title: t('workbench.chooseTargetHypothesesToTest'), text: t('workbench.compareTheExpectedEffectReadoutAnd'), action: t('workbench.compareCandidateDesigns'), view: 'designs' as const }
             : { title: campaign.status === 'running' ? t('workbench.targetAnalysisIsInProgress') : t('workbench.yourEngineeringPlanIsReady'), text: t('workbench.reviewTheExperimentalReferenceAndUse'), action: t('workbench.reviewThePlan'), view: 'pathways' as const }
   return (
     <div className="page workbench col gap-lg">
@@ -91,8 +91,8 @@ export function Workbench(): JSX.Element {
       <div className="workflow-strip">
         {([
           { label: t('common.hostSelection'), value: host.preset === 'agnostic' ? t('workbench.chooseAChassis') : hostLabel(t, host), view: 'hosts' },
-          { label: t('common.metabolicPathways'), value: pathway?.title ?? t('workbench.compareCandidateRoutes'), view: 'pathways' },
-          { label: t('common.metabolicTargets'), value: t('workbench.targetsSummary', { designs: candidates.length, shortlisted: shortlist.length }), view: 'designs' },
+          { label: t('common.synthesisPathways'), value: pathway?.title ?? t('workbench.compareCandidateRoutes'), view: 'pathways' },
+          { label: t('common.candidateDesigns'), value: t('workbench.targetsSummary', { designs: candidates.length, shortlisted: shortlist.length }), view: 'designs' },
           {
             label: t('workbench.targetFeedback'),
             value: t('workbench.feedbackSummary', {

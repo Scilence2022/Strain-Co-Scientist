@@ -32,7 +32,7 @@ export function ExpertView(): JSX.Element {
   return (
     <div className="page page-narrow col gap-lg">
       <div>
-        <h2 style={{ fontSize: 'var(--fs-xl)', marginBottom: 6 }}>{t('common.scientistInput')}</h2>
+        <h2 style={{ fontSize: 'var(--fs-xl)', marginBottom: 6 }}>{t('common.researchGuidance')}</h2>
         <div className="faint" style={{ fontSize: 'var(--fs-sm)' }}>{t('scientist.steerTheSystemRefineTheGoal')}</div>
       </div>
 

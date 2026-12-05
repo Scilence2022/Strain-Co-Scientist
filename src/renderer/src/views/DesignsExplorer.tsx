@@ -131,7 +131,7 @@ export function DesignsExplorer(): JSX.Element {
     <div className="page col gap-lg">
       <div className="page-heading">
         <div>
-          <h1>{t('common.metabolicTargets')}</h1>
+          <h1>{t('common.candidateDesigns')}</h1>
           <p className="muted">
             {activePathway && `${activePathway.title} · `}{t('designs.compareProposedInterventionsTargetHypothesesAnd')}</p>
         </div>

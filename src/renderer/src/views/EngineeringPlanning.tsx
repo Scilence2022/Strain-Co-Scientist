@@ -59,7 +59,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
       <div className="page-heading">
         <div>
           <div className="eyebrow">{campaign.title}</div>
-          <h1>{stage === 'hosts' ? t('common.chooseAHost') : t('planning.compareMetabolicPathways')}</h1>
+          <h1>{stage === 'hosts' ? t('common.chooseAHost') : t('planning.compareSynthesisPathways')}</h1>
           <p className="muted">
             {stage === 'hosts'
               ? t('planning.compareHostFitStrainBackgroundAnd')
@@ -71,7 +71,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
             {stage === 'hosts' ? t('planning.comparePathways') : t('planning.changeHost')}
           </button>
           {stage === 'pathways' && pathwayId &&
-            <button className="btn btn-primary" onClick={() => setView('designs')}>{t('planning.openTargetAnalysis')}</button>}
+            <button className="btn btn-primary" onClick={() => setView('designs')}>{t('planning.openCandidateDesigns')}</button>}
         </div>
       </div>
 

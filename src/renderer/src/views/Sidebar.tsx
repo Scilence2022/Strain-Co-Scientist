@@ -1,11 +1,28 @@
+import { useEffect, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n'
 import { useStore, type ViewKey } from '../store/useStore'
-import { navigation } from '../navigation'
+import { destinations, navigation } from '../navigation'
 import { ProjectPicker } from '../components/ProjectPicker'
 import { IconSettings, IconSidePanel } from '../components/Icons'
 
 export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () => void }): JSX.Element {
   const { t, number } = useI18n()
+  const [tip, setTip] = useState<{ key: ViewKey; position: CSSProperties } | null>(null)
+
+  useEffect(() => {
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setTip(null)
+    }
+    const reset = () => setTip(null)
+    window.addEventListener('keydown', dismiss)
+    window.addEventListener('resize', reset)
+    return () => {
+      window.removeEventListener('keydown', dismiss)
+      window.removeEventListener('resize', reset)
+    }
+  }, [])
+
   const { view, setView, snapshot, openDesign, campaigns, workspaceTasks, planningSuggestions } = useStore()
 
   const counts: Partial<Record<ViewKey, number>> = {
@@ -39,12 +56,41 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
     runningCount++
   }
 
+  const purpose = (key: ViewKey) => t(`sidebar.purpose.${key}`)
+  const showTip = (key: ViewKey, button: HTMLButtonElement) => {
+    const buttonRect = button.getBoundingClientRect()
+    const sidebar = button.closest('.sidebar')
+    if (!sidebar) return
+    const left = sidebar.getBoundingClientRect().right + 6
+    const position = buttonRect.top < window.innerHeight / 2
+      ? { left, top: buttonRect.top }
+      : { left, bottom: window.innerHeight - buttonRect.bottom }
+    setTip({ key, position })
+  }
+  const tipProps = (key: ViewKey) => ({
+    'aria-description': [purpose(key), ...(activity.get(key) ?? [])].join(' '),
+    onPointerEnter: (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (event.pointerType !== 'touch') showTip(key, event.currentTarget)
+    },
+    onPointerLeave: (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (!event.currentTarget.matches(':focus-visible')) setTip(null)
+    },
+    onFocus: (event: React.FocusEvent<HTMLButtonElement>) => {
+      if (event.currentTarget.matches(':focus-visible')) showTip(key, event.currentTarget)
+    },
+    onBlur: () => setTip(null)
+  })
+
   const navigate = (next: ViewKey) => {
+    setTip(null)
     openDesign(null)
     setView(next)
   }
   const toggleLabel = t(compact ? 'navigation.expandSidebar' : 'navigation.collapseSidebar')
   const taskSummary = t('sidebar.runningTasks', { count: runningCount })
+
+  const tipLabel = tip?.key === 'settings' ? 'common.settings'
+    : destinations.find((item) => item.key === tip?.key)?.label
 
   return (
     <aside id="research-sidebar" className={`sidebar${compact ? ' compact' : ''}`}>
@@ -53,14 +99,14 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
         {!compact && <span className="brand-title">Strain Co-Scientist</span>}
       </div>
       {!compact && <ProjectPicker />}
-      <nav className="nav" aria-label={t('navigation.mainNavigation')}>
+      <nav className="nav" aria-label={t('navigation.mainNavigation')} onScroll={() => setTip(null)}>
         {navigation.map((group) => (
           <div className="nav-group" role="group" aria-label={t(group.label)} key={group.label}>
             {!compact && <div className="nav-section" aria-hidden="true">{t(group.label)}</div>}
             {group.items.map(({ key, label, icon: Icon }) => {
               const name = t(label)
               const count = counts[key]
-              const running = activity.get(key)?.join('\n')
+              const running = activity.has(key)
               const details = count ? `${name} (${number(count)})` : name
               return (
                 <button
@@ -69,8 +115,7 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
                   className="nav-item"
                   aria-current={view === key ? 'page' : undefined}
                   aria-label={details}
-                  aria-description={running}
-                  title={running ? `${details}\n${running}` : details}
+                  {...tipProps(key)}
                   onClick={() => navigate(key)}
                 >
                   <span className="nav-symbol">
@@ -101,7 +146,7 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
             className="nav-item"
             aria-current={view === 'settings' ? 'page' : undefined}
             aria-label={t('common.settings')}
-            title={t('common.settings')}
+            {...tipProps('settings')}
             onClick={() => navigate('settings')}
           >
             <IconSettings size={17} />
@@ -113,6 +158,16 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
           </button>
         </div>
       </footer>
+      {tip && tipLabel && createPortal(
+        <div className="sidebar-tip" style={tip.position} aria-hidden="true" role="tooltip">
+          <strong>{t(tipLabel)}</strong>
+          <div>{purpose(tip.key)}</div>
+          {activity.get(tip.key)?.map((task, index) => (
+            <div className="sidebar-tip-activity" key={index}>{task}</div>
+          ))}
+        </div>,
+        document.body
+      )}
     </aside>
   )
 }
