@@ -42,7 +42,7 @@ export function TournamentView(): JSX.Element {
   return (
     <div className="page">
       <div className="row" style={{ marginBottom: 16 }}>
-        <h2 style={{ fontSize: 'var(--fs-xl)' }}>{t('tournament.tournament')}</h2>
+        <h2 style={{ fontSize: 'var(--fs-xl)' }}>{t('navigation.designTournament')}</h2>
         <span className="spacer" />
         <span className="badge">{t('tournament.matchCount', { count: matches.length })}</span>
         <span className="badge accent">{t('tournament.debateCount', { count: debates })}</span>

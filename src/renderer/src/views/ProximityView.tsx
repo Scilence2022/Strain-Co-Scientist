@@ -15,7 +15,7 @@ export function ProximityView(): JSX.Element {
   return (
     <div className="page">
       <div className="row" style={{ marginBottom: 16 }}>
-        <h2 style={{ fontSize: 'var(--fs-xl)' }}>{t('strategyMap.proximityMap')}</h2>
+        <h2 style={{ fontSize: 'var(--fs-xl)' }}>{t('navigation.designSimilarityMap')}</h2>
         <span className="spacer" />
         <span className="badge">{t('designs.designCount', { count: active.length })}</span>
         <span className="badge accent">{t('strategyMap.clusterCount', { count: clusters })}</span>

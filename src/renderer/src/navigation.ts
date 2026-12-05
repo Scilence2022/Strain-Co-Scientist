@@ -23,19 +23,19 @@ export const navigation: { label: MessageKey; items: Destination[] }[] = [
     label: 'navigation.labWorkflow',
     items: [
       { key: 'hosts', label: 'common.hostSelection', icon: IconBeaker },
-      { key: 'pathways', label: 'common.metabolicPathways', icon: IconGraph },
-      { key: 'designs', label: 'common.metabolicTargets', icon: IconTarget },
+      { key: 'pathways', label: 'common.synthesisPathways', icon: IconGraph },
+      { key: 'designs', label: 'common.candidateDesigns', icon: IconTarget },
       { key: 'experiments', label: 'common.experimentsResults', icon: IconExperiment },
       { key: 'overview', label: 'common.engineeringRoadmap', icon: IconOverview },
-      { key: 'expert', label: 'common.scientistInput', icon: IconExpert }
+      { key: 'expert', label: 'common.researchGuidance', icon: IconExpert }
     ]
   },
   {
     label: 'navigation.analysis',
     items: [
       { key: 'monitor', label: 'navigation.researchMonitor', icon: IconMonitor },
-      { key: 'tournament', label: 'navigation.aiComparisons', icon: IconTournament },
-      { key: 'proximity', label: 'navigation.strategyMap', icon: IconMap },
+      { key: 'tournament', label: 'navigation.designTournament', icon: IconTournament },
+      { key: 'proximity', label: 'navigation.designSimilarityMap', icon: IconMap },
       { key: 'log', label: 'common.activityLog', icon: IconLog }
     ]
   }

@@ -150,7 +150,7 @@ export function ResearchOverview(): JSX.Element {
     <div className="page page-narrow col gap-lg">
       <div className="row">
         <div>
-          <h2 style={{ fontSize: 'var(--fs-xl)', marginBottom: 6 }}>{t('overview.researchOverview')}</h2>
+          <h2 style={{ fontSize: 'var(--fs-xl)', marginBottom: 6 }}>{t('common.engineeringRoadmap')}</h2>
           <div className="faint" style={{ fontSize: 'var(--fs-sm)' }}>{t('overview.synthesisedByTheMetaReviewAgent', { cycle: meta.cycle })}</div>
         </div>
         <span className="spacer" />
@@ -171,7 +171,7 @@ export function ResearchOverview(): JSX.Element {
       </div>
 
       <div className="col gap-md">
-        <div className="section-title">{t('common.engineeringRoadmap')}</div>
+        <div className="section-title">{t('overview.priorityEngineeringDirections')}</div>
         {meta.overview.areas.map((area, i) => (
           <div key={i} className="card">
             <div className="card-title" style={{ marginBottom: 8 }}>{area.title}</div>

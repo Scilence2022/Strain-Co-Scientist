@@ -274,6 +274,32 @@ a {
 .compact .nav-item, .compact .sidebar-activity { justify-content: center; }
 .compact .sidebar-actions { flex-direction: column; }
 .compact .sidebar-toggle { width: 100%; }
+.sidebar-tip {
+  position: fixed;
+  z-index: 35;
+  width: 260px;
+  padding: 9px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.sidebar-tip strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--text);
+  font-size: 13px;
+}
+.sidebar-tip-activity {
+  margin-top: 4px;
+  color: var(--accent-strong);
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
