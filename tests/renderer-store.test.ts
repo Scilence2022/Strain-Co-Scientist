@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createAppStore } from '../src/renderer/src/store/useStore'
-import { DEFAULT_SETTINGS } from '../src/shared/domain'
+import { DEFAULT_SETTINGS, type Campaign } from '../src/shared/domain'
+import type { HostOption } from '../src/shared/engineering'
 import type { EngineEvent, PreloadBridge } from '../src/shared/ipc'
 import { campaign, deferred, design, snapshot } from './fixtures'
 
@@ -11,6 +12,7 @@ function setup() {
     getSettings: vi.fn().mockResolvedValue(structuredClone(DEFAULT_SETTINGS)),
     listCampaigns: vi.fn().mockResolvedValue([campaign()]),
     getSnapshot: vi.fn().mockResolvedValue(snapshot()),
+    suggestEngineeringOptions: vi.fn<PreloadBridge['suggestEngineeringOptions']>(),
     onEngineEvent: vi.fn((handler) => { listener = handler; return unsubscribe })
   }
   const store = createAppStore(() => api as unknown as PreloadBridge)
@@ -114,5 +116,41 @@ describe('renderer synchronization', () => {
     emit({ kind: 'campaign-upsert', campaignId: 'campaign1', campaign: updated })
     expect(store.getState().campaigns[0]).toEqual(updated)
     expect(store.getState().snapshot?.campaign).toEqual(updated)
+  })
+
+  it('tracks a pending suggestion for its project through navigation and counts only new options', async () => {
+    const { store, api, emit } = setup()
+    await store.getState().init()
+    const existing: HostOption = { id: 'existing', host: { preset: 'ecoli' }, rationale: '', limitations: '', source: 'scientist' }
+    const updated = { ...campaign(), engineering: { hosts: [existing], pathways: [] } }
+    emit({ kind: 'campaign-upsert', campaignId: updated.id, campaign: updated })
+    const response = deferred<Campaign>()
+    api.suggestEngineeringOptions.mockReturnValueOnce(response.promise)
+    const suggesting = store.getState().suggestOptions(updated.id, 'hosts')
+    expect(store.getState().planningSuggestions[updated.id]?.hosts).toEqual({ status: 'running', startedAt: expect.any(Number) })
+    await store.getState().suggestOptions(updated.id, 'pathways')
+    expect(api.suggestEngineeringOptions).toHaveBeenCalledExactlyOnceWith(updated.id, 'hosts')
+
+    store.getState().setView('pathways')
+    api.getSnapshot.mockResolvedValueOnce(snapshot('other'))
+    await store.getState().selectCampaign('other')
+    expect(store.getState().planningSuggestions.other).toBeUndefined()
+    response.resolve({ ...updated, engineering: { ...updated.engineering, hosts: [...updated.engineering.hosts,
+      { ...existing, id: 'new', source: 'model' }] } })
+    await suggesting
+    expect(store.getState().planningSuggestions[updated.id]?.hosts).toEqual({ status: 'complete', addedIds: ['new'] })
+    expect(store.getState().snapshot?.campaign.id).toBe('other')
+  })
+
+  it('records a failed suggestion and lets the project request another', async () => {
+    const { store, api } = setup()
+    await store.getState().init()
+    api.suggestEngineeringOptions.mockRejectedValueOnce(new Error('Model unavailable'))
+    await store.getState().suggestOptions('campaign1', 'hosts')
+    expect(store.getState().planningSuggestions.campaign1?.hosts).toEqual({ status: 'failed', message: 'Model unavailable' })
+    api.suggestEngineeringOptions.mockResolvedValueOnce(campaign())
+    await store.getState().suggestOptions('campaign1', 'hosts')
+    expect(api.suggestEngineeringOptions).toHaveBeenCalledTimes(2)
+    expect(store.getState().planningSuggestions.campaign1?.hosts?.status).toBe('complete')
   })
 })
