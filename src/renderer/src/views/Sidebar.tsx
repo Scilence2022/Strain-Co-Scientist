@@ -1,15 +1,30 @@
-import { useStore } from '../store/useStore'
+import { useStore, type ViewKey } from '../store/useStore'
 import { NAV } from '../App'
 import { IconSettings } from '../components/Icons'
 
 export function Sidebar(): JSX.Element {
-  const { view, setView, snapshot, openDesign } = useStore()
+  const { view, setView, snapshot, openDesign, campaigns, workspaceTasks } = useStore()
 
   const counts: Partial<Record<string, number>> = {
     designs: snapshot?.designs.filter((d) => d.status !== 'rejected').length,
     tournament: snapshot?.matches.length,
     experiments: snapshot?.results?.length,
     log: snapshot?.events.length
+  }
+  const activity = new Map<ViewKey, string[]>()
+  let runningCount = 0
+  for (const campaign of campaigns) {
+    if (campaign.status !== 'running') continue
+    const label = `Research running (${campaign.title})`
+    activity.set('monitor', [...(activity.get('monitor') ?? []), label])
+    runningCount++
+  }
+  for (const task of workspaceTasks.values()) {
+    if (task.status !== 'running') continue
+    const title = campaigns.find((campaign) => campaign.id === task.campaignId)?.title
+    const label = title ? `${task.label} (${title})` : task.label
+    activity.set(task.view, [...(activity.get(task.view) ?? []), label])
+    runningCount++
   }
 
   return (
@@ -27,6 +42,7 @@ export function Sidebar(): JSX.Element {
         {NAV.map((item, index) => {
           const Icon = item.icon
           const count = counts[item.key]
+          const running = activity.get(item.key)?.join('\n')
           return (
             <div key={item.key}>
               {(index === 0 || NAV[index - 1].group !== item.group) && (
@@ -35,6 +51,8 @@ export function Sidebar(): JSX.Element {
               <button
                 type="button"
                 aria-current={view === item.key ? 'page' : undefined}
+                aria-description={running}
+                title={running}
                 className={`nav-item ${view === item.key ? 'active' : ''}`}
                 onClick={() => {
                   openDesign(null)
@@ -43,6 +61,7 @@ export function Sidebar(): JSX.Element {
               >
                 <Icon size={16} />
                 <span>{item.label}</span>
+                {running && <span className="nav-activity" aria-hidden="true" />}
                 {typeof count === 'number' && count > 0 && (
                   <span className="nav-count">{count}</span>
                 )}
@@ -67,10 +86,11 @@ export function Sidebar(): JSX.Element {
         <IconSettings size={16} />
         <span>Settings</span>
       </button>
-      <div
-        style={{ padding: '8px 14px 10px', fontSize: 'var(--fs-xs)', color: 'var(--text-faint)' }}
-      >
-        Design · Build · Test · Learn
+      <div className="sidebar-footer">
+        <div className="sidebar-activity" role="status">
+          {runningCount > 0 && `${runningCount} ${runningCount === 1 ? 'task' : 'tasks'} running`}
+        </div>
+        {runningCount === 0 && 'Design · Build · Test · Learn'}
       </div>
     </aside>
   )

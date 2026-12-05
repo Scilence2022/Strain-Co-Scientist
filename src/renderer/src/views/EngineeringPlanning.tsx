@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Campaign, HostContext } from '@shared/domain'
+import type { HostContext } from '@shared/domain'
 import {
   availablePathways, effectiveHost, formatHost, hostKey, PATHWAY_EVIDENCE, PATHWAY_EVIDENCE_LABELS,
   selectedHost, YIELD_KINDS,
@@ -13,9 +13,7 @@ import { MetabolicReference } from './MetabolicReference'
 import { PathwayExplorer } from './PathwayExplorer'
 
 export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.Element {
-  const { snapshot, setView } = useStore()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const { snapshot, setView, workspaceTasks, runWorkspaceTask } = useStore()
   const campaign = snapshot?.campaign
   if (!campaign) return (
     <div className="page col gap-lg">
@@ -29,23 +27,21 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
   const hosts = campaign.engineering?.hosts ?? []
   const pathways = availablePathways(campaign)
   const pathwayId = campaign.engineering?.selectedPathwayId
+  const taskKey = `planning:${campaign.id}`
+  const task = workspaceTasks.get(taskKey)
+  const busy = task?.status === 'running'
+  const error = task?.status === 'failed' && task.view === stage ? task.message : ''
   const editingDisabled = busy || campaign.status === 'running'
 
-  const run = async (action: () => Promise<Campaign>): Promise<boolean> => {
-    if (editingDisabled) return false
-    setBusy(true)
-    setError('')
-    try {
-      await action()
-      return true
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-      return false
-    } finally {
-      setBusy(false)
-    }
+  const run = (label: string, action: () => Promise<unknown>): Promise<boolean> => {
+    if (editingDisabled) return Promise.resolve(false)
+    return runWorkspaceTask(taskKey, { view: stage, campaignId: campaign.id, label }, action)
   }
-  const decide = (decision: EngineeringDecision) => run(() => window.api.updateEngineeringPlan(campaign.id, decision))
+  const decide = (decision: EngineeringDecision) =>
+    run('Updating the plan', () => window.api.updateEngineeringPlan(campaign.id, decision))
+  const suggest = () =>
+    run(stage === 'hosts' ? 'Generating host suggestions' : 'Generating pathway suggestions',
+      () => window.api.suggestEngineeringOptions(campaign.id, stage))
 
   return (
     <div className="page col gap-lg engineering-planning">
@@ -69,7 +65,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
       </div>
 
       {error && <div className="form-error" role="alert">{error}</div>}
-      {busy && <div className="hint" role="status">Updating the plan…</div>}
+      {busy && <div className="hint" role="status">{task.label}…</div>}
       {campaign.status === 'running' && <p className="hint">Pause research to change the host or pathway for the next round.</p>}
 
       {stage === 'hosts' ? (
@@ -78,7 +74,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
             <div className="card-head row wrap gap-sm">
               <h2 className="card-title">Host options</h2>
               <button className="btn btn-primary" disabled={editingDisabled}
-                onClick={() => void run(() => window.api.suggestEngineeringOptions(campaign.id, 'hosts'))}>
+                onClick={() => void suggest()}>
                 Suggest hosts
               </button>
             </div>
@@ -120,7 +116,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
                 {pathwayId && <button className="btn" disabled={editingDisabled}
                   onClick={() => void decide({ action: 'clear-pathway' })}>Clear pathway selection</button>}
                 <button className="btn btn-primary" disabled={editingDisabled}
-                  onClick={() => void run(() => window.api.suggestEngineeringOptions(campaign.id, 'pathways'))}>
+                  onClick={() => void suggest()}>
                   Suggest pathways
                 </button>
               </div>

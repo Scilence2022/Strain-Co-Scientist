@@ -205,6 +205,31 @@ body.is-resizing {
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
+.nav-activity {
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
+  margin-left: auto;
+  border: 2px solid var(--accent-strong);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: task-spin 0.9s linear infinite;
+}
+.nav-activity + .nav-count {
+  margin-left: 0;
+}
+.sidebar-footer {
+  padding: 8px 14px 10px;
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+}
+.sidebar-activity {
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+@keyframes task-spin {
+  to { transform: rotate(1turn); }
+}
 
 /* ---------- Topbar bits ---------- */
 .topbar-title {
@@ -253,6 +278,12 @@ body.is-resizing {
   }
   50% {
     opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-activity,
+  .status-dot.run {
+    animation: none;
   }
 }
 
