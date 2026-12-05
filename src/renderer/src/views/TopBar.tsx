@@ -1,14 +1,15 @@
 import { useI18n } from '../i18n'
 import { useState } from 'react'
 import { useStore } from '../store/useStore'
-import { NAV } from '../App'
+import { destinations } from '../navigation'
+import { ProjectPicker } from '../components/ProjectPicker'
 import { CampaignStatusPill } from '../components/ui'
 import { IconPause, IconPlay, IconStop } from '../components/Icons'
 import { getProvider } from '@shared/providers'
 
-export function TopBar(): JSX.Element {
+export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): JSX.Element {
   const { t } = useI18n()
-  const { campaigns, selectedId, selectCampaign, view, snapshot, settings, setView } = useStore()
+  const { selectedId, view, snapshot, settings, setView } = useStore()
   const [busy, setBusy] = useState(false)
   const control = async (action: () => Promise<void> | null | undefined) => {
     if (busy) return
@@ -24,7 +25,7 @@ export function TopBar(): JSX.Element {
   const campaign = snapshot?.campaign
   const status = campaign?.status
 
-  const title = t(NAV.find((item) => item.key === view)?.label ?? 'common.settings')
+  const title = t(destinations.find((item) => item.key === view)?.label ?? 'common.settings')
 
   const onStart = () => (selectedId ? window.api.startCampaign(selectedId) : undefined)
   const onPause = () => (selectedId ? window.api.pauseCampaign(selectedId) : undefined)
@@ -49,19 +50,7 @@ export function TopBar(): JSX.Element {
       <div className="topbar-title">{title}</div>
       <div className="topbar-spacer" />
 
-      <select
-        aria-label={t('topBar.currentResearchProject')}
-        value={selectedId ?? ''}
-        onChange={(e) => selectCampaign(e.target.value || null)}
-        style={{ width: 280 }}
-      >
-        {campaigns.length === 0 && <option value="">{t('topBar.noResearchProjectsYet')}</option>}
-        {campaigns.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.title}
-          </option>
-        ))}
-      </select>
+      {showProjectPicker && <ProjectPicker />}
 
       {campaign && (
         <div className="row gap-sm">

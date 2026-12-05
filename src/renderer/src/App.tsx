@@ -1,17 +1,6 @@
-import { useI18n, type MessageKey } from './i18n'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useI18n } from './i18n'
+import { useEffect, useState } from 'react'
 import { useStore, type ViewKey } from './store/useStore'
-import {
-  IconCampaigns,
-  IconDashboard,
-  IconExpert,
-  IconExperiment,
-  IconGraph,
-  IconLog,
-  IconOverview,
-  IconBeaker,
-  IconTournament
-} from './components/Icons'
 import { Sidebar } from './views/Sidebar'
 import { TopBar } from './views/TopBar'
 import { Dashboard } from './views/Dashboard'
@@ -26,31 +15,6 @@ import { ExperimentsView } from './views/ExperimentsView'
 import { ExpertView } from './views/ExpertView'
 import { ActivityLog } from './views/ActivityLog'
 import { Settings } from './views/Settings'
-
-export const NAV: {
-  key: ViewKey
-  label: MessageKey
-  group: MessageKey
-  icon: (p: { size?: number }) => JSX.Element
-}[] = [
-  { key: 'dashboard', label: 'common.researchWorkbench', group: 'navigation.labWorkflow', icon: IconDashboard },
-  { key: 'campaigns', label: 'common.researchProjects', group: 'navigation.labWorkflow', icon: IconCampaigns },
-  { key: 'hosts', label: 'common.hostSelection', group: 'navigation.labWorkflow', icon: IconBeaker },
-  { key: 'pathways', label: 'common.metabolicPathways', group: 'navigation.labWorkflow', icon: IconGraph },
-  { key: 'designs', label: 'common.metabolicTargets', group: 'navigation.labWorkflow', icon: IconBeaker },
-  {
-    key: 'experiments',
-    label: 'common.experimentsResults',
-    group: 'navigation.labWorkflow',
-    icon: IconExperiment
-  },
-  { key: 'overview', label: 'common.engineeringRoadmap', group: 'navigation.labWorkflow', icon: IconOverview },
-  { key: 'expert', label: 'common.scientistInput', group: 'navigation.labWorkflow', icon: IconExpert },
-  { key: 'monitor', label: 'navigation.researchMonitor', group: 'navigation.researchDetails', icon: IconDashboard },
-  { key: 'tournament', label: 'navigation.aiComparisons', group: 'navigation.researchDetails', icon: IconTournament },
-  { key: 'proximity', label: 'navigation.strategyMap', group: 'navigation.researchDetails', icon: IconGraph },
-  { key: 'log', label: 'common.activityLog', group: 'navigation.researchDetails', icon: IconLog }
-]
 
 const SIDEBAR_MIN = 180
 const SIDEBAR_MAX = 420
@@ -72,7 +36,23 @@ export default function App(): JSX.Element {
     selectedDesignId,
     openDesign
   } = useStore()
-  const { width: sidebarW, startResize, resizing } = useSidebarWidth()
+  const [expandedWidth, setExpandedWidth] = useState(() => {
+    const saved = Number(localStorage.getItem(SIDEBAR_KEY))
+    return saved >= SIDEBAR_MIN && saved <= SIDEBAR_MAX ? saved : 216
+  })
+  const [compact, setCompact] = useState(() => localStorage.getItem('sidebar-compact') === 'true')
+  const [resizing, setResizing] = useState(false)
+  const sidebarW = compact ? 80 : expandedWidth
+  const fitWidth = (width: number) => Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, width))
+  const saveWidth = (width: number) => {
+    const next = fitWidth(width)
+    setExpandedWidth(next)
+    localStorage.setItem(SIDEBAR_KEY, String(next))
+  }
+  const toggleSidebar = () => {
+    localStorage.setItem('sidebar-compact', String(!compact))
+    setCompact(!compact)
+  }
 
   useEffect(() => {
     void init()
@@ -110,9 +90,9 @@ export default function App(): JSX.Element {
   const selected = snapshot?.designs.find((d) => d.id === selectedDesignId)
 
   return (
-    <div className="app" style={{ gridTemplateColumns: `${sidebarW}px 1fr` }}>
-      <Sidebar />
-      <TopBar />
+    <div className={`app${resizing ? ' is-resizing' : ''}`} style={{ gridTemplateColumns: `${sidebarW}px minmax(0, 1fr)` }}>
+      <Sidebar compact={compact} onToggle={toggleSidebar} />
+      <TopBar showProjectPicker={compact} />
       <main className="main">
         {error && (
           <div className="card row gap-sm" role="alert">
@@ -130,63 +110,43 @@ export default function App(): JSX.Element {
       {selected && !loadingSnapshot && (
         <DesignDrawer key={selected.id} design={selected} onClose={() => openDesign(null)} />
       )}
-      <div
-        className={`splitter${resizing ? ' dragging' : ''}`}
-        style={{ left: sidebarW }}
-        onPointerDown={startResize}
-        role="separator"
-        aria-orientation="vertical"
-        aria-label={t('navigation.resizeSidebar')}
-      />
+      {!compact && (
+        <div
+          className="splitter"
+          style={{ left: sidebarW }}
+          role="separator"
+          tabIndex={0}
+          aria-orientation="vertical"
+          aria-label={t('navigation.resizeSidebar')}
+          aria-controls="research-sidebar"
+          aria-valuemin={SIDEBAR_MIN}
+          aria-valuemax={SIDEBAR_MAX}
+          aria-valuenow={expandedWidth}
+          onPointerDown={(event) => {
+            if (event.button !== 0 || !event.isPrimary) return
+            event.currentTarget.setPointerCapture(event.pointerId)
+            setResizing(true)
+          }}
+          onPointerMove={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) setExpandedWidth(fitWidth(event.clientX))
+          }}
+          onPointerUp={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) saveWidth(event.clientX)
+          }}
+          onLostPointerCapture={() => setResizing(false)}
+          onKeyDown={(event) => {
+            const widths: Record<string, number> = {
+              ArrowLeft: expandedWidth - 12, ArrowRight: expandedWidth + 12,
+              Home: SIDEBAR_MIN, End: SIDEBAR_MAX
+            }
+            if (!Object.hasOwn(widths, event.key)) return
+            event.preventDefault()
+            saveWidth(widths[event.key])
+          }}
+        />
+      )}
     </div>
   )
-}
-
-/** Persisted, drag-resizable sidebar width. */
-function useSidebarWidth(): {
-  width: number
-  resizing: boolean
-  startResize: (e: React.PointerEvent) => void
-} {
-  const [width, setWidth] = useState<number>(() => {
-    const saved = Number(localStorage.getItem(SIDEBAR_KEY))
-    return saved >= SIDEBAR_MIN && saved <= SIDEBAR_MAX ? saved : 216
-  })
-  const [resizing, setResizing] = useState(false)
-  const frame = useRef<number | null>(null)
-
-  const startResize = useCallback((e: React.PointerEvent) => {
-    e.preventDefault()
-    setResizing(true)
-    document.body.classList.add('is-resizing')
-
-    const onMove = (ev: PointerEvent) => {
-      if (frame.current != null) return
-      frame.current = requestAnimationFrame(() => {
-        frame.current = null
-        const next = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, ev.clientX))
-        setWidth(next)
-      })
-    }
-    const onUp = () => {
-      setResizing(false)
-      document.body.classList.remove('is-resizing')
-      if (frame.current != null) {
-        cancelAnimationFrame(frame.current)
-        frame.current = null
-      }
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      setWidth((w) => {
-        localStorage.setItem(SIDEBAR_KEY, String(w))
-        return w
-      })
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-  }, [])
-
-  return { width, resizing, startResize }
 }
 
 function renderView(view: ViewKey): JSX.Element {
