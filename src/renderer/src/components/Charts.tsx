@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n'
 import { useMemo } from 'react'
 import type { CalibrationProfile, SystemStatistics, EloSnapshot } from '@shared/domain'
 
@@ -6,13 +7,14 @@ import type { CalibrationProfile, SystemStatistics, EloSnapshot } from '@shared/
  * and the best Elo across supervisor cycles. Hand-rolled SVG to stay on-brand.
  */
 export function EloChart({ stats }: { stats: SystemStatistics[] }): JSX.Element {
+  const { t } = useI18n()
   const W = 640
   const H = 220
   const pad = { l: 44, r: 16, t: 14, b: 26 }
 
   const pts = stats.filter((s) => s.cycle > 0)
   if (pts.length < 2) {
-    return <div className="empty" style={{ height: H }}>Elo trend appears once the tournament has a few cycles.</div>
+    return <div className="empty" style={{ height: H }}>{t('charts.eloTrendAppearsOnceTheTournament')}</div>
   }
 
   const xs = pts.map((s) => s.cycle)
@@ -45,29 +47,24 @@ export function EloChart({ stats }: { stats: SystemStatistics[] }): JSX.Element 
       {pts.map((s, i) => (
         <circle key={i} cx={sx(s.cycle)} cy={sy(s.topEloAvg10)} r="2.4" fill="var(--accent)" />
       ))}
-      <text x={pad.l} y={H - 6} fontSize="10" fill="var(--text-faint)">cycle {minX}</text>
-      <text x={W - pad.r} y={H - 6} fontSize="10" fill="var(--text-faint)" textAnchor="end">
-        cycle {maxX}
-      </text>
+      <text x={pad.l} y={H - 6} fontSize="10" fill="var(--text-faint)">{t('tournament.cycle', { cycle: minX })}</text>
+      <text x={W - pad.r} y={H - 6} fontSize="10" fill="var(--text-faint)" textAnchor="end">{t('tournament.cycle', { cycle: maxX })}</text>
     </svg>
   )
 }
 
 export function ChartLegend(): JSX.Element {
+  const { t } = useI18n()
   return (
     <div className="row gap-md" style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>
       <span className="row gap-sm">
         <svg width="20" height="8">
           <line x1="0" y1="4" x2="20" y2="4" stroke="var(--accent)" strokeWidth="2" />
-        </svg>
-        Top-10 avg Elo
-      </span>
+        </svg>{t('monitor.top10AvgElo')}</span>
       <span className="row gap-sm">
         <svg width="20" height="8">
           <line x1="0" y1="4" x2="20" y2="4" stroke="var(--blue)" strokeWidth="2" strokeDasharray="4 3" />
-        </svg>
-        Best Elo
-      </span>
+        </svg>{t('monitor.bestElo')}</span>
     </div>
   )
 }
@@ -101,14 +98,13 @@ export function CalibrationScatter({
 }: {
   points: { predicted: number; measured: number; label: string }[]
 }): JSX.Element {
+  const { t } = useI18n()
   const W = 320
   const H = 240
   const pad = 34
   if (points.length === 0) {
     return (
-      <div className="empty" style={{ height: H }}>
-        Record measured results with a baseline to see calibration.
-      </div>
+      <div className="empty" style={{ height: H }}>{t('charts.recordMeasuredResultsWithABaseline')}</div>
     )
   }
   const vals = points.flatMap((p) => [p.predicted, p.measured])
@@ -132,27 +128,24 @@ export function CalibrationScatter({
           fill={Math.sign(p.predicted) === Math.sign(p.measured) ? 'var(--green)' : 'var(--red)'}
           opacity={0.85}
         >
-          <title>{`${p.label}\npredicted ${Math.round(p.predicted * 100)}% · measured ${Math.round(p.measured * 100)}%`}</title>
+          <title>{t('charts.predictedMeasured', { design: p.label, predicted: Math.round(p.predicted * 100), measured: Math.round(p.measured * 100) })}</title>
         </circle>
       ))}
-      <text x={W - 6} y={sy(0) - 4} textAnchor="end" fontSize="10" fill="var(--text-faint)">
-        predicted →
-      </text>
-      <text x={sx(0) + 4} y={12} fontSize="10" fill="var(--text-faint)">
-        measured ↑
-      </text>
+      <text x={W - 6} y={sy(0) - 4} textAnchor="end" fontSize="10" fill="var(--text-faint)">{t('charts.predicted')}</text>
+      <text x={sx(0) + 4} y={12} fontSize="10" fill="var(--text-faint)">{t('charts.measured')}</text>
     </svg>
   )
 }
 
 /** Signed-bias-over-cycles: is the model's over/under-prediction shrinking? */
 export function BiasTrend({ profiles }: { profiles: CalibrationProfile[] }): JSX.Element {
+  const { t } = useI18n()
   const W = 320
   const H = 120
   const pad = { l: 30, r: 10, t: 10, b: 18 }
   const pts = profiles.filter((p) => p.nPairs > 0)
   if (pts.length < 1) {
-    return <div className="empty" style={{ height: H }}>No calibration history yet.</div>
+    return <div className="empty" style={{ height: H }}>{t('charts.noCalibrationHistoryYet')}</div>
   }
   const ys = pts.map((p) => p.signedBias)
   const lim = Math.max(0.05, ...ys.map((v) => Math.abs(v))) * 1.2
@@ -167,7 +160,7 @@ export function BiasTrend({ profiles }: { profiles: CalibrationProfile[] }): JSX
       <path d={d} fill="none" stroke="var(--amber)" strokeWidth="2" />
       {pts.map((p, i) => (
         <circle key={i} cx={sx(i)} cy={sy(p.signedBias)} r="2.6" fill="var(--amber)">
-          <title>{`cycle ${p.cycle}: signed bias ${Math.round(p.signedBias * 100)} pts (n=${p.nPairs})`}</title>
+          <title>{t('charts.cycleSignedBiasPtsN', { cycle: p.cycle, points: Math.round(p.signedBias * 100), count: p.nPairs })}</title>
         </circle>
       ))}
     </svg>

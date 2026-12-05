@@ -301,6 +301,21 @@ expert review. The **Engineering roadmap** synthesizes the research; **Research
 monitor**, **AI comparisons**, **Strategy map** and **Activity log** expose the
 underlying computational details when needed.
 
+## Interface language
+
+Choose **Settings → Appearance → Interface language** to switch between English
+and Simplified Chinese. The change applies immediately and is saved on the device.
+On first launch, the app uses the first supported system language and defaults to
+English when none match. Project data, model responses, external messages and
+export contents keep their original language.
+
+To add a language, create a catalog in [`src/renderer/src/i18n`](src/renderer/src/i18n)
+with the same message keys and interpolation parameters as the English catalog.
+Register its BCP 47 language tag, native name and writing direction in `locale.ts`.
+Use a plural message with an `other` form and the applicable
+`Intl.PluralRules` categories when wording changes with a count.
+Run `npm run check` to verify the catalogs and build.
+
 ## Repository layout
 
 ```

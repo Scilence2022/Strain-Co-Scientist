@@ -1,3 +1,4 @@
+import { useI18n, type MessageKey } from './i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStore, type ViewKey } from './store/useStore'
 import {
@@ -28,27 +29,27 @@ import { Settings } from './views/Settings'
 
 export const NAV: {
   key: ViewKey
-  label: string
-  group: string
+  label: MessageKey
+  group: MessageKey
   icon: (p: { size?: number }) => JSX.Element
 }[] = [
-  { key: 'dashboard', label: 'Research workbench', group: 'Lab workflow', icon: IconDashboard },
-  { key: 'campaigns', label: 'Research projects', group: 'Lab workflow', icon: IconCampaigns },
-  { key: 'hosts', label: 'Host selection', group: 'Lab workflow', icon: IconBeaker },
-  { key: 'pathways', label: 'Metabolic pathways', group: 'Lab workflow', icon: IconGraph },
-  { key: 'designs', label: 'Metabolic targets', group: 'Lab workflow', icon: IconBeaker },
+  { key: 'dashboard', label: 'common.researchWorkbench', group: 'navigation.labWorkflow', icon: IconDashboard },
+  { key: 'campaigns', label: 'common.researchProjects', group: 'navigation.labWorkflow', icon: IconCampaigns },
+  { key: 'hosts', label: 'common.hostSelection', group: 'navigation.labWorkflow', icon: IconBeaker },
+  { key: 'pathways', label: 'common.metabolicPathways', group: 'navigation.labWorkflow', icon: IconGraph },
+  { key: 'designs', label: 'common.metabolicTargets', group: 'navigation.labWorkflow', icon: IconBeaker },
   {
     key: 'experiments',
-    label: 'Experiments & results',
-    group: 'Lab workflow',
+    label: 'common.experimentsResults',
+    group: 'navigation.labWorkflow',
     icon: IconExperiment
   },
-  { key: 'overview', label: 'Engineering roadmap', group: 'Lab workflow', icon: IconOverview },
-  { key: 'expert', label: 'Scientist input', group: 'Lab workflow', icon: IconExpert },
-  { key: 'monitor', label: 'Research monitor', group: 'Research details', icon: IconDashboard },
-  { key: 'tournament', label: 'AI comparisons', group: 'Research details', icon: IconTournament },
-  { key: 'proximity', label: 'Strategy map', group: 'Research details', icon: IconGraph },
-  { key: 'log', label: 'Activity log', group: 'Research details', icon: IconLog }
+  { key: 'overview', label: 'common.engineeringRoadmap', group: 'navigation.labWorkflow', icon: IconOverview },
+  { key: 'expert', label: 'common.scientistInput', group: 'navigation.labWorkflow', icon: IconExpert },
+  { key: 'monitor', label: 'navigation.researchMonitor', group: 'navigation.researchDetails', icon: IconDashboard },
+  { key: 'tournament', label: 'navigation.aiComparisons', group: 'navigation.researchDetails', icon: IconTournament },
+  { key: 'proximity', label: 'navigation.strategyMap', group: 'navigation.researchDetails', icon: IconGraph },
+  { key: 'log', label: 'common.activityLog', group: 'navigation.researchDetails', icon: IconLog }
 ]
 
 const SIDEBAR_MIN = 180
@@ -56,6 +57,7 @@ const SIDEBAR_MAX = 420
 const SIDEBAR_KEY = 'sidebar-width'
 
 export default function App(): JSX.Element {
+  const { t } = useI18n()
   const {
     ready,
     view,
@@ -94,13 +96,11 @@ export default function App(): JSX.Element {
         <div className="empty" style={{ height: '100vh' }}>
           {error ? (
             <div className="col gap-sm" role="alert">
-              <p>Could not load Strain Co-Scientist: {error}</p>
-              <button className="btn btn-primary" onClick={() => void init()}>
-                Retry
-              </button>
+              <p>{t('navigation.loadError', { error })}</p>
+              <button className="btn btn-primary" onClick={() => void init()}>{t('common.retry')}</button>
             </div>
           ) : (
-            'Loading Strain Co-Scientist…'
+            t('navigation.loadingStrainCoScientist')
           )}
         </div>
       </div>
@@ -117,18 +117,12 @@ export default function App(): JSX.Element {
         {error && (
           <div className="card row gap-sm" role="alert">
             <span>{error}</span>
-            <button className="btn btn-sm" onClick={() => void refreshSnapshot()}>
-              Retry
-            </button>
-            <button className="btn btn-sm btn-ghost" onClick={clearError}>
-              Dismiss
-            </button>
+            <button className="btn btn-sm" onClick={() => void refreshSnapshot()}>{t('common.retry')}</button>
+            <button className="btn btn-sm btn-ghost" onClick={clearError}>{t('common.dismiss')}</button>
           </div>
         )}
         {loadingSnapshot ? (
-          <div className="empty" role="status">
-            Loading project…
-          </div>
+          <div className="empty" role="status">{t('navigation.loadingProject')}</div>
         ) : (
           <div key={selectedId}>{renderView(view)}</div>
         )}
@@ -142,7 +136,7 @@ export default function App(): JSX.Element {
         onPointerDown={startResize}
         role="separator"
         aria-orientation="vertical"
-        aria-label="Resize sidebar"
+        aria-label={t('navigation.resizeSidebar')}
       />
     </div>
   )

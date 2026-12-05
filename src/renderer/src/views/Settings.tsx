@@ -1,9 +1,9 @@
+import { isLocale, LOCALES, useI18n, type MessageKey } from '../i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../store/useStore'
 import { IconCheck, IconRefresh } from '../components/Icons'
 import { ProviderSettings, type ModelDiscovery } from './ProviderSettings'
 import {
-  AGENT_LABELS,
   type AgentRole,
   type AppSettings,
   type LLMProvider,
@@ -28,19 +28,19 @@ import {
 
 const OVERRIDABLE: AgentRole[] = ['generation', 'reflection', 'ranking', 'proximity', 'evolution', 'meta-review']
 
-const THEME_OPTIONS: { value: UiTheme; label: string }[] = [
-  { value: 'dark', label: 'Dark' },
-  { value: 'light', label: 'Light' }
+const THEME_OPTIONS: { value: UiTheme; label: MessageKey }[] = [
+  { value: 'dark', label: 'settings.dark' },
+  { value: 'light', label: 'settings.light' }
 ]
 
 type TabKey = 'providers' | 'models' | 'appearance' | 'engine' | 'grounding'
 
-const TABS: { key: TabKey; label: string }[] = [
-  { key: 'providers', label: 'Providers' },
-  { key: 'models', label: 'Model Selection' },
-  { key: 'appearance', label: 'Appearance' },
-  { key: 'engine', label: 'Engine' },
-  { key: 'grounding', label: 'MCP Servers' }
+const TABS: { key: TabKey; label: MessageKey }[] = [
+  { key: 'providers', label: 'common.providers' },
+  { key: 'models', label: 'common.modelSelection' },
+  { key: 'appearance', label: 'settings.appearance' },
+  { key: 'engine', label: 'settings.engine' },
+  { key: 'grounding', label: 'settings.mcpServers' }
 ]
 
 /** Human-readable token count, e.g. 128000 → "128K", 1000000 → "1M". */
@@ -51,11 +51,11 @@ function fmtTokens(n: number): string {
 }
 
 function ModelLimitsHint({ model }: { model: string }): JSX.Element {
+  const { t } = useI18n()
   const caps = modelCapabilities(model)
   return (
     <span className="hint">
-      Detected limits: {fmtTokens(caps.contextWindow)} context · {fmtTokens(caps.maxOutput)} max output. Requests are clamped to
-      this automatically.
+      {t('settings.detectedModelLimits', { context: fmtTokens(caps.contextWindow), output: fmtTokens(caps.maxOutput) })}
     </span>
   )
 }
@@ -65,6 +65,7 @@ function credentials(account?: ProviderAccountConfig): ProviderCredentials {
 }
 
 export function Settings(): JSX.Element {
+  const { t } = useI18n()
   const { settings, setSettings } = useStore()
   const [draft, setDraft] = useState<AppSettings | null>(settings ? structuredClone(settings) : null)
   const [saving, setSaving] = useState(false)
@@ -77,7 +78,7 @@ export function Settings(): JSX.Element {
   const [modelFetch, setModelFetch] = useState<ModelDiscovery>({})
   const requests = useRef(new Map<LLMProvider, symbol>())
 
-  if (!draft) return <div className="page">Loading…</div>
+  if (!draft) return <div className="page">{t('settings.loading')}</div>
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(settings)
   const fastTier = draft.llm.tiers.fastTier
@@ -186,23 +187,23 @@ export function Settings(): JSX.Element {
   return (
     <div className="page settings-page col gap-lg">
       <div className="row wrap gap-sm">
-        <h1>Settings</h1>
+        <h1>{t('common.settings')}</h1>
         <span className="spacer" />
-        {dirty ? <span className="hint" role="status">Unsaved changes</span> : saved && (
-          <span className="badge ok" role="status"><IconCheck size={12} /> Saved</span>
+        {dirty ? <span className="hint" role="status">{t('settings.unsavedChanges')}</span> : saved && (
+          <span className="badge ok" role="status"><IconCheck size={12} />{' '}{t('settings.saved')}</span>
         )}
         <button className="btn btn-primary" onClick={save} disabled={!dirty || saving}>
-          {saving ? 'Saving…' : 'Save changes'}
+          {saving ? t('common.saving') : t('common.saveChanges')}
         </button>
       </div>
 
       {saveError && <p className="form-error" role="alert">{saveError}</p>}
 
-      <div className="tabs" role="tablist" aria-label="Settings sections">
-        {TABS.map((t) => (
-          <button key={t.key} role="tab" aria-selected={tab === t.key}
-            className={`tab${tab === t.key ? ' active' : ''}`} onClick={() => setTab(t.key)}>
-            {t.label}
+      <div className="tabs" role="tablist" aria-label={t('settings.settingsSections')}>
+        {TABS.map(({ key, label }) => (
+          <button key={key} role="tab" aria-selected={tab === key}
+            className={`tab${tab === key ? ' active' : ''}`} onClick={() => setTab(key)}>
+            {t(label)}
           </button>
         ))}
       </div>
@@ -241,6 +242,7 @@ function ModelsTab({
   llmTest: LlmPingResult | 'loading' | null
   onTest: () => void
 }): JSX.Element {
+  const { t } = useI18n()
   // Providers offered in the selectors: all enabled ones, plus any already
   // referenced by a tier/override (so an existing selection never disappears).
   const selectable = useMemo<ProviderDefinition[]>(() => {
@@ -261,29 +263,27 @@ function ModelsTab({
     <div className="col gap-lg">
       <div className="card pad-lg">
         <div className="row" style={{ marginBottom: 14 }}>
-          <div className="card-title">Tier models</div>
+          <div className="card-title">{t('settings.tierModels')}</div>
           <span className="spacer" />
           <button className="btn btn-sm" onClick={onTest} disabled={llmTest === 'loading' ||
             !draft.llm.providers[draft.llm.tiers.fastTier.provider]?.enabled || !draft.llm.tiers.fastTier.model.trim()}>
-            <IconRefresh size={13} /> {llmTest === 'loading' ? 'Testing…' : 'Test fast-tier model'}
+            <IconRefresh size={13} /> {llmTest === 'loading' ? t('settings.testing') : t('settings.testFastTierModel')}
           </button>
         </div>
         {noneEnabled && (
-          <div className="badge warn" style={{ display: 'inline-flex', marginBottom: 14 }}>
-            No providers enabled — enable one on the Providers tab first.
-          </div>
+          <div className="badge warn" style={{ display: 'inline-flex', marginBottom: 14 }}>{t('settings.noProvidersEnabledEnableOneOn')}</div>
         )}
         {llmTest && llmTest !== 'loading' && (
           <div className={`badge ${llmTest.ok ? 'ok' : 'err'}`} style={{ marginBottom: 14, display: 'inline-flex' }}>
             {llmTest.ok
-              ? `Connected · "${llmTest.message}"${llmTest.model ? ` · ${llmTest.model}` : ''}`
-              : `Failed: ${llmTest.message}`}
+              ? t('settings.connected', { reply: llmTest.message, timing: llmTest.model ? ` · ${llmTest.model}` : '' })
+              : t('settings.failed', { error: llmTest.message })}
           </div>
         )}
 
         <div className="grid grid-2">
           <ModelRefField
-            label="High-tier model (Generation / Reflection / Meta-review)"
+            label={t('settings.highTierModelGenerationReflectionMeta')}
             value={draft.llm.tiers.highTier}
             selectable={selectable}
             accounts={draft.llm.providers}
@@ -291,7 +291,7 @@ function ModelsTab({
             onChange={(ref) => patch((d) => (d.llm.tiers.highTier = ref))}
           />
           <ModelRefField
-            label="Fast-tier model (Ranking / Proximity / Evolution)"
+            label={t('settings.fastTierModelRankingProximityEvolution')}
             value={draft.llm.tiers.fastTier}
             selectable={selectable}
             accounts={draft.llm.providers}
@@ -302,15 +302,13 @@ function ModelsTab({
 
         <div className="grid grid-2">
           <div className="field">
-            <label>Max output tokens</label>
+            <label>{t('settings.maxOutputTokens')}</label>
             <label className="checkbox-row" style={{ marginBottom: draft.llm.maxTokens > 0 ? 8 : 0 }}>
               <input
                 type="checkbox"
                 checked={draft.llm.maxTokens <= 0}
                 onChange={(e) => patch((d) => (d.llm.maxTokens = e.target.checked ? 0 : 8192))}
-              />
-              Auto — use each model's detected max output
-            </label>
+              />{t('settings.autoUseEachModelSDetected')}</label>
             {draft.llm.maxTokens > 0 && (
               <input
                 type="number"
@@ -322,12 +320,12 @@ function ModelsTab({
             )}
             <span className="hint">
               {draft.llm.maxTokens > 0
-                ? "Caps the output budget when an agent doesn't request its own — still clamped down to the model's detected max output."
-                : "Each request uses the model's full detected max output. Uncheck to cap it lower (e.g. to reduce cost or latency)."}
+                ? t('settings.capsTheOutputBudgetWhenAn')
+                : t('settings.eachRequestUsesTheModelS')}
             </span>
           </div>
           <div className="field">
-            <label>Temperature (OpenAI-compatible only)</label>
+            <label>{t('settings.temperatureOpenaiCompatibleOnly')}</label>
             <input
               type="number"
               min={0}
@@ -336,30 +334,26 @@ function ModelsTab({
               value={draft.llm.temperature}
               onChange={(e) => patch((d) => (d.llm.temperature = +e.target.value))}
             />
-            <span className="hint">Honoured by OpenAI-compatible providers. Ignored for Claude (Opus 4.8 removes sampling params).</span>
+            <span className="hint">{t('settings.honouredByOpenaiCompatibleProvidersIgnored')}</span>
           </div>
         </div>
       </div>
 
       <div className="card pad-lg">
-        <div className="card-title" style={{ marginBottom: 6 }}>
-          Per-agent model overrides
-        </div>
-        <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0, marginBottom: 14 }}>
-          Optionally route an individual agent to a specific provider + model. Leave the model blank to use the tier default.
-        </p>
+        <div className="card-title" style={{ marginBottom: 6 }}>{t('settings.perAgentModelOverrides')}</div>
+        <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0, marginBottom: 14 }}>{t('settings.optionallyRouteAnIndividualAgentTo')}</p>
         <div className="grid grid-2">
           {OVERRIDABLE.map((a) => {
             const ref = draft.llm.overrides[a]
             return (
               <ModelRefField
                 key={a}
-                label={AGENT_LABELS[a]}
+                label={t(`agent.${a}`)}
                 value={ref ?? { provider: draft.llm.tiers.highTier.provider, model: '' }}
                 selectable={selectable}
                 accounts={draft.llm.providers}
                 defaultTier="high"
-                placeholder="(use tier default)"
+                placeholder={t('settings.useTierDefault')}
                 onChange={(next) =>
                   patch((d) => {
                     if (next.model.trim()) d.llm.overrides[a] = next
@@ -395,6 +389,7 @@ function ModelRefField({
   onChange: (ref: ModelRef) => void
   onClear?: () => void
 }): JSX.Element {
+  const { t } = useI18n()
   const isOverride = placeholder !== undefined
   // For overrides with no committed model, the provider is held locally so the
   // dropdown doesn't snap back to the tier default before a model is picked.
@@ -448,30 +443,26 @@ function ModelRefField({
           ))}
         </select>
         <select value={custom ? '__custom__' : curModel} onChange={(e) => changeModel(e.target.value)} style={{ flex: 1 }}>
-          {isOverride && <option value="">{placeholder ?? '(use tier default)'}</option>}
+          {isOverride && <option value="">{placeholder ?? t('settings.useTierDefault')}</option>}
           {listedIds.length === 0 && !isOverride && (
-            <option value="" disabled>
-              No models — refresh on Providers tab
-            </option>
+            <option value="" disabled>{t('settings.noModelsRefreshOnProvidersTab')}</option>
           )}
           {listedIds.map((id) => (
             <option key={id} value={id}>
               {modelLabelFor(activeDef, id)}
             </option>
           ))}
-          {allowCustom && <option value="__custom__">Custom model id…</option>}
+          {allowCustom && <option value="__custom__">{t('settings.customModelId')}</option>}
         </select>
         {onClear && (
-          <button type="button" className="btn btn-sm" title="Clear override (use tier default)" onClick={onClear}>
-            Default
-          </button>
+          <button type="button" className="btn btn-sm" title={t('settings.clearOverrideUseTierDefault')} onClick={onClear}>{t('settings.default')}</button>
         )}
       </div>
       {custom && (
         <input
           value={curModel}
           autoFocus
-          placeholder="custom model id (e.g. gpt-4o, deepseek-chat)"
+          placeholder={t('settings.customModelIdEGGpt')}
           onChange={(e) => onChange({ provider: activeProvider, model: e.target.value })}
         />
       )}
@@ -491,17 +482,26 @@ function AppearanceTab({
   draft: AppSettings
   patch: (fn: (d: AppSettings) => void) => void
 }): JSX.Element {
+  const { t, locale, setLocale } = useI18n()
   return (
     <div className="card pad-lg">
-      <div className="card-title" style={{ marginBottom: 6 }}>
-        Appearance
+      <div className="card-title" style={{ marginBottom: 6 }}>{t('settings.appearance')}</div>
+      <div className="field">
+        <label htmlFor="interface-locale">{t('settings.interfaceLanguage')}</label>
+        <select id="interface-locale" value={locale} onChange={(event) => {
+          const next = event.target.value
+          if (isLocale(next)) setLocale(next)
+        }}>
+          {Object.entries(LOCALES).map(([tag, { name }]) => (
+            <option key={tag} value={tag} lang={tag}>{name}</option>
+          ))}
+        </select>
+        <span className="hint">{t('settings.languageAppliesImmediately')}</span>
       </div>
-      <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0, marginBottom: 14 }}>
-        Choose the interface colour theme. Applies instantly.
-      </p>
+      <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0, marginBottom: 14 }}>{t('settings.chooseTheInterfaceColourThemeApplies')}</p>
       <div className="field" style={{ marginBottom: 0 }}>
-        <label>UI style</label>
-        <div className="row gap-sm" role="radiogroup" aria-label="UI style">
+        <label>{t('settings.uiStyle')}</label>
+        <div className="row gap-sm" role="radiogroup" aria-label={t('settings.uiStyle')}>
           {THEME_OPTIONS.map((opt) => (
             <button
               key={opt.value}
@@ -514,11 +514,11 @@ function AppearanceTab({
                 document.documentElement.setAttribute('data-theme', opt.value)
               }}
             >
-              {opt.label}
+              {t(opt.label)}
             </button>
           ))}
         </div>
-        <span className="hint">Light theme uses the same teal accent on bright surfaces.</span>
+        <span className="hint">{t('settings.lightThemeUsesTheSameTeal')}</span>
       </div>
     </div>
   )
@@ -535,13 +535,12 @@ function EngineTab({
   draft: AppSettings
   patch: (fn: (d: AppSettings) => void) => void
 }): JSX.Element {
+  const { t } = useI18n()
   return (
     <div className="card pad-lg">
-      <div className="card-title" style={{ marginBottom: 14 }}>
-        Engine
-      </div>
+      <div className="card-title" style={{ marginBottom: 14 }}>{t('settings.engine')}</div>
       <div className="field">
-        <label>Worker concurrency</label>
+        <label>{t('settings.workerConcurrency')}</label>
         <input
           type="number"
           min={1}
@@ -549,16 +548,14 @@ function EngineTab({
           value={draft.run.concurrency}
           onChange={(e) => patch((d) => (d.run.concurrency = +e.target.value))}
         />
-        <span className="hint">Max simultaneous agent tasks.</span>
+        <span className="hint">{t('settings.maxSimultaneousAgentTasks')}</span>
       </div>
       <label className="checkbox-row" style={{ marginTop: 6 }}>
         <input
           type="checkbox"
           checked={draft.safety.enforceBiosafety}
           onChange={(e) => patch((d) => (d.safety.enforceBiosafety = e.target.checked))}
-        />
-        Enforce biosafety gate (auto-reject low-safety designs)
-      </label>
+        />{t('settings.enforceBiosafetyGateAutoRejectLow')}</label>
     </div>
   )
 }
@@ -578,17 +575,13 @@ function GroundingTab({
   tests: Record<string, McpTestResult | 'loading'>
   onTestMcp: (server: 'deepResearch' | 'codexomics') => void
 }): JSX.Element {
+  const { t } = useI18n()
   return (
     <div className="card pad-lg">
-      <div className="card-title" style={{ marginBottom: 6 }}>
-        Grounding — MCP servers
-      </div>
-      <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0 }}>
-        Optional. Connect the deep-research server for literature grounding and CodeXomics for genomic data &amp; construct
-        design.
-      </p>
+      <div className="card-title" style={{ marginBottom: 6 }}>{t('settings.groundingMcpServers')}</div>
+      <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0 }}>{t('settings.optionalConnectTheDeepResearchServer')}</p>
       <McpRow
-          label="Deep Research (literature)"
+          label={t('settings.deepResearchLiterature')}
           cfg={draft.mcp.deepResearch}
           onToggle={(v) => patch((d) => (d.mcp.deepResearch.enabled = v))}
           onUrl={(v) => patch((d) => (d.mcp.deepResearch.url = v))}
@@ -598,7 +591,7 @@ function GroundingTab({
         />
         <div className="divider" />
         <McpRow
-          label="CodeXomics (genomics)"
+          label={t('settings.codexomicsGenomics')}
           cfg={draft.mcp.codexomics}
           onToggle={(v) => patch((d) => (d.mcp.codexomics.enabled = v))}
           onUrl={(v) => patch((d) => (d.mcp.codexomics.url = v))}
@@ -640,6 +633,7 @@ function McpRow({
   result?: McpTestResult | 'loading'
   onTest: () => void
 }): JSX.Element {
+  const { t } = useI18n()
   return (
     <div>
       <div className="row" style={{ marginBottom: 8 }}>
@@ -649,19 +643,19 @@ function McpRow({
         </label>
         <span className="spacer" />
         <button className="btn btn-sm" disabled={!cfg.enabled || result === 'loading'} onClick={onTest}>
-          <IconRefresh size={13} /> {result === 'loading' ? 'Testing…' : 'Test connection'}
+          <IconRefresh size={13} /> {result === 'loading' ? t('settings.testing') : t('settings.testConnection')}
         </button>
       </div>
       <div className="grid grid-2">
         <div className="field" style={{ marginBottom: 8 }}>
-          <input value={cfg.url} onChange={(e) => onUrl(e.target.value)} placeholder="server URL" disabled={!cfg.enabled} />
+          <input value={cfg.url} onChange={(e) => onUrl(e.target.value)} placeholder={t('settings.serverUrl')} disabled={!cfg.enabled} />
         </div>
         <div className="field" style={{ marginBottom: 8 }}>
           <input
             type="password"
             value={cfg.accessToken ?? ''}
             onChange={(e) => onToken(e.target.value)}
-            placeholder="access token (optional)"
+            placeholder={t('settings.accessTokenOptional')}
             disabled={!cfg.enabled}
           />
         </div>
@@ -669,7 +663,7 @@ function McpRow({
       {result && result !== 'loading' && (
         <>
           <div className={`badge ${result.ok ? 'ok' : 'err'}`} style={{ marginBottom: result.ok && result.tools?.length ? 10 : 0 }}>
-            {result.ok ? `Connected · ${result.toolCount ?? 0} tools` : `Failed: ${result.message}`}
+            {result.ok ? t('settings.connectedTools', { count: result.toolCount ?? 0 }) : t('settings.failed', { error: result.message })}
           </div>
           {result.ok && result.tools?.length ? (
             <ToolList tools={result.tools} />

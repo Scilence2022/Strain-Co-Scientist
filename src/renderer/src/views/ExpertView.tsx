@@ -1,6 +1,7 @@
+import { useI18n } from '../i18n'
 import { useId, useState } from 'react'
 import {
-  COFACTORS, effectiveHost, engineeringScope, formatHost, METABOLIC_TARGET_CATEGORIES, METABOLIC_TARGET_LABELS,
+  COFACTORS, effectiveHost, engineeringScope, formatHost, METABOLIC_TARGET_CATEGORIES,
   type MetabolicTargetDraft
 } from '@shared/engineering'
 import { useStore } from '../store/useStore'
@@ -9,7 +10,7 @@ import { RecordResultForm } from '../components/Results'
 import { IconExpert, IconPlus, IconClose, IconFlag } from '../components/Icons'
 import {
   compareDesigns,
-  CRITERION_LABELS,
+  CRITERIA_KEYS,
   INTERVENTION_LABELS,
   type CriterionKey,
   type Intervention,
@@ -17,8 +18,9 @@ import {
 } from '@shared/domain'
 
 export function ExpertView(): JSX.Element {
+  const { t } = useI18n()
   const { snapshot, refreshSnapshot } = useStore()
-  if (!snapshot) return <div className="page"><Empty icon={<IconExpert size={36} />} title="No campaign selected" /></div>
+  if (!snapshot) return <div className="page"><Empty icon={<IconExpert size={36} />} title={t('common.noCampaignSelected')} /></div>
   const campaign = snapshot.campaign
   const scope = engineeringScope(campaign)
   const chassisDefault = formatHost(effectiveHost(campaign))
@@ -30,10 +32,8 @@ export function ExpertView(): JSX.Element {
   return (
     <div className="page page-narrow col gap-lg">
       <div>
-        <h2 style={{ fontSize: 'var(--fs-xl)', marginBottom: 6 }}>Scientist input</h2>
-        <div className="faint" style={{ fontSize: 'var(--fs-sm)' }}>
-          Steer the system: refine the goal, contribute your own design, review designs, and flag candidates for the wet lab.
-        </div>
+        <h2 style={{ fontSize: 'var(--fs-xl)', marginBottom: 6 }}>{t('common.scientistInput')}</h2>
+        <div className="faint" style={{ fontSize: 'var(--fs-sm)' }}>{t('scientist.steerTheSystemRefineTheGoal')}</div>
       </div>
 
       <RefineGoal campaignId={campaign.id} current={campaign.goal} onDone={refreshSnapshot} />
@@ -44,10 +44,10 @@ export function ExpertView(): JSX.Element {
 
       <div className="card">
         <div className="card-head">
-          <div className="card-title">Lab shortlist ({flagged.length})</div>
+          <div className="card-title">{t('scientist.labShortlist', { count: flagged.length })}</div>
         </div>
         {flagged.length === 0 ? (
-          <span className="faint">No candidates shortlisted. Compare designs in Metabolic targets and choose candidates for your lab.</span>
+          <span className="faint">{t('scientist.noCandidatesShortlistedCompareDesignsIn')}</span>
         ) : (
           <div className="col gap-sm">
             {flagged.map((d) => (
@@ -63,8 +63,7 @@ export function ExpertView(): JSX.Element {
                     refreshSnapshot()
                   }}
                 >
-                  <IconFlag size={13} /> Remove from shortlist
-                </button>
+                  <IconFlag size={13} />{' '}{t('designs.removeFromShortlist')}</button>
               </div>
             ))}
           </div>
@@ -72,9 +71,9 @@ export function ExpertView(): JSX.Element {
       </div>
 
       <div className="card">
-        <div className="section-title">Add a candidate to your lab shortlist</div>
+        <div className="section-title">{t('scientist.addACandidateToYourLab')}</div>
         {active.length === 0 ? (
-          <span className="faint">No designs yet.</span>
+          <span className="faint">{t('scientist.noDesignsYet')}</span>
         ) : (
           <div className="col gap-sm" style={{ maxHeight: 240, overflowY: 'auto' }}>
             {[...active].sort((a, b) => b.elo - a.elo).slice(0, 12).map((d) => (
@@ -88,7 +87,7 @@ export function ExpertView(): JSX.Element {
                     refreshSnapshot()
                   }}
                 >
-                  {d.status === 'flagged' ? 'Remove from shortlist' : 'Shortlist'}
+                  {d.status === 'flagged' ? t('designs.removeFromShortlist') : t('scientist.shortlist')}
                 </button>
               </div>
             ))}
@@ -100,22 +99,21 @@ export function ExpertView(): JSX.Element {
 }
 
 function RefineGoal({ campaignId, current, onDone }: { campaignId: string; current: string; onDone: () => void }): JSX.Element {
+  const { t } = useI18n()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   return (
     <div className="card">
-      <div className="section-title">Refine the research goal</div>
-      <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0 }}>
-        Add guidance in light of the current results. The Supervisor re-parses the plan on the next run.
-      </p>
+      <div className="section-title">{t('scientist.refineTheResearchGoal')}</div>
+      <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0 }}>{t('scientist.addGuidanceInLightOfThe')}</p>
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={3}
-        placeholder="e.g. Prioritise designs that avoid antibiotic markers and focus on the oxidative PPP for NADPH supply."
+        placeholder={t('scientist.goalRefinementExample')}
       />
       <div className="row" style={{ marginTop: 10 }}>
-        <span className="faint" style={{ fontSize: 'var(--fs-xs)' }}>{current.length} chars in current goal</span>
+        <span className="faint" style={{ fontSize: 'var(--fs-xs)' }}>{t('scientist.charsInCurrentGoal', { count: current.length })}</span>
         <span className="spacer" />
         <button
           className="btn btn-primary btn-sm"
@@ -127,9 +125,7 @@ function RefineGoal({ campaignId, current, onDone }: { campaignId: string; curre
             setBusy(false)
             onDone()
           }}
-        >
-          Add refinement
-        </button>
+        >{t('scientist.addRefinement')}</button>
       </div>
     </div>
   )
@@ -144,6 +140,7 @@ function RecordResult({
   onDone: () => void
   terminal: boolean
 }): JSX.Element {
+  const { t } = useI18n()
   const { snapshot } = useStore()
   const active = snapshot?.designs.filter((d) => d.status === 'active' || d.status === 'flagged') ?? []
   // Flagged designs (queued for the wet lab) float to the top of the picker.
@@ -158,15 +155,11 @@ function RecordResult({
 
   return (
     <div className="card">
-      <div className="section-title">Record an experimental result</div>
-      <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0 }}>
-        Feed wet-lab outcomes back in. Measured results outrank purely-predicted designs and recalibrate the agents.
-      </p>
+      <div className="section-title">{t('scientist.recordAnExperimentalResult')}</div>
+      <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0 }}>{t('scientist.feedWetLabOutcomesBackIn')}</p>
       {terminal && (
         <div className="row gap-sm" style={{ marginBottom: 10 }}>
-          <span className="faint" style={{ fontSize: 'var(--fs-sm)' }}>
-            This campaign has ended — re-open it to let the agents act on new data.
-          </span>
+          <span className="faint" style={{ fontSize: 'var(--fs-sm)' }}>{t('scientist.thisCampaignHasEndedReOpen')}</span>
           <span className="spacer" />
           <button
             className="btn btn-sm"
@@ -177,15 +170,13 @@ function RecordResult({
               setBusy(false)
               onDone()
             }}
-          >
-            Re-open campaign
-          </button>
+          >{t('scientist.reOpenCampaign')}</button>
         </div>
       )}
       <div className="field">
-        <label>Design</label>
+        <label>{t('common.design')}</label>
         <select value={designId} onChange={(e) => setDesignId(e.target.value)}>
-          <option value="">Select a design…</option>
+          <option value="">{t('scientist.selectADesign')}</option>
           {ordered.map((d) => (
             <option key={d.id} value={d.id}>
               {d.status === 'flagged' ? '★ ' : ''}
@@ -197,7 +188,7 @@ function RecordResult({
       {selected ? (
         <RecordResultForm key={selected.id} campaignId={campaignId} designId={selected.id} onDone={onDone} />
       ) : (
-        <span className="faint">Pick a design to record a result against.</span>
+        <span className="faint">{t('scientist.pickADesignToRecordA')}</span>
       )}
     </div>
   )
@@ -216,6 +207,7 @@ function ContributeDesign({
   fixedHost: boolean
   onDone: () => void
 }): JSX.Element {
+  const { t } = useI18n()
   const [title, setTitle] = useState('')
   const [summary, setSummary] = useState('')
   const [chassis, setChassis] = useState(chassisDefault)
@@ -260,26 +252,24 @@ function ContributeDesign({
 
   return (
     <div className="card">
-      <div className="section-title">Contribute your own design</div>
-      <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0 }}>
-        Your design enters the tournament alongside the system's and can be combined by the Evolution agent.
-      </p>
+      <div className="section-title">{t('scientist.contributeYourOwnDesign')}</div>
+      <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0 }}>{t('scientist.yourDesignEntersTheTournamentAlongside')}</p>
       <div className="field">
-        <label>Title</label>
+        <label>{t('scientist.title')}</label>
         <input value={title} onChange={(e) => setTitle(e.target.value)} />
       </div>
       <div className="field">
-        <label>Summary</label>
+        <label>{t('scientist.summary')}</label>
         <textarea rows={2} value={summary} onChange={(e) => setSummary(e.target.value)} />
       </div>
       <div className="grid grid-2">
         <div className="field">
-          <label>Chassis</label>
+          <label>{t('scientist.chassis')}</label>
           <input value={chassis} readOnly={fixedHost} onChange={(e) => setChassis(e.target.value)} />
         </div>
       </div>
 
-      <label style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>Interventions</label>
+      <label style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>{t('scientist.interventions')}</label>
       <div className="col gap-sm" style={{ margin: '6px 0 12px' }}>
         {interventions.map((iv, i) => (
           <div key={i} className="row gap-sm">
@@ -288,18 +278,18 @@ function ContributeDesign({
               style={{ width: 150 }}
               onChange={(e) => updateIv(setInterventions, i, { type: e.target.value as InterventionType })}
             >
-              {IV_TYPES.map((t) => (
-                <option key={t} value={t}>{INTERVENTION_LABELS[t]}</option>
+              {IV_TYPES.map((type) => (
+                <option key={type} value={type}>{t(`intervention.${type}`)}</option>
               ))}
             </select>
             <input
-              placeholder="targets (comma-sep)"
+              placeholder={t('scientist.targetsCommaSep')}
               value={iv.targets.join(', ')}
               onChange={(e) => updateIv(setInterventions, i, { targets: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })}
               style={{ width: 150 }}
             />
             <input
-              placeholder="details"
+              placeholder={t('scientist.details')}
               value={iv.details}
               onChange={(e) => updateIv(setInterventions, i, { details: e.target.value })}
             />
@@ -315,16 +305,15 @@ function ContributeDesign({
           style={{ alignSelf: 'flex-start' }}
           onClick={() => setInterventions([...interventions, { type: 'overexpression', targets: [], details: '' }])}
         >
-          <IconPlus size={13} /> Add intervention
-        </button>
+          <IconPlus size={13} />{' '}{t('scientist.addIntervention')}</button>
       </div>
 
       <div className="field">
-        <label>Mechanism</label>
+        <label>{t('designs.mechanism')}</label>
         <textarea rows={2} value={mechanism} onChange={(e) => setMechanism(e.target.value)} />
       </div>
       <div className="field">
-        <label>Predicted effect</label>
+        <label>{t('scientist.predictedEffect')}</label>
         <textarea rows={2} value={predictedEffect} onChange={(e) => setPredictedEffect(e.target.value)} />
       </div>
       {target ? (
@@ -332,14 +321,12 @@ function ContributeDesign({
       ) : (
         <button className="btn btn-sm" onClick={() =>
           setTarget({ name: '', category: 'rate-limiting-step', hypothesis: '', readout: '', limitation: '' })
-        }>Add target hypothesis</button>
+        }>{t('scientist.addTargetHypothesis')}</button>
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="row">
         <span className="spacer" />
-        <button className="btn btn-primary btn-sm" disabled={!valid || busy} onClick={submit}>
-          Save design
-        </button>
+        <button className="btn btn-primary btn-sm" disabled={!valid || busy} onClick={submit}>{t('scientist.saveDesign')}</button>
       </div>
     </div>
   )
@@ -348,32 +335,33 @@ function ContributeDesign({
 function TargetEditor({ target, onChange, onRemove }: {
   target: MetabolicTargetDraft; onChange: (target: MetabolicTargetDraft) => void; onRemove: () => void
 }): JSX.Element {
+  const { t } = useI18n()
   const id = useId()
   return (
     <fieldset className="card col gap-sm">
-      <legend>Target hypothesis</legend>
+      <legend>{t('scientist.targetHypothesis')}</legend>
       <div className="field">
-        <label htmlFor={`${id}-category`}>Target category</label>
+        <label htmlFor={`${id}-category`}>{t('designs.targetCategory')}</label>
         <select id={`${id}-category`} value={target.category} onChange={(e) =>
           onChange({ ...target, category: e.target.value as MetabolicTargetDraft['category'] })
         }>
           {METABOLIC_TARGET_CATEGORIES.map((category) =>
-            <option key={category} value={category}>{METABOLIC_TARGET_LABELS[category]}</option>
+            <option key={category} value={category}>{t(`target.${category}`)}</option>
           )}
         </select>
       </div>
       {([
-        ['name', 'Target name'],
-        ['hypothesis', 'Expected causal effect'],
-        ['readout', 'Measurement and control'],
-        ['limitation', 'Principal uncertainty']
+        ['name', t('scientist.targetName')],
+        ['hypothesis', t('scientist.expectedCausalEffect')],
+        ['readout', t('scientist.measurementAndControl')],
+        ['limitation', t('scientist.principalUncertainty')]
       ] as const).map(([field, label]) => (
         <div className="field" key={field}>
           <label htmlFor={`${id}-${field}`}>{label}</label>
           <input id={`${id}-${field}`} value={target[field]} onChange={(e) => onChange({ ...target, [field]: e.target.value })} />
         </div>
       ))}
-      <div className="row wrap gap-sm" aria-label="Relevant cofactors">
+      <div className="row wrap gap-sm" aria-label={t('scientist.relevantCofactors')}>
         {COFACTORS.map((cofactor) => (
           <label className="checkbox-row" key={cofactor}>
             <input type="checkbox" checked={target.cofactors?.includes(cofactor) ?? false} onChange={(e) => {
@@ -384,7 +372,7 @@ function TargetEditor({ target, onChange, onRemove }: {
           </label>
         ))}
       </div>
-      <div><button className="btn btn-sm btn-ghost" onClick={onRemove}>Remove hypothesis</button></div>
+      <div><button className="btn btn-sm btn-ghost" onClick={onRemove}>{t('scientist.removeHypothesis')}</button></div>
     </fieldset>
   )
 }
@@ -398,6 +386,7 @@ function updateIv(
 }
 
 function ProvideReview({ onDone }: { onDone: () => void }): JSX.Element {
+  const { t } = useI18n()
   const { snapshot } = useStore()
   const active = snapshot?.designs.filter((d) => d.status === 'active' || d.status === 'flagged') ?? []
   const [designId, setDesignId] = useState('')
@@ -425,35 +414,35 @@ function ProvideReview({ onDone }: { onDone: () => void }): JSX.Element {
 
   return (
     <div className="card">
-      <div className="section-title">Provide a review</div>
+      <div className="section-title">{t('scientist.provideAReview')}</div>
       <div className="grid grid-2">
         <div className="field">
-          <label>Design</label>
+          <label>{t('common.design')}</label>
           <select value={designId} onChange={(e) => setDesignId(e.target.value)}>
-            <option value="">Select a design…</option>
+            <option value="">{t('scientist.selectADesign')}</option>
             {[...active].sort((a, b) => b.elo - a.elo).map((d) => (
               <option key={d.id} value={d.id}>{d.title}</option>
             ))}
           </select>
         </div>
         <div className="field">
-          <label>Verdict</label>
+          <label>{t('scientist.verdict')}</label>
           <select value={verdict} onChange={(e) => setVerdict(e.target.value as any)}>
-            <option value="pass">Pass</option>
-            <option value="revise">Revise</option>
-            <option value="reject">Reject</option>
+            <option value="pass">{t('scientist.pass')}</option>
+            <option value="revise">{t('scientist.revise')}</option>
+            <option value="reject">{t('scientist.reject')}</option>
           </select>
         </div>
       </div>
       <div className="field">
-        <label>Review</label>
-        <textarea rows={3} value={narrative} onChange={(e) => setNarrative(e.target.value)} placeholder="Your assessment and rationale." />
+        <label>{t('scientist.review')}</label>
+        <textarea rows={3} value={narrative} onChange={(e) => setNarrative(e.target.value)} placeholder={t('scientist.yourAssessmentAndRationale')} />
       </div>
-      <label style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>Scores (optional)</label>
+      <label style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>{t('scientist.scoresOptional')}</label>
       <div className="row wrap gap-md" style={{ margin: '6px 0 12px' }}>
-        {(Object.keys(CRITERION_LABELS) as CriterionKey[]).map((k) => (
+        {CRITERIA_KEYS.map((k) => (
           <div key={k} className="col" style={{ width: 110 }}>
-            <span className="faint" style={{ fontSize: 'var(--fs-xs)' }}>{CRITERION_LABELS[k]}</span>
+            <span className="faint" style={{ fontSize: 'var(--fs-xs)' }}>{t(`criterion.${k}`)}</span>
             <input
               type="number"
               min={0}
@@ -469,9 +458,7 @@ function ProvideReview({ onDone }: { onDone: () => void }): JSX.Element {
       </div>
       <div className="row">
         <span className="spacer" />
-        <button className="btn btn-primary btn-sm" disabled={!designId || !narrative.trim() || busy} onClick={submit}>
-          Submit review
-        </button>
+        <button className="btn btn-primary btn-sm" disabled={!designId || !narrative.trim() || busy} onClick={submit}>{t('scientist.submitReview')}</button>
       </div>
     </div>
   )

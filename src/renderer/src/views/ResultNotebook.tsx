@@ -1,11 +1,13 @@
+import { resultScopeText } from '../i18n/display'
+import { useI18n, type MessageKey, type Translate } from '../i18n'
 import { createPortal } from 'react-dom'
 import { Fragment, useMemo, useState } from 'react'
 import {
   RESULT_OUTCOME_LABELS,
   type CampaignSnapshot,
-  type ExperimentalResult
+  type ExperimentalResult,
+  type ResultOutcome
 } from '@shared/domain'
-import { resultScopeLabel } from '@shared/engineering'
 import {
   ALL_RECORDS,
   controlChange,
@@ -14,7 +16,7 @@ import {
   type NotebookEntry,
   type NotebookFilters
 } from '@shared/resultNotebook'
-import { exportName, METRIC_LABELS, resultsCsv } from '@shared/workbench'
+import { exportName, resultsCsv } from '@shared/workbench'
 import { Drawer } from '../components/Drawer'
 import { ExportButton } from '../components/ExportButton'
 import { ResultsList } from '../components/Results'
@@ -24,87 +26,87 @@ function reading(value: number | undefined, unit?: string): string | undefined {
   return value === undefined ? undefined : `${value}${unit ? ' ' + unit : ''}`
 }
 
-function batchName(r: ExperimentalResult): string {
-  return r.runLabel || `Record ${r.id}`
+function batchName(t: Translate, r: ExperimentalResult): string {
+  return r.runLabel || t('notebook.record', { id: r.id })
 }
 
 interface ComparisonRow {
-  label: string
+  label: MessageKey
   value: (entry: NotebookEntry) => string | undefined
   context?: boolean
 }
 
-const comparisonRows: ComparisonRow[] = [
-  { label: 'Design', value: ({ design, result }) => design?.title ?? result.designId },
-  { label: 'Chassis', value: ({ design }) => design?.chassis, context: true },
-  { label: 'Pathway', value: ({ design }) => design?.engineeringScope?.pathway?.title },
-  {
-    label: 'Result scope',
-    value: ({ result, design }) => resultScopeLabel(result, design),
-    context: true
-  },
-  { label: 'Tested strain', value: ({ result }) => result.strainLabel },
-  { label: 'Control strain', value: ({ result }) => result.controlStrain, context: true },
-  { label: 'Assay', value: ({ result }) => result.assay, context: true },
-  { label: 'Sampling point', value: ({ result }) => result.samplingPoint, context: true },
-  { label: 'Conditions', value: ({ result }) => result.conditions, context: true },
-  {
-    label: 'Phenotype',
-    value: ({ result }) => result.metric && METRIC_LABELS[result.metric],
-    context: true
-  },
-  { label: 'Unit', value: ({ result }) => result.unit, context: true },
-  { label: 'Measured', value: ({ result }) => reading(result.measuredValue, result.unit) },
-  { label: 'Control value', value: ({ result }) => reading(result.baselineValue, result.unit) },
-  {
-    label: 'Change vs own control',
-    value: ({ result }) =>
-      controlChange(result.measuredValue, result.baselineValue) ??
-      (result.baselineValue === 0 ? 'Undefined (zero control)' : undefined)
-  },
-  { label: 'Biological replicates', value: ({ result }) => result.replicates?.toString() },
-  { label: 'Conclusion', value: ({ result }) => RESULT_OUTCOME_LABELS[result.outcome] },
-  { label: 'Observations', value: ({ result }) => result.observations },
-  { label: 'Evidence status', value: ({ result }) => result.status },
-  { label: 'Reported by', value: ({ result }) => result.author },
-  { label: 'Recorded at', value: ({ result }) => new Date(result.createdAt).toLocaleString() },
-  { label: 'Record ID', value: ({ result }) => result.id }
-]
+function comparisonRows(t: Translate, dateTime: (timestamp: number) => string): ComparisonRow[] {
+  return [
+    { label: 'common.design', value: ({ design, result }) => design?.title ?? result.designId },
+    { label: 'scientist.chassis', value: ({ design }) => design?.chassis, context: true },
+    { label: 'common.pathway', value: ({ design }) => design?.engineeringScope?.pathway?.title },
+    {
+      label: 'common.resultScope',
+      value: ({ result, design }) => resultScopeText(t, result, design),
+      context: true
+    },
+    { label: 'notebook.testedStrain', value: ({ result }) => result.strainLabel },
+    { label: 'notebook.controlStrain', value: ({ result }) => result.controlStrain, context: true },
+    { label: 'notebook.assay', value: ({ result }) => result.assay, context: true },
+    { label: 'notebook.samplingPoint', value: ({ result }) => result.samplingPoint, context: true },
+    { label: 'notebook.conditions', value: ({ result }) => result.conditions, context: true },
+    {
+      label: 'notebook.phenotype',
+      value: ({ result }) => result.metric && t(`metric.${result.metric}`),
+      context: true
+    },
+    { label: 'common.unit', value: ({ result }) => result.unit, context: true },
+    { label: 'notebook.measured', value: ({ result }) => reading(result.measuredValue, result.unit) },
+    { label: 'notebook.controlValue', value: ({ result }) => reading(result.baselineValue, result.unit) },
+    {
+      label: 'notebook.changeVsOwnControl',
+      value: ({ result }) =>
+        controlChange(result.measuredValue, result.baselineValue) ??
+        (result.baselineValue === 0 ? t('notebook.undefinedZeroControl') : undefined)
+    },
+    { label: 'notebook.biologicalReplicates', value: ({ result }) => result.replicates?.toString() },
+    { label: 'notebook.conclusion', value: ({ result }) => t(`outcome.${result.outcome}`) },
+    { label: 'notebook.observations', value: ({ result }) => result.observations },
+    { label: 'planning.evidenceStatus', value: ({ result }) => t(`resultStatus.${result.status}`) },
+    { label: 'notebook.reportedBy', value: ({ result }) => result.author },
+    { label: 'notebook.recordedAt', value: ({ result }) => dateTime(result.createdAt) },
+    { label: 'notebook.recordId', value: ({ result }) => result.id }
+  ]
+}
 
 function BatchComparison({ entries }: { entries: NotebookEntry[] }): JSX.Element {
+  const { t, dateTime } = useI18n()
   return (
     <div className="table-scroll">
       <table className="table notebook-comparison">
-        <caption className="hint">
-          Compare each measurement with its own control. Highlighted rows identify missing or
-          differing context.
-        </caption>
+        <caption className="hint">{t('notebook.compareEachMeasurementWithItsOwn')}</caption>
         <thead>
           <tr>
-            <th scope="col">Recorded field</th>
+            <th scope="col">{t('notebook.recordedField')}</th>
             {entries.map(({ result }) => (
               <th scope="col" key={result.id}>
-                {batchName(result)}
+                {batchName(t, result)}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {comparisonRows.map(({ label, value, context }) => {
+          {comparisonRows(t, dateTime).map(({ label, value, context }) => {
             const values = entries.map(value)
             const note =
               context &&
               (values.some((v) => !v?.trim())
-                ? 'Missing'
-                : values[0]?.trim() !== values[1]?.trim() && 'Different')
+                ? t('notebook.missing')
+                : values[0]?.trim() !== values[1]?.trim() && t('notebook.different'))
             return (
               <tr key={label} className={note ? 'context-review' : undefined}>
                 <th scope="row">
-                  {label}
+                  {t(label)}
                   {note && <small>{note}</small>}
                 </th>
                 {values.map((v, i) => (
-                  <td key={entries[i].result.id}>{v || 'Not recorded'}</td>
+                  <td key={entries[i].result.id}>{v || t('notebook.notRecorded')}</td>
                 ))}
               </tr>
             )
@@ -126,6 +128,7 @@ export function ResultNotebook({
   openDesign: (id: string) => void
   onChanged: () => void
 }): JSX.Element {
+  const { t, date } = useI18n()
   const [filters, setFilters] = useState(ALL_RECORDS)
   const [selected, setSelected] = useState<string[]>([])
   const [comparing, setComparing] = useState(false)
@@ -143,12 +146,10 @@ export function ResultNotebook({
     return (
       <section className="card">
         <Empty
-          title="No experimental records yet"
-          hint="Quantitative measurements, qualitative observations and failed builds can all be recorded."
+          title={t('notebook.noExperimentalRecordsYet')}
+          hint={t('notebook.quantitativeMeasurementsQualitativeObservationsAndFailed')}
           action={
-            <button className="btn" disabled={!snapshot.designs.length} onClick={onRecord}>
-              Record a result
-            </button>
+            <button className="btn" disabled={!snapshot.designs.length} onClick={onRecord}>{t('notebook.recordAResult')}</button>
           }
         />
       </section>
@@ -157,7 +158,7 @@ export function ResultNotebook({
   return (
     <section className="card pad-lg notebook">
       <div className="card-head row wrap">
-        <h2 className="card-title">Result notebook</h2>
+        <h2 className="card-title">{t('experiments.resultNotebook')}</h2>
         <ExportButton
           csv
           disabled={!visible.length}
@@ -170,106 +171,88 @@ export function ResultNotebook({
           }
           label={
             visible.length === entries.length
-              ? 'Export all records (CSV)'
-              : `Export ${visible.length} matching records (CSV)`
+              ? t('notebook.exportAllRecordsCsv')
+              : t('notebook.exportMatchingRecords', { count: visible.length })
           }
         />
       </div>
       <div className="notebook-filters">
-        <label className="field notebook-search">
-          Search records
-          <input
+        <label className="field notebook-search">{t('notebook.searchRecords')}<input
             type="search"
             value={filters.search}
             onChange={(e) => update('search', e.target.value)}
-            placeholder="Batch, strain, design, assay or observation…"
+            placeholder={t('notebook.batchStrainDesignAssayOrObservation')}
           />
         </label>
-        <label className="field">
-          Engineering plan
-          <select
+        <label className="field">{t('notebook.engineeringPlan')}<select
             value={filters.plan}
             onChange={(e) => update('plan', e.target.value as NotebookFilters['plan'])}
           >
-            <option value="">All plans</option>
-            <option value="current">Current plan</option>
-            <option value="previous">Previous plans</option>
+            <option value="">{t('notebook.allPlans')}</option>
+            <option value="current">{t('notebook.currentPlan')}</option>
+            <option value="previous">{t('notebook.previousPlans')}</option>
           </select>
         </label>
-        <label className="field">
-          Result scope
-          <select
+        <label className="field">{t('common.resultScope')}<select
             value={filters.scope}
             onChange={(e) => update('scope', e.target.value as NotebookFilters['scope'])}
           >
-            <option value="">All scopes</option>
-            <option value="design">Whole design</option>
-            <option value="target">Target-specific</option>
+            <option value="">{t('notebook.allScopes')}</option>
+            <option value="design">{t('notebook.wholeDesign')}</option>
+            <option value="target">{t('notebook.targetSpecific')}</option>
           </select>
         </label>
-        <label className="field">
-          Evidence status
-          <select
+        <label className="field">{t('planning.evidenceStatus')}<select
             value={filters.evidence}
             onChange={(e) => update('evidence', e.target.value as NotebookFilters['evidence'])}
           >
-            <option value="">All statuses</option>
-            <option value="active">Active evidence</option>
-            <option value="excluded">Excluded evidence</option>
+            <option value="">{t('notebook.allStatuses')}</option>
+            <option value="active">{t('notebook.activeEvidence')}</option>
+            <option value="excluded">{t('notebook.excludedEvidence')}</option>
           </select>
         </label>
-        <label className="field">
-          Conclusion
-          <select
+        <label className="field">{t('notebook.conclusion')}<select
             value={filters.outcome}
             onChange={(e) => update('outcome', e.target.value as NotebookFilters['outcome'])}
           >
-            <option value="">All conclusions</option>
-            {Object.entries(RESULT_OUTCOME_LABELS).map(([key, name]) => (
+            <option value="">{t('notebook.allConclusions')}</option>
+            {(Object.keys(RESULT_OUTCOME_LABELS) as ResultOutcome[]).map((key) => (
               <option key={key} value={key}>
-                {name}
+                {t(`outcome.${key}`)}
               </option>
             ))}
           </select>
         </label>
-        <label className="field">
-          Needs review
-          <select
+        <label className="field">{t('notebook.needsReview')}<select
             value={filters.review}
             onChange={(e) => update('review', e.target.value as NotebookFilters['review'])}
           >
-            <option value="">All records</option>
-            <option value="missing">Missing measurement context</option>
-            <option value="conflict">Conflicting conclusions</option>
+            <option value="">{t('notebook.allRecords')}</option>
+            <option value="missing">{t('notebook.missingMeasurementContext')}</option>
+            <option value="conflict">{t('notebook.conflictingConclusions')}</option>
           </select>
         </label>
       </div>
       <div className="row wrap notebook-summary">
-        <strong role="status">
-          {visible.length} of {entries.length} records
-        </strong>
+        <strong role="status">{t('notebook.ofRecords', { visible: visible.length, total: entries.length })}</strong>
         {Object.values(filters).some(Boolean) && (
-          <button className="text-button" onClick={() => setFilters(ALL_RECORDS)}>
-            Clear filters
-          </button>
+          <button className="text-button" onClick={() => setFilters(ALL_RECORDS)}>{t('common.clearFilters')}</button>
         )}
         <span className="spacer" />
         <span className="hint">
           {comparison.length
-            ? `${comparison.length} of 2 selected`
-            : 'Select two records to compare batches.'}
+            ? t('notebook.of2Selected', { count: comparison.length })
+            : t('notebook.selectTwoRecordsToCompareBatches')}
         </span>
         {!!comparison.length && (
-          <button className="btn btn-sm" onClick={() => setSelected([])}>
-            Clear selection
-          </button>
+          <button className="btn btn-sm" onClick={() => setSelected([])}>{t('notebook.clearSelection')}</button>
         )}
       </div>
       {!!comparison.length && (
         <div className="notebook-pair row wrap">
           {comparison.map(({ result }) => (
             <span className="badge" key={result.id}>
-              {batchName(result)}
+              {batchName(t, result)}
             </span>
           ))}
           <span className="spacer" />
@@ -277,13 +260,11 @@ export function ResultNotebook({
             className="btn btn-sm btn-primary"
             disabled={comparison.length !== 2}
             onClick={() => setComparing(true)}
-          >
-            Compare batches
-          </button>
+          >{t('notebook.compareBatches')}</button>
         </div>
       )}
       {comparing && comparison.length === 2 && createPortal(
-        <Drawer wide title="Batch comparison" onClose={() => setComparing(false)}>
+        <Drawer wide title={t('notebook.batchComparison')} onClose={() => setComparing(false)}>
           <div className="drawer-body">
             <BatchComparison entries={comparison} />
           </div>
@@ -291,32 +272,32 @@ export function ResultNotebook({
       )}
       {!visible.length ? (
         <Empty
-          title="No matching records"
-          hint="Change a filter or clear the search to see more batches."
+          title={t('notebook.noMatchingRecords')}
+          hint={t('notebook.changeAFilterOrClearThe')}
         />
       ) : (
         <div className="table-scroll">
-          <table className="table notebook-ledger" aria-label="Experimental records, newest first">
+          <table className="table notebook-ledger" aria-label={t('notebook.experimentalRecordsNewestFirst')}>
             <thead>
               <tr>
-                <th>Compare</th>
-                <th>Batch / design</th>
-                <th>Measured / control</th>
-                <th>Conclusion</th>
-                <th>Record</th>
+                <th>{t('common.compare')}</th>
+                <th>{t('notebook.batchDesign')}</th>
+                <th>{t('notebook.measuredControl')}</th>
+                <th>{t('notebook.conclusion')}</th>
+                <th>{t('notebook.recordColumn')}</th>
               </tr>
             </thead>
             <tbody>
               {visible.map(({ result: r, design, currentPlan, conflicting, missingContext }) => {
                 const picked = selected.includes(r.id)
-                const name = batchName(r)
+                const name = batchName(t, r)
                 return (
                   <Fragment key={r.id}>
                     <tr className={picked ? 'selected' : undefined}>
                       <td>
                         <input
                           type="checkbox"
-                          aria-label={`Compare ${name}, ${r.id}`}
+                          aria-label={t('notebook.compareRecordAria', { batch: name, design: r.id })}
                           checked={picked}
                           disabled={!picked && comparison.length === 2}
                           onChange={() =>
@@ -339,13 +320,13 @@ export function ResultNotebook({
                           <small>{r.designId}</small>
                         )}
                         <small>
-                          {resultScopeLabel(r, design)}
-                          {currentPlan === false && ' · Previous plan'}
+                          {resultScopeText(t, r, design)}
+                          {currentPlan === false && t('notebook.previousPlan')}
                         </small>
                       </td>
                       <td>
                         {r.measuredValue === undefined && r.baselineValue === undefined ? (
-                          'Qualitative'
+                          t('notebook.qualitative')
                         ) : (
                           <span className="mono">
                             {r.measuredValue ?? '—'} / {r.baselineValue ?? '—'} {r.unit}
@@ -353,7 +334,7 @@ export function ResultNotebook({
                         )}
                         <small>
                           {[
-                            r.metric && METRIC_LABELS[r.metric],
+                            r.metric && t(`metric.${r.metric}`),
                             controlChange(r.measuredValue, r.baselineValue),
                             r.replicates && `n=${r.replicates}`
                           ]
@@ -363,32 +344,31 @@ export function ResultNotebook({
                       </td>
                       <td>
                         <OutcomeBadge outcome={r.outcome} />
-                        {r.status !== 'recorded' && <small>Excluded · {r.status}</small>}
+                        {r.status !== 'recorded' && <small>{t('notebook.excluded', { reason: r.status })}</small>}
                         {conflicting && (
-                          <small className="context-note">Conflicting conclusions</small>
+                          <small className="context-note">{t('notebook.conflictingConclusions')}</small>
                         )}
                         {!!missingContext.length && (
-                          <small title={missingContext.join(', ')}>Incomplete context</small>
+                          <small title={missingContext.join(', ')}>{t('notebook.incompleteContext')}</small>
                         )}
                       </td>
                       <td>
                         <button
                           className="btn btn-sm"
-                          aria-label={`${expanded === r.id ? 'Hide' : 'View'} details for ${name}`}
+                          aria-label={t('notebook.detailsFor', { action: expanded === r.id ? t('providers.hide') : t('notebook.view'), batch: name })}
                           aria-expanded={expanded === r.id}
                           onClick={() => setExpanded(expanded === r.id ? null : r.id)}
                         >
-                          {expanded === r.id ? 'Hide details' : 'Details'}
+                          {expanded === r.id ? t('notebook.hideDetails') : t('notebook.details')}
                         </button>
-                        <small>{new Date(r.createdAt).toLocaleDateString()}</small>
+                        <small>{date(r.createdAt)}</small>
                       </td>
                     </tr>
                     {expanded === r.id && (
                       <tr>
                         <td colSpan={5}>
                           {!!missingContext.length && (
-                            <p className="hint">
-                              Missing measurement context · {missingContext.join(', ')}
+                            <p className="hint">{t('notebook.missingContextPrefix')}{' '}{missingContext.join(', ')}
                             </p>
                           )}
                           <ResultsList results={[r]} design={design} onChanged={onChanged} />

@@ -23,30 +23,52 @@ export const METRIC_UNITS = {
   other: ''
 }
 
-export function labContextLines(lab?: LabContext): string[] {
+export function labContextEntries(lab?: LabContext) {
   if (!lab) return []
-  return [
-    `Primary metric: ${METRIC_LABELS[lab.metric]}`,
-    lab.baselineValue !== undefined ? `Baseline: ${lab.baselineValue} ${lab.unit ?? ''}` : '',
-    lab.targetValue !== undefined ? `Success target: ${lab.targetValue} ${lab.unit ?? ''}` : '',
-    lab.baselineStrain ? `Reference strain: ${lab.baselineStrain}` : '',
-    lab.carbonSource ? `Carbon source: ${lab.carbonSource}` : '',
-    lab.cultureMode ? `Culture format: ${lab.cultureMode}` : '',
-    lab.medium ? `Medium: ${lab.medium}` : '',
-    lab.conditions ? `Culture conditions: ${lab.conditions}` : '',
-    lab.assay ? `Assay: ${lab.assay}` : '',
-    lab.bottlenecks ? `Known bottlenecks / previous attempts: ${lab.bottlenecks}` : ''
-  ].filter(Boolean)
+  const fields = [
+    ['metric', lab.metric],
+    ['baseline', lab.baselineValue],
+    ['target', lab.targetValue],
+    ['baselineStrain', lab.baselineStrain],
+    ['carbonSource', lab.carbonSource],
+    ['cultureMode', lab.cultureMode],
+    ['medium', lab.medium],
+    ['conditions', lab.conditions],
+    ['assay', lab.assay],
+    ['bottlenecks', lab.bottlenecks]
+  ] as const
+  return fields.filter(([, value]) => value !== undefined && value !== '')
+}
+
+export function labContextLines(lab?: LabContext): string[] {
+  const labels = {
+    metric: 'Primary metric', baseline: 'Baseline', target: 'Success target',
+    baselineStrain: 'Reference strain', carbonSource: 'Carbon source', cultureMode: 'Culture format',
+    medium: 'Medium', conditions: 'Culture conditions', assay: 'Assay',
+    bottlenecks: 'Known bottlenecks / previous attempts'
+  }
+  return labContextEntries(lab).map(([key, value]) => {
+    const display = key === 'metric' ? METRIC_LABELS[value]
+      : typeof value === 'number' ? `${value} ${lab?.unit ?? ''}` : value
+    return `${labels[key]}: ${display}`
+  })
 }
 
 export function canShortlist(d: StrainDesign): boolean {
   return d.status === 'active' || d.status === 'flagged'
 }
 
-export function predictionLabel(d: StrainDesign): string {
+export function quantifiedPrediction(d: StrainDesign) {
   const p = d.quantPrediction
-  if (!p || p.relativeChange === undefined) return 'No quantified prediction'
-  return `${p.direction === 'decrease' ? '−' : '+'}${Math.round(Math.abs(p.relativeChange) * 100)}% ${METRIC_LABELS[p.metric].toLowerCase()} (predicted)`
+  if (!p || p.relativeChange === undefined) return undefined
+  return { metric: p.metric, sign: p.direction === 'decrease' ? '−' : '+', percent: Math.round(Math.abs(p.relativeChange) * 100) }
+}
+
+export function predictionLabel(d: StrainDesign): string {
+  const prediction = quantifiedPrediction(d)
+  if (!prediction) return 'No quantified prediction'
+  const { sign, percent, metric } = prediction
+  return `${sign}${percent}% ${METRIC_LABELS[metric].toLowerCase()} (predicted)`
 }
 
 /** Recorded results with opposing conclusions must remain visible to the scientist. */
@@ -58,15 +80,28 @@ export function hasConflictingResults(results: ExperimentalResult[]): boolean {
   )
 }
 
+export function designGapKeys(d: StrainDesign, results: ExperimentalResult[]) {
+  const checks = [
+    ['review', !canShortlist(d)],
+    ['targetHypothesis', d.engineeringScope && !d.metabolicTargets?.length],
+    ['references', !d.citations.length],
+    ['testPlan', !d.experimentalPlan.some((s) => s.phase === 'test')],
+    ['baseline', !d.quantPrediction?.baselineNote],
+    ['conflict', hasConflictingResults(results)]
+  ] as const
+  return checks.filter(([, applies]) => applies).map(([key]) => key)
+}
+
 export function designGaps(d: StrainDesign, results: ExperimentalResult[]): string[] {
-  return [
-    !canShortlist(d) ? 'Review required before shortlisting' : '',
-    d.engineeringScope && !d.metabolicTargets?.length ? 'No metabolic target hypothesis specified' : '',
-    !d.citations.length ? 'No references supplied' : '',
-    !d.experimentalPlan.some((s) => s.phase === 'test') ? 'Test plan not specified' : '',
-    !d.quantPrediction?.baselineNote ? 'Prediction baseline not specified' : '',
-    hasConflictingResults(results) ? 'Conflicting results — compare conditions and replicates' : ''
-  ].filter(Boolean)
+  const labels = {
+    review: 'Review required before shortlisting',
+    targetHypothesis: 'No metabolic target hypothesis specified',
+    references: 'No references supplied',
+    testPlan: 'Test plan not specified',
+    baseline: 'Prediction baseline not specified',
+    conflict: 'Conflicting results — compare conditions and replicates'
+  }
+  return designGapKeys(d, results).map((key) => labels[key])
 }
 
 /** Export actual proposal and recorded evidence, without inventing a lab protocol. */

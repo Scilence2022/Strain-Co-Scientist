@@ -1,47 +1,39 @@
+import { cultureModeLabel, hostLabel, predictionText } from '../i18n/display'
+import { useI18n } from '../i18n'
 import { useState } from 'react'
 import { currentBatch } from '@shared/resultNotebook'
 import { LabReferenceEditor } from '../components/LabReferenceEditor'
 import { useStore } from '../store/useStore'
 import { compareDesigns } from '@shared/domain'
-import { effectiveHost, engineeringScope, engineeringScopeId, formatHost, hostKey, inEngineeringScope,
-  PATHWAY_EVIDENCE_LABELS } from '@shared/engineering'
+import { effectiveHost, engineeringScope, engineeringScopeId, hostKey, inEngineeringScope } from '@shared/engineering'
 import {
-  designGaps,
+  designGapKeys,
   experimentBrief,
   exportName,
-  labContextLines,
-  predictionLabel
+  labContextEntries
 } from '@shared/workbench'
 import { Empty, EvidenceBadge, CampaignStatusPill } from '../components/ui'
 import { ExportButton } from '../components/ExportButton'
 
 export function Workbench(): JSX.Element {
+  const { t, locale, number } = useI18n()
   const { snapshot, settings, setView, openDesign, openExperiments } = useStore()
   const [editingReference, setEditingReference] = useState(false)
   if (!snapshot)
     return (
       <div className="page workbench col gap-lg">
         <div className="welcome">
-          <div className="eyebrow">Your strain engineering workspace</div>
-          <h1>
-            From a production bottleneck
-            <br />
-            to your next experiment.
-          </h1>
-          <p>
-            Choose a host and pathway, identify what limits production, and test the resulting
-            hypotheses against your experimental reference.
-          </p>
-          <button className="btn btn-primary" onClick={() => setView('campaigns')}>
-            Define a research project →
-          </button>
+          <div className="eyebrow">{t('workbench.yourStrainEngineeringWorkspace')}</div>
+          <h1>{t('workbench.fromAProductionBottleneck')}<br />{t('workbench.toYourNextExperiment')}</h1>
+          <p>{t('workbench.chooseAHostAndPathwayIdentify')}</p>
+          <button className="btn btn-primary" onClick={() => setView('campaigns')}>{t('workbench.defineAResearchProject')}</button>
         </div>
         <div className="workflow-grid">
           {[
-            ['Choose a host', 'Compare chassis fit, strain background and available tools.'],
-            ['Compare pathways', 'Weigh validation time, yield, reaction count and novelty.'],
-            ['Analyze targets', 'Identify bottlenecks and choose measurements that test each hypothesis.'],
-            ['Learn from results', 'Use measured outcomes and controls to refine the next round.']
+            [t('common.chooseAHost'), t('workbench.compareChassisFitStrainBackgroundAnd')],
+            [t('workbench.comparePathways'), t('workbench.weighValidationTimeYieldReactionCount')],
+            [t('workbench.analyzeTargets'), t('workbench.identifyBottlenecksAndChooseMeasurementsThat')],
+            [t('workbench.learnFromResults'), t('workbench.useMeasuredOutcomesAndControlsTo')]
           ].map(([title, description]) => (
             <div className="card" key={title}>
               <h3>{title}</h3>
@@ -72,37 +64,43 @@ export function Workbench(): JSX.Element {
   const latest = snapshot.metaReviews.filter((meta) => meta.engineeringScopeId === engineeringScopeId(campaign)).at(-1)
   const lab = campaign.labContext
   const next = host.preset === 'agnostic' && !candidates.length
-    ? { title: 'Choose a host for this goal', text: 'Compare candidate chassis or specify the organism and strain you already use.', action: 'Review hosts', view: 'hosts' as const }
+    ? { title: t('workbench.chooseAHostForThisGoal'), text: t('workbench.compareCandidateChassisOrSpecifyThe'), action: t('workbench.reviewHosts'), view: 'hosts' as const }
     : !pathway && !candidates.length && campaign.status !== 'running'
-      ? { title: 'Compare pathways in your host', text: 'Select a route to focus the target analysis on its likely production bottlenecks.', action: 'Review pathways', view: 'pathways' as const }
+      ? { title: t('workbench.comparePathwaysInYourHost'), text: t('workbench.selectARouteToFocusThe'), action: t('workbench.reviewPathways'), view: 'pathways' as const }
       : pendingCount
-        ? { title: `${pendingCount} shortlisted design${pendingCount === 1 ? '' : 's'} awaiting whole-design results`, text: 'Record the control, batch conditions and any target-specific observations.', action: 'Open experiments', view: 'experiments' as const }
+        ? { title: t('workbench.shortlistedAwaitingResults', { count: pendingCount }), text: t('workbench.recordTheControlBatchConditionsAnd'), action: t('workbench.openExperiments'), view: 'experiments' as const }
         : recorded.length
-          ? { title: 'Use measured results to refine the targets', text: 'Review support, refutation and unresolved observations, then resume or restart research.', action: 'Review feedback', view: 'experiments' as const }
+          ? { title: t('workbench.useMeasuredResultsToRefineThe'), text: t('workbench.reviewSupportRefutationAndUnresolvedObservations'), action: t('workbench.reviewFeedback'), view: 'experiments' as const }
           : candidates.length
-            ? { title: 'Choose target hypotheses to test', text: 'Compare the expected effect, readout and main uncertainty for each proposal.', action: 'Compare targets', view: 'designs' as const }
-            : { title: campaign.status === 'running' ? 'Target analysis is in progress' : 'Your engineering plan is ready', text: 'Review the experimental reference and use the top bar to run target analysis.', action: 'Review the plan', view: 'pathways' as const }
+            ? { title: t('workbench.chooseTargetHypothesesToTest'), text: t('workbench.compareTheExpectedEffectReadoutAnd'), action: t('workbench.compareTargets'), view: 'designs' as const }
+            : { title: campaign.status === 'running' ? t('workbench.targetAnalysisIsInProgress') : t('workbench.yourEngineeringPlanIsReady'), text: t('workbench.reviewTheExperimentalReferenceAndUse'), action: t('workbench.reviewThePlan'), view: 'pathways' as const }
   return (
     <div className="page workbench col gap-lg">
       <div className="page-heading">
         <div>
-          <div className="eyebrow">
-            Research workbench · {formatHost(host)}
+          <div className="eyebrow">{t('workbench.projectScopePrefix')}{' '}{hostLabel(t, host)}
           </div>
           <h1>{campaign.title}</h1>
           <p className="muted">
             {campaign.productTarget}
-            {pathway && ` · ${pathway.title} · ${PATHWAY_EVIDENCE_LABELS[pathway.evidence]}`}
+            {pathway && ` · ${pathway.title} · ${t(`pathwayEvidence.${pathway.evidence}`)}`}
           </p>
         </div>
         <CampaignStatusPill status={campaign.status} />
       </div>
       <div className="workflow-strip">
         {([
-          { label: 'Host selection', value: host.preset === 'agnostic' ? 'Choose a chassis' : formatHost(host), view: 'hosts' },
-          { label: 'Metabolic pathways', value: pathway?.title ?? 'Compare candidate routes', view: 'pathways' },
-          { label: 'Metabolic targets', value: `${candidates.length} designs · ${shortlist.length} shortlisted`, view: 'designs' },
-          { label: 'Target feedback', value: `${tested} design${tested === 1 ? '' : 's'} with results · ${targetFeedback} target record${targetFeedback === 1 ? '' : 's'}`, view: 'experiments' }
+          { label: t('common.hostSelection'), value: host.preset === 'agnostic' ? t('workbench.chooseAChassis') : hostLabel(t, host), view: 'hosts' },
+          { label: t('common.metabolicPathways'), value: pathway?.title ?? t('workbench.compareCandidateRoutes'), view: 'pathways' },
+          { label: t('common.metabolicTargets'), value: t('workbench.targetsSummary', { designs: candidates.length, shortlisted: shortlist.length }), view: 'designs' },
+          {
+            label: t('workbench.targetFeedback'),
+            value: t('workbench.feedbackSummary', {
+              designs: t('workbench.designsWithResults', { count: tested }),
+              records: t('workbench.targetRecordCount', { count: targetFeedback })
+            }),
+            view: 'experiments'
+          }
         ] as const).map((step) => (
           <button key={step.view} className="workflow-step" onClick={() => step.view === 'experiments' ? openExperiments('notebook') : setView(step.view)}>
             <div><b>{step.label}</b><small>{step.value}</small></div>
@@ -111,7 +109,7 @@ export function Workbench(): JSX.Element {
       </div>
       <div className="next-action">
         <div>
-          <div className="eyebrow">Suggested next step</div>
+          <div className="eyebrow">{t('workbench.suggestedNextStep')}</div>
           <h2>{next.title}</h2>
           <p>{next.text}</p>
         </div>
@@ -123,128 +121,93 @@ export function Workbench(): JSX.Element {
         <div className="col gap-lg">
           <section className="card pad-lg">
             <div className="card-head">
-              <h2 className="card-title">Candidate target designs</h2>
-              <button className="btn btn-sm btn-ghost" onClick={() => setView('designs')}>
-                View all →
-              </button>
+              <h2 className="card-title">{t('workbench.candidateTargetDesigns')}</h2>
+              <button className="btn btn-sm btn-ghost" onClick={() => setView('designs')}>{t('workbench.viewAll')}</button>
             </div>
-            <p className="hint">
-              Lab evidence first, then AI comparison rank. Rank is a prioritization aid; it does not
-              estimate success probability.
-            </p>
+            <p className="hint">{t('workbench.labEvidenceFirstThenAiComparison')}</p>
             {candidates.length ? (
               <div className="col gap-md">
-                {candidates.slice(0, 3).map((d) => (
-                  <button className="candidate-card" key={d.id} onClick={() => openDesign(d.id)}>
+                {candidates.slice(0, 3).map((d) => {
+                  const [gap] = designGapKeys(d, results.filter((r) => r.designId === d.id))
+                  return <button className="candidate-card" key={d.id} onClick={() => openDesign(d.id)}>
                     <div className="row gap-sm">
                       <b>{d.title}</b>
                     </div>
                     <p>{d.summary}</p>
                     <div className="row wrap gap-sm">
                       <EvidenceBadge grade={d.evidence} showPredicted />
-                      {!!d.metabolicTargets?.length && <span className="badge">{d.metabolicTargets.length} target hypotheses</span>}
-                      <span className="badge">{d.interventions.length} proposed changes</span>
-                      {d.status === 'flagged' && <span className="badge warn">Shortlisted</span>}
+                      {!!d.metabolicTargets?.length && <span className="badge">{t('workbench.targetHypotheses', { count: d.metabolicTargets.length })}</span>}
+                      <span className="badge">{t('workbench.proposedChanges', { count: d.interventions.length })}</span>
+                      {d.status === 'flagged' && <span className="badge warn">{t('workbench.shortlisted')}</span>}
                     </div>
-                    <div className="prediction-text">{predictionLabel(d)}</div>
-                    {designGaps(
-                      d,
-                      results.filter((r) => r.designId === d.id)
-                    ).length > 0 && (
-                      <small className="muted">
-                        Check:{' '}
-                        {
-                          designGaps(
-                            d,
-                            results.filter((r) => r.designId === d.id)
-                          )[0]
-                        }
-                      </small>
-                    )}
+                    <div className="prediction-text">{predictionText(t, locale, number, d)}</div>
+                    {gap && <small className="muted">{t('workbench.check')} {t(`gap.${gap}`)}</small>}
                   </button>
-                ))}
+                })}
               </div>
             ) : (
               <Empty
-                title="No candidate strategies yet"
-                hint="Start research to generate proposals, or contribute a strategy from Scientist input."
+                title={t('workbench.noCandidateStrategiesYet')}
+                hint={t('workbench.startResearchToGenerateProposalsOr')}
               />
             )}
           </section>
           {latest && (
             <section className="card pad-lg">
-              <div className="eyebrow">Latest research synthesis</div>
-              <h2 className="card-title">What to explore next</h2>
+              <div className="eyebrow">{t('workbench.latestResearchSynthesis')}</div>
+              <h2 className="card-title">{t('workbench.whatToExploreNext')}</h2>
               <p className="prose">{latest.overview.summary}</p>
-              <button className="btn btn-sm" onClick={() => setView('overview')}>
-                Read the engineering roadmap →
-              </button>
+              <button className="btn btn-sm" onClick={() => setView('overview')}>{t('workbench.readTheEngineeringRoadmap')}</button>
             </section>
           )}
         </div>
         <div className="col gap-lg">
           <section className="card pad-lg">
-            <div className="eyebrow">Success criteria</div>
+            <div className="eyebrow">{t('workbench.successCriteria')}</div>
             <div className="card-head">
-              <h2 className="card-title">Your experimental reference</h2>
-              <button className="btn btn-sm btn-ghost" onClick={() => setEditingReference(true)}>
-                Edit
-              </button>
+              <h2 className="card-title">{t('workbench.yourExperimentalReference')}</h2>
+              <button className="btn btn-sm btn-ghost" onClick={() => setEditingReference(true)}>{t('workbench.edit')}</button>
             </div>
             <p className="prose">{campaign.goal}</p>
             {lab && hostKey(host) !== hostKey(campaign.host) && (
-              <p className="hint">The selected host differs from the project brief. Check the reference strain and conditions before running target analysis.</p>
+              <p className="hint">{t('workbench.theSelectedHostDiffersFromThe')}</p>
             )}
             {lab ? (
               <dl className="brief-facts">
-                {labContextLines(lab).map((line) => {
-                  const i = line.indexOf(':')
-                  return (
-                    <div key={line}>
-                      <dt>{line.slice(0, i)}</dt>
-                      <dd>{line.slice(i + 1)}</dd>
-                    </div>
-                  )
+                {labContextEntries(lab).map(([key, value]) => {
+                  const display = key === 'metric' ? t(`metric.${value}`)
+                    : key === 'cultureMode' && value ? cultureModeLabel(t, value)
+                    : typeof value === 'number' ? [number(value), lab.unit].filter(Boolean).join(' ') : value
+                  return <div key={key}><dt>{t(`reference.field.${key}`)}</dt><dd>{display}</dd></div>
                 })}
               </dl>
             ) : (
-              <p className="hint">
-                No structured reference conditions were supplied. Choose Edit to add baseline values
-                and process conditions.
-              </p>
+              <p className="hint">{t('workbench.noStructuredReferenceConditionsWereSupplied')}</p>
             )}
           </section>
           <section className="card pad-lg">
-            <h2 className="card-title">Evidence from your lab</h2>
+            <h2 className="card-title">{t('workbench.evidenceFromYourLab')}</h2>
             <div className="evidence-total">
               {supported}
-              <span> supported candidates</span>
+              <span>{' '}{t('workbench.supportedCandidates')}</span>
             </div>
-            <p className="muted">
-              {recorded.length} active result records across {tested} designs, including {targetFeedback} target-specific records. Review controls,
-              replicates and conditions before drawing conclusions.
-            </p>
-            <button className="btn btn-sm" onClick={() => openExperiments('notebook')}>
-              Open result notebook →
-            </button>
+            <p className="muted">{t('workbench.evidenceSummary', { records: recorded.length, designs: tested, targetRecords: targetFeedback })}</p>
+            <button className="btn btn-sm" onClick={() => openExperiments('notebook')}>{t('workbench.openResultNotebook')}</button>
           </section>
           <section className="card pad-lg">
-            <h2 className="card-title">Take the shortlist to your lab</h2>
-            <p className="muted">
-              Export proposed changes, DBTL plans, references, reviews and results for your team.
-            </p>
+            <h2 className="card-title">{t('workbench.takeTheShortlistToYourLab')}</h2>
+            <p className="muted">{t('workbench.exportProposedChangesDbtlPlansReferences')}</p>
             <ExportButton
               disabled={!shortlist.length}
               name={exportName(campaign, 'experiment-brief.md')}
               contents={() => experimentBrief(snapshot, shortlist)}
-              label={`Export experiment brief (${shortlist.length})`}
+              label={t('workbench.exportExperimentBrief', { count: shortlist.length })}
             />
           </section>
-          <button className="btn btn-ghost" onClick={() => setView('settings')}>
-            Research services{' '}
+          <button className="btn btn-ghost" onClick={() => setView('settings')}>{t('workbench.researchServices')}{' '}
             {settings?.mcp.deepResearch.enabled
-              ? '· literature enabled'
-              : '· configure evidence sources'}{' '}
+              ? t('workbench.literatureEnabled')
+              : t('workbench.configureEvidenceSources')}{' '}
             →
           </button>
         </div>

@@ -1,12 +1,13 @@
+import { predictionText, resultScopeText } from '../i18n/display'
+import { useI18n } from '../i18n'
 import { useId, useState } from 'react'
 import { clearResultDraft, useResultDrafts, type ResultDraft } from '../store/resultDrafts'
 import { controlChange } from '@shared/resultNotebook'
 import { useStore } from '../store/useStore'
-import { METRIC_LABELS, METRIC_UNITS, predictionLabel } from '@shared/workbench'
+import { METRIC_UNITS } from '@shared/workbench'
 import type { ExperimentalResult, QuantPrediction, ResultOutcome } from '@shared/domain'
 import { RESULT_OUTCOME_LABELS, type StrainDesign } from '@shared/domain'
-import { METABOLIC_TARGET_LABELS, resultScopeLabel } from '@shared/engineering'
-import { OutcomeBadge, timeAgo } from './ui'
+import { OutcomeBadge } from './ui'
 
 const OUTCOMES = Object.keys(RESULT_OUTCOME_LABELS) as ResultOutcome[]
 const METRICS: QuantPrediction['metric'][] = ['titer', 'rate', 'yield', 'tolerance', 'other']
@@ -27,6 +28,7 @@ export function RecordResultForm({
   initialTargetId?: string
   onDone?: () => void
 }): JSX.Element {
+  const { t, locale, number } = useI18n()
   const { snapshot } = useStore()
   const design = snapshot?.designs.find((d) => d.id === designId)
   const lab = design?.engineeringScope
@@ -144,7 +146,7 @@ export function RecordResultForm({
     <fieldset className="result-entry col gap-md" disabled={busy}>
       {(!!design?.metabolicTargets?.length || !!targetId) && (
         <div className="field">
-          <label htmlFor={`${prefix}-target`}>Result scope</label>
+          <label htmlFor={`${prefix}-target`}>{t('common.resultScope')}</label>
           <select
             id={`${prefix}-target`}
             value={targetId}
@@ -152,81 +154,76 @@ export function RecordResultForm({
               updateDraft({ targetId: e.target.value, outcome: '' })
             }}
           >
-            <option value="">Whole design</option>
+            <option value="">{t('notebook.wholeDesign')}</option>
             {design?.metabolicTargets?.map((entry) => (
               <option key={entry.id} value={entry.id}>
-                {entry.name} · {METABOLIC_TARGET_LABELS[entry.category]}
+                {entry.name} · {t(`target.${entry.category}`)}
               </option>
             ))}
           </select>
         </div>
       )}
       {targetId && !target && (
-        <p className="form-error">
-          The selected target is unavailable. Choose the scope for this observation.
-        </p>
+        <p className="form-error">{t('results.theSelectedTargetIsUnavailableChoose')}</p>
       )}
       {target && (
         <div className="brief-summary">
           <b>{target.name}</b>
           <div className="hint">{target.hypothesis}</div>
-          <div className="hint">Readout: {target.readout}</div>
+          <div className="hint">{t('designs.readout', { readout: target.readout })}</div>
         </div>
       )}
       {design && !target && (
         <div className="brief-summary">
-          <b>{predictionLabel(design)}</b>
-          <div className="hint">
-            Prediction reference: {design.quantPrediction?.baselineNote || 'Not specified'}. Choose
-            the conclusion from your experiment; the model does not assign it for you.
-          </div>
+          <b>{predictionText(t, locale, number, design)}</b>
+          <div className="hint">{t('results.predictionReferenceChooseTheConclusionFrom', { reference: design.quantPrediction?.baselineNote || t('common.notSpecified') })}</div>
         </div>
       )}
-      <h4 className="entry-section">Batch and control</h4>
+      <h4 className="entry-section">{t('results.batchAndControl')}</h4>
       <div className="grid grid-2">
         <div className="field">
-          <label htmlFor={`${prefix}-run`}>Experiment / batch ID</label>
+          <label htmlFor={`${prefix}-run`}>{t('results.experimentBatchId')}</label>
           <input
             id={`${prefix}-run`}
             value={runLabel}
             onChange={(e) => updateDraft({ runLabel: e.target.value })}
-            placeholder="Lab notebook reference"
+            placeholder={t('results.labNotebookReference')}
           />
         </div>
         <div className="field">
-          <label htmlFor={`${prefix}-strain`}>Tested strain ID</label>
+          <label htmlFor={`${prefix}-strain`}>{t('results.testedStrainId')}</label>
           <input
             id={`${prefix}-strain`}
             value={strainLabel}
             onChange={(e) => updateDraft({ strainLabel: e.target.value })}
-            placeholder="Your strain collection identifier"
+            placeholder={t('results.yourStrainCollectionIdentifier')}
           />
         </div>
       </div>
       <div className="grid grid-2">
         <div className="field">
-          <label htmlFor={`${prefix}-control`}>Actual control strain ID</label>
+          <label htmlFor={`${prefix}-control`}>{t('results.actualControlStrainId')}</label>
           <input
             id={`${prefix}-control`}
             value={controlStrain}
             onChange={(e) => updateDraft({ controlStrain: e.target.value })}
-            placeholder="Reference used in this batch"
+            placeholder={t('results.referenceUsedInThisBatch')}
           />
         </div>
         <div className="field">
-          <label htmlFor={`${prefix}-sample`}>Sampling point</label>
+          <label htmlFor={`${prefix}-sample`}>{t('notebook.samplingPoint')}</label>
           <input
             id={`${prefix}-sample`}
             value={samplingPoint}
             onChange={(e) => updateDraft({ samplingPoint: e.target.value })}
-            placeholder="Time with unit, or sample stage"
+            placeholder={t('results.timeWithUnitOrSampleStage')}
           />
         </div>
       </div>
-      <h4 className="entry-section">Measurements</h4>
+      <h4 className="entry-section">{t('results.measurements')}</h4>
       <div className="grid grid-2">
         <div className="field">
-          <label htmlFor={`${prefix}-assay`}>Assay or method ID</label>
+          <label htmlFor={`${prefix}-assay`}>{t('results.assayOrMethodId')}</label>
           <input
             id={`${prefix}-assay`}
             value={assay}
@@ -234,7 +231,7 @@ export function RecordResultForm({
           />
         </div>
         <div className="field">
-          <label htmlFor={`${prefix}-metric`}>Measured phenotype</label>
+          <label htmlFor={`${prefix}-metric`}>{t('results.measuredPhenotype')}</label>
           <select
             id={`${prefix}-metric`}
             value={metric}
@@ -250,7 +247,7 @@ export function RecordResultForm({
           >
             {METRICS.map((m) => (
               <option key={m} value={m}>
-                {METRIC_LABELS[m]}
+                {t(`metric.${m}`)}
               </option>
             ))}
           </select>
@@ -258,18 +255,18 @@ export function RecordResultForm({
       </div>
       <div className="grid grid-2">
         <div className="field">
-          <label htmlFor={`${prefix}-measured`}>Engineered strain value</label>
+          <label htmlFor={`${prefix}-measured`}>{t('results.engineeredStrainValue')}</label>
           <input
             id={`${prefix}-measured`}
             type="number"
             step="any"
             value={measuredValue}
             onChange={(e) => updateDraft({ measuredValue: e.target.value })}
-            placeholder="Measured value"
+            placeholder={t('results.measuredValue')}
           />
         </div>
         <div className="field">
-          <label htmlFor={`${prefix}-baseline`}>Reference strain value (same conditions)</label>
+          <label htmlFor={`${prefix}-baseline`}>{t('results.referenceStrainValueSameConditions')}</label>
           <input
             id={`${prefix}-baseline`}
             type="number"
@@ -278,13 +275,13 @@ export function RecordResultForm({
             onChange={(e) => updateDraft({ baselineValue: e.target.value })}
             placeholder={
               lab?.metric === metric && lab.baselineValue !== undefined
-                ? `Planning reference: ${lab.baselineValue}; enter actual control`
-                : 'Measured control / parental strain'
+                ? t('results.planningReferenceEnterActualControl', { baseline: lab.baselineValue })
+                : t('results.measuredControlParentalStrain')
             }
           />
         </div>
         <div className="field">
-          <label htmlFor={`${prefix}-unit`}>Shared unit</label>
+          <label htmlFor={`${prefix}-unit`}>{t('results.sharedUnit')}</label>
           <input
             id={`${prefix}-unit`}
             value={unit}
@@ -292,7 +289,7 @@ export function RecordResultForm({
           />
         </div>
         <div className="field">
-          <label htmlFor={`${prefix}-replicates`}>Biological replicates (n)</label>
+          <label htmlFor={`${prefix}-replicates`}>{t('results.biologicalReplicatesN')}</label>
           <input
             id={`${prefix}-replicates`}
             type="number"
@@ -300,98 +297,84 @@ export function RecordResultForm({
             step={1}
             value={replicates}
             onChange={(e) => updateDraft({ replicates: e.target.value })}
-            placeholder="Leave blank if unknown"
+            placeholder={t('results.leaveBlankIfUnknown')}
           />
         </div>
       </div>
       {hasValues && !validValues && (
-        <p className="form-error">
-          Enter both measured values and a shared unit, or leave both values blank for a qualitative
-          observation.
-        </p>
+        <p className="form-error">{t('results.enterBothMeasuredValuesAndA')}</p>
       )}
       {!validReplicates && (
-        <p className="form-error">Replicates must be a positive whole number.</p>
+        <p className="form-error">{t('results.replicatesMustBeAPositiveWhole')}</p>
       )}
       {baseline === 0 && (
-        <p className="hint">
-          A zero reference is retained; a relative percentage cannot be calculated.
-        </p>
+        <p className="hint">{t('results.aZeroReferenceIsRetainedA')}</p>
       )}
       {delta !== undefined && (
-        <div className="measurement-preview">
-          Observed change: <b>{delta}</b> vs this control. Interpret direction against your
-          objective.
-        </div>
+        <div className="measurement-preview">{t('results.observedChange')}{' '}<b>{delta}</b>{' '}{t('results.vsThisControlInterpretDirectionAgainst')}</div>
       )}
       <div className="field">
-        <label htmlFor={`${prefix}-conditions`}>
-          Actual conditions & differences from the project reference
-        </label>
+        <label htmlFor={`${prefix}-conditions`}>{t('results.actualConditionsDifferencesFromTheProject')}</label>
         <textarea
           id={`${prefix}-conditions`}
           rows={2}
           value={conditions}
           onChange={(e) => updateDraft({ conditions: e.target.value })}
-          placeholder="Medium, substrate, scale, time point, aeration; state if conditions match the project reference."
+          placeholder={t('results.mediumSubstrateScaleTimePointAeration')}
         />
       </div>
-      <h4 className="entry-section">Interpretation</h4>
+      <h4 className="entry-section">{t('results.interpretation')}</h4>
       <div className="field">
-        <label htmlFor={`${prefix}-outcome`}>Experimental conclusion *</label>
+        <label htmlFor={`${prefix}-outcome`}>{t('results.experimentalConclusion')}</label>
         <select
           id={`${prefix}-outcome`}
           value={outcome}
           onChange={(e) => updateDraft({ outcome: e.target.value as ResultOutcome })}
         >
-          <option value="">Select after reviewing the data…</option>
+          <option value="">{t('results.selectAfterReviewingTheData')}</option>
           {OUTCOMES.map((o) => (
             <option key={o} value={o}>
-              {RESULT_OUTCOME_LABELS[o]}
+              {t(`outcome.${o}`)}
             </option>
           ))}
         </select>
       </div>
       <div className="hint">
         {target
-          ? 'Choose the conclusion for this target hypothesis and describe the controls that isolate its effect.'
-          : 'Choose the conclusion for the combined design. Confirmed means the measured effect meets the prediction.'}{' '}
-        Use Inconclusive for uncertain assays and Build failed for construction failures.
-      </div>
+          ? t('results.chooseTheConclusionForThisTarget')
+          : t('results.chooseTheConclusionForTheCombined')}{' '}{t('results.useInconclusiveForUncertainAssaysAnd')}</div>
       <div className="field">
-        <label htmlFor={`${prefix}-observations`}>Observations & interpretation *</label>
+        <label htmlFor={`${prefix}-observations`}>{t('results.observationsInterpretation')}</label>
         <textarea
           id={`${prefix}-observations`}
           rows={3}
           value={observations}
           onChange={(e) => updateDraft({ observations: e.target.value })}
-          placeholder="Product, growth, substrate uptake, byproducts, variability and failure modes. What should the next design preserve or change?"
+          placeholder={t('results.productGrowthSubstrateUptakeByproductsVariability')}
         />
       </div>
       <div className="field">
-        <label htmlFor={`${prefix}-author`}>Reported by</label>
+        <label htmlFor={`${prefix}-author`}>{t('notebook.reportedBy')}</label>
         <input
           id={`${prefix}-author`}
           value={author}
           onChange={(e) => updateDraft({ author: e.target.value })}
-          placeholder="Name / lab (optional)"
+          placeholder={t('results.nameLabOptional')}
         />
       </div>
       {error && (
-        <div className="form-error" role="alert">
-          {error} Your entries are preserved. Retry when ready.
-        </div>
+        <div className="form-error" role="alert">{t('results.yourEntriesArePreservedRetryWhen', { error })}</div>
       )}
       {saved && !draft && (
         <div className="measurement-preview" role="status">
-          {target ? 'Target feedback saved.' : 'Whole-design result saved.'}
+          {target ? t('results.targetFeedbackSaved') : t('results.wholeDesignResultSaved')}
         </div>
       )}
       <div className="row">
-        <span className="hint">{draft && 'Draft kept in this window until saved.'}</span>
+        <span className="hint">{draft && t('results.draftKeptInThisWindowUntil')}</span>
         <span className="spacer" />
         <button className="btn btn-primary" disabled={!valid || busy} onClick={() => void submit()}>
-          {busy ? 'Saving result…' : 'Save experimental result'}
+          {busy ? t('results.savingResult') : t('results.saveExperimentalResult')}
         </button>
       </div>
     </fieldset>
@@ -410,7 +393,8 @@ export function ResultsList({
   onChanged?: () => void
   readOnly?: boolean
 }): JSX.Element {
-  if (results.length === 0) return <span className="faint">No results recorded yet.</span>
+  const { t, timeAgo } = useI18n()
+  if (results.length === 0) return <span className="faint">{t('results.noResultsRecordedYet')}</span>
   return (
     <div className="col gap-sm">
       {[...results]
@@ -422,7 +406,7 @@ export function ResultsList({
             <div key={r.id} className="lineage-node" style={{ opacity: disputed ? 0.55 : 1 }}>
               <div className="row wrap gap-sm" style={{ marginBottom: 4 }}>
                 <OutcomeBadge outcome={r.outcome} />
-                <span className="badge">{resultScopeLabel(r, design)}</span>
+                <span className="badge">{resultScopeText(t, r, design)}</span>
                 {r.metric && <span className="badge">{r.metric}</span>}
                 {delta && (
                   <span className="mono" style={{ color: 'var(--text)' }}>
@@ -433,13 +417,11 @@ export function ResultsList({
                   </span>
                 )}
                 {r.replicates ? (
-                  <span className="faint" style={{ fontSize: 'var(--fs-xs)' }}>
-                    n={r.replicates}
-                  </span>
+                  <span className="faint" style={{ fontSize: 'var(--fs-xs)' }}>{t('results.replicateCount', { count: r.replicates })}</span>
                 ) : null}
                 {disputed && (
                   <span className="badge warn">
-                    {r.status === 'superseded' ? 'Superseded' : 'Disputed'}
+                    {r.status === 'superseded' ? t('results.superseded') : t('results.disputed')}
                   </span>
                 )}
                 <span className="spacer" />
@@ -453,27 +435,20 @@ export function ResultsList({
                     onChanged?.()
                   }}
                 >
-                  {disputed ? 'Restore to evidence' : 'Exclude from evidence'}
+                  {disputed ? t('results.restoreToEvidence') : t('results.excludeFromEvidence')}
                 </button>}
               </div>
               <div className="muted prose">{r.observations}</div>
               {(r.runLabel || r.strainLabel) && (
-                <div className="hint">
-                  Batch: {r.runLabel || 'unspecified'} · Strain: {r.strainLabel || 'unspecified'}
-                </div>
+                <div className="hint">{t('results.batchStrain', { batch: r.runLabel || t('common.unspecified'), strain: r.strainLabel || t('common.unspecified') })}</div>
               )}
               {(r.measuredValue !== undefined || r.baselineValue !== undefined) && (
-                <div className="hint">
-                  Measured: {r.measuredValue ?? '—'} vs reference {r.baselineValue ?? '—'} {r.unit}
-                </div>
+                <div className="hint">{t('results.measuredVsReference', { measured: r.measuredValue ?? '—', baseline: r.baselineValue ?? '—', unit: r.unit })}</div>
               )}
               {(r.controlStrain || r.assay || r.samplingPoint) && (
-                <div className="hint">
-                  Control strain: {r.controlStrain || 'Unspecified'} · Assay:{' '}
-                  {r.assay || 'Unspecified'} · Sampling point: {r.samplingPoint || 'Unspecified'}
-                </div>
+                <div className="hint">{t('results.controlStrainAssay', { strain: r.controlStrain || t('common.unspecified') })}{' '}{t('results.samplingPoint', { assay: r.assay || t('common.unspecified'), samplingPoint: r.samplingPoint || t('common.unspecified') })}</div>
               )}
-              <div className="hint">Conditions: {r.conditions || 'Not recorded'}</div>
+              <div className="hint">{t('results.conditions', { conditions: r.conditions || t('notebook.notRecorded') })}</div>
             </div>
           )
         })}

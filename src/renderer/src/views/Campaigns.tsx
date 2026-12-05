@@ -1,10 +1,13 @@
-import { effectiveHost, formatHost } from '@shared/engineering'
+import { CULTURE_MODE_KEYS, cultureModeLabel, hostLabel } from '../i18n/display'
+import { useI18n, type MessageKey } from '../i18n'
+import { effectiveHost } from '@shared/engineering'
 import { useState } from 'react'
 import { useStore } from '../store/useStore'
-import { CampaignStatusPill, Empty, timeAgo } from '../components/ui'
+import { CampaignStatusPill, Empty } from '../components/ui'
 import { IconPlus, IconTrash, IconCampaigns, IconPlay } from '../components/Icons'
 import {
   DEFAULT_TOURNAMENT_CONFIG,
+  type ComputeBudget,
   type EngineeringObjective,
   type TournamentConfig,
   type LabContext
@@ -15,23 +18,24 @@ import { Drawer } from '../components/Drawer'
 import { METRIC_LABELS, METRIC_UNITS } from '@shared/workbench'
 import { campaignInputSchema } from '@shared/validation'
 
-const OBJECTIVES: { value: EngineeringObjective; label: string }[] = [
-  { value: 'increase-titer', label: 'Increase titer' },
-  { value: 'increase-rate', label: 'Increase production rate' },
-  { value: 'increase-yield', label: 'Increase yield' },
-  { value: 'broaden-substrate', label: 'Broaden substrate range' },
-  { value: 'improve-tolerance', label: 'Improve tolerance/robustness' },
-  { value: 'reduce-byproduct', label: 'Reduce byproduct' },
-  { value: 'improve-stability', label: 'Improve stability' },
-  { value: 'other', label: 'Other' }
+const OBJECTIVES: { value: EngineeringObjective; label: MessageKey }[] = [
+  { value: 'increase-titer', label: 'projects.increaseTiter' },
+  { value: 'increase-rate', label: 'projects.increaseProductionRate' },
+  { value: 'increase-yield', label: 'projects.increaseYield' },
+  { value: 'broaden-substrate', label: 'projects.broadenSubstrateRange' },
+  { value: 'improve-tolerance', label: 'projects.improveToleranceRobustness' },
+  { value: 'reduce-byproduct', label: 'projects.reduceByproduct' },
+  { value: 'improve-stability', label: 'projects.improveStability' },
+  { value: 'other', label: 'projects.other' }
 ]
 
 export function Campaigns(): JSX.Element {
+  const { t, timeAgo } = useI18n()
   const { campaigns, refreshCampaigns, selectCampaign, setView } = useStore()
   const [creating, setCreating] = useState(false)
 
   const onDelete = async (id: string, title: string) => {
-    if (!confirm(`Delete campaign "${title}"? This removes all its designs and history.`)) return
+    if (!confirm(t('projects.deleteCampaignThisRemovesAllIts', { project: title }))) return
     await window.api.deleteCampaign(id)
     await refreshCampaigns()
     await selectCampaign(useStore.getState().campaigns[0]?.id ?? null)
@@ -40,30 +44,29 @@ export function Campaigns(): JSX.Element {
   return (
     <div className="page">
       <div className="row" style={{ marginBottom: 18 }}>
-        <h2 style={{ fontSize: 'var(--fs-xl)' }}>Research projects</h2>
+        <h2 style={{ fontSize: 'var(--fs-xl)' }}>{t('common.researchProjects')}</h2>
         <span className="spacer" />
         <button className="btn btn-primary" onClick={() => setCreating(true)}>
-          <IconPlus size={15} /> New project
-        </button>
+          <IconPlus size={15} />{' '}{t('projects.newProject')}</button>
       </div>
 
       {campaigns.length === 0 ? (
         <Empty
           icon={<IconCampaigns size={36} />}
-          title="Start with a production problem"
-          hint="Define your product, strain background, current performance and what success would look like. You can save a brief before configuring research services."
+          title={t('projects.startWithAProductionProblem')}
+          hint={t('projects.defineYourProductStrainBackgroundCurrent')}
         />
       ) : (
         <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
           <table className="table">
             <thead>
               <tr>
-                <th>Campaign</th>
-                <th>Host</th>
-                <th>Objective</th>
-                <th>Reference → target</th>
-                <th>Status</th>
-                <th>Updated</th>
+                <th>{t('projects.campaign')}</th>
+                <th>{t('common.host')}</th>
+                <th>{t('projects.objective')}</th>
+                <th>{t('projects.referenceTarget')}</th>
+                <th>{t('projects.status')}</th>
+                <th>{t('projects.updated')}</th>
                 <th></th>
               </tr>
             </thead>
@@ -83,15 +86,15 @@ export function Campaigns(): JSX.Element {
                       {c.productTarget}
                     </div>
                   </td>
-                  <td className="muted">{formatHost(effectiveHost(c))}</td>
+                  <td className="muted">{hostLabel(t, effectiveHost(c))}</td>
                   <td className="muted">
-                    {OBJECTIVES.find((o) => o.value === c.objective)?.label}
+                    {t(OBJECTIVES.find((o) => o.value === c.objective)?.label ?? 'projects.other')}
                   </td>
                   <td>
                     {c.labContext ? (
                       `${c.labContext.baselineValue ?? '?'} → ${c.labContext.targetValue ?? '?'} ${c.labContext.unit ?? ''}`
                     ) : (
-                      <span className="faint">Not specified</span>
+                      <span className="faint">{t('common.notSpecified')}</span>
                     )}
                   </td>
                   <td>
@@ -105,7 +108,7 @@ export function Campaigns(): JSX.Element {
                       {c.status !== 'running' && (
                         <button
                           className="btn btn-icon btn-ghost"
-                          title="Open research project"
+                          title={t('projects.openResearchProject')}
                           onClick={async () => {
                             await selectCampaign(c.id)
                             setView('dashboard')
@@ -116,7 +119,7 @@ export function Campaigns(): JSX.Element {
                       )}
                       <button
                         className="btn btn-icon btn-ghost"
-                        title="Delete"
+                        title={t('projects.delete')}
                         onClick={() => onDelete(c.id, c.title)}
                       >
                         <IconTrash size={14} />
@@ -137,23 +140,24 @@ export function Campaigns(): JSX.Element {
 
 const DEPTHS = [
   {
-    label: 'Focused screen',
-    hint: 'A small set of distinct strategies for an initial discussion.',
+    label: 'projects.focusedScreen',
+    hint: 'projects.aSmallSetOfDistinctStrategies',
     budget: { initialGeneration: 3, targetDesigns: 8, maxCycles: 6 }
   },
   {
-    label: 'Balanced exploration',
-    hint: 'Broader strategy coverage with iterative review and refinement.',
+    label: 'projects.balancedExploration',
+    hint: 'projects.broaderStrategyCoverageWithIterativeReview',
     budget: { initialGeneration: 6, targetDesigns: 24, maxCycles: 30 }
   },
   {
-    label: 'Extended exploration',
-    hint: 'More alternatives and refinement; uses more model calls.',
+    label: 'projects.extendedExploration',
+    hint: 'projects.moreAlternativesAndRefinementUsesMore',
     budget: { initialGeneration: 8, targetDesigns: 48, maxCycles: 60 }
   }
-]
+] as const
 
 function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
+  const { t } = useI18n()
   const { refreshCampaigns, selectCampaign, setView } = useStore()
   const [step, setStep] = useState(0)
   const [productTarget, setProductTarget] = useState('')
@@ -169,7 +173,7 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
   const [baseline, setBaseline] = useState('')
   const [target, setTarget] = useState('')
   const [depth, setDepth] = useState(1)
-  const [budget, setBudget] = useState(DEPTHS[1].budget)
+  const [budget, setBudget] = useState<Pick<ComputeBudget, 'initialGeneration' | 'targetDesigns' | 'maxCycles'>>(DEPTHS[1].budget)
   const [tournamentConfig, setTournamentConfig] =
     useState<TournamentConfig>(DEFAULT_TOURNAMENT_CONFIG)
   const [submitting, setSubmitting] = useState(false)
@@ -226,14 +230,14 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
   }
   return (
     <Drawer
-      title="Define a research project"
-      subtitle="Define the goal and any known experimental conditions, then choose a host."
+      title={t('projects.defineAResearchProject')}
+      subtitle={t('projects.formSubtitle')}
       onClose={() => {
         if (!submitting) onClose()
       }}
     >
       <div className="wizard-steps">
-        {['Research goal', 'Experimental reference', 'Lab constraints'].map((label, i) => (
+        {[t('projects.researchGoal'), t('projects.experimentalReference'), t('projects.labConstraints')].map((label, i) => (
           <button
             key={label}
             aria-current={step === i ? 'step' : undefined}
@@ -250,23 +254,20 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
         {step === 0 && (
           <div className="col gap-md">
             <div className="section-intro">
-              <h3>What do you want to improve?</h3>
-              <p>
-                Describe the production problem in your own words. You do not need a computational
-                model.
-              </p>
+              <h3>{t('projects.whatDoYouWantToImprove')}</h3>
+              <p>{t('projects.describeTheProductionProblemInYour')}</p>
             </div>
             <div className="field">
-              <label htmlFor="project-product">Product or phenotype *</label>
+              <label htmlFor="project-product">{t('projects.productOrPhenotype')}</label>
               <input
                 id="project-product"
                 value={productTarget}
                 onChange={(e) => setProductTarget(e.target.value)}
-                placeholder="e.g. L-lysine, mevalonate, secreted amylase"
+                placeholder={t('projects.productExamples')}
               />
             </div>
             <div className="field">
-              <label htmlFor="project-objective">Main improvement</label>
+              <label htmlFor="project-objective">{t('projects.mainImprovement')}</label>
               <select
                 id="project-objective"
                 value={objective}
@@ -290,28 +291,28 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
               >
                 {OBJECTIVES.map((o) => (
                   <option key={o.value} value={o.value}>
-                    {o.label}
+                    {t(o.label)}
                   </option>
                 ))}
               </select>
             </div>
             <div className="field">
-              <label htmlFor="project-goal">Research goal *</label>
+              <label htmlFor="project-goal">{t('projects.requiredResearchGoal')}</label>
               <textarea
                 id="project-goal"
                 rows={4}
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
-                placeholder="What limits production today? What improvement matters, and what must be preserved (growth, stability, process compatibility)?"
+                placeholder={t('projects.whatLimitsProductionTodayWhatImprovement')}
               />
             </div>
             <div className="field">
-              <label htmlFor="project-title">Project name (optional)</label>
+              <label htmlFor="project-title">{t('projects.projectNameOptional')}</label>
               <input
                 id="project-title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Defaults to the product or phenotype"
+                placeholder={t('projects.defaultsToTheProductOrPhenotype')}
               />
             </div>
           </div>
@@ -319,15 +320,12 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
         {step === 1 && (
           <div className="col gap-md">
             <div className="section-intro">
-              <h3>What is the comparison based on?</h3>
-              <p>
-                Keep baseline and target in the same unit and culture context. Leave unknown values
-                blank; they will remain explicitly unspecified.
-              </p>
+              <h3>{t('projects.whatIsTheComparisonBasedOn')}</h3>
+              <p>{t('projects.keepBaselineAndTargetInThe')}</p>
             </div>
             <div className="grid grid-2">
               <div className="field">
-                <label htmlFor="project-metric">Primary measurement</label>
+                <label htmlFor="project-metric">{t('projects.primaryMeasurement')}</label>
                 <select
                   id="project-metric"
                   value={lab.metric}
@@ -338,126 +336,115 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
                     setTarget('')
                   }}
                 >
-                  {Object.entries(METRIC_LABELS).map(([v, label]) => (
+                  {(Object.keys(METRIC_LABELS) as LabContext['metric'][]).map((v) => (
                     <option value={v} key={v}>
-                      {label}
+                      {t(`metric.${v}`)}
                     </option>
                   ))}
                 </select>
               </div>
               <div className="field">
-                <label htmlFor="project-unit">
-                  Measurement unit{baseline || target ? ' *' : ''}
-                </label>
+                <label htmlFor="project-unit">{t('projects.measurementUnit', { required: baseline || target ? ' *' : '' })}</label>
                 <input
                   id="project-unit"
                   value={lab.unit ?? ''}
                   onChange={(e) => setContext('unit', e.target.value)}
-                  placeholder="e.g. g/L, g/g glucose"
+                  placeholder={t('projects.unitExamples')}
                 />
               </div>
             </div>
             <div className="grid grid-2">
               <div className="field">
-                <label htmlFor="project-baseline">Current baseline</label>
+                <label htmlFor="project-baseline">{t('projects.currentBaseline')}</label>
                 <input
                   id="project-baseline"
                   type="number"
                   step="any"
                   value={baseline}
                   onChange={(e) => setBaseline(e.target.value)}
-                  placeholder="Unknown is OK"
+                  placeholder={t('projects.unknownIsOk')}
                 />
               </div>
               <div className="field">
-                <label htmlFor="project-target">Success target</label>
+                <label htmlFor="project-target">{t('projects.successTarget')}</label>
                 <input
                   id="project-target"
                   type="number"
                   step="any"
                   value={target}
                   onChange={(e) => setTarget(e.target.value)}
-                  placeholder="Your experimental decision threshold"
+                  placeholder={t('projects.yourExperimentalDecisionThreshold')}
                 />
               </div>
             </div>
             <div className="field">
-              <label htmlFor="project-reference">Reference / parental strain</label>
+              <label htmlFor="project-reference">{t('projects.referenceParentalStrain')}</label>
               <input
                 id="project-reference"
                 value={lab.baselineStrain ?? ''}
                 onChange={(e) => setContext('baselineStrain', e.target.value)}
-                placeholder="Which strain produced the baseline?"
+                placeholder={t('projects.whichStrainProducedTheBaseline')}
               />
             </div>
             <div className="grid grid-2">
               <div className="field">
-                <label htmlFor="project-carbon">Carbon source</label>
+                <label htmlFor="project-carbon">{t('projects.carbonSource')}</label>
                 <input
                   id="project-carbon"
                   value={lab.carbonSource ?? ''}
                   onChange={(e) => setContext('carbonSource', e.target.value)}
-                  placeholder="Substrate and concentration if known"
+                  placeholder={t('projects.substrateAndConcentrationIfKnown')}
                 />
               </div>
               <div className="field">
-                <label htmlFor="project-culture">Culture format</label>
+                <label htmlFor="project-culture">{t('projects.cultureFormat')}</label>
                 <select
                   id="project-culture"
                   value={lab.cultureMode ?? ''}
                   onChange={(e) => setContext('cultureMode', e.target.value)}
                 >
-                  {[
-                    '',
-                    'Microplate',
-                    'Shake flask',
-                    'Batch bioreactor',
-                    'Fed-batch bioreactor',
-                    'Continuous culture',
-                    'Other'
-                  ].map((v) => (
-                    <option key={v} value={v}>
-                      {v || 'Not specified'}
-                    </option>
+                  <option value="">{t('common.notSpecified')}</option>
+                  {Object.entries(CULTURE_MODE_KEYS).map(([value, key]) => (
+                    <option key={value} value={value}>{t(key)}</option>
                   ))}
                 </select>
               </div>
             </div>
             <div className="field">
-              <label htmlFor="project-medium">Medium</label>
+              <label htmlFor="project-medium">{t('projects.medium')}</label>
               <input
                 id="project-medium"
                 value={lab.medium ?? ''}
                 onChange={(e) => setContext('medium', e.target.value)}
-                placeholder="Defined / complex medium, key supplements"
+                placeholder={t('projects.definedComplexMediumKeySupplements')}
               />
             </div>
             <div className="field">
-              <label htmlFor="project-conditions">Culture conditions</label>
+              <label htmlFor="project-conditions">{t('projects.cultureConditions')}</label>
               <input
                 id="project-conditions"
                 value={lab.conditions ?? ''}
                 onChange={(e) => setContext('conditions', e.target.value)}
-                placeholder="Temperature, pH, aeration, induction, sampling time…"
+                placeholder={t('projects.temperaturePhAerationInductionSamplingTime')}
               />
             </div>
             <div className="field">
-              <label htmlFor="project-assay">Available measurements</label>
+              <label htmlFor="project-assay">{t('projects.availableMeasurements')}</label>
               <input
                 id="project-assay"
                 value={lab.assay ?? ''}
                 onChange={(e) => setContext('assay', e.target.value)}
-                placeholder="Product assay, substrate consumption, growth, byproducts…"
+                placeholder={t('projects.productAssaySubstrateConsumptionGrowthByproducts')}
               />
             </div>
             <div className="field">
-              <label htmlFor="project-bottlenecks">Known bottlenecks & previous attempts</label>
+              <label htmlFor="project-bottlenecks">{t('projects.knownBottlenecksPreviousAttempts')}</label>
               <textarea
                 id="project-bottlenecks"
                 rows={3}
                 value={lab.bottlenecks ?? ''}
                 onChange={(e) => setContext('bottlenecks', e.target.value)}
-                placeholder="What has already worked or failed? Include context and measurements when available."
+                placeholder={t('projects.whatHasAlreadyWorkedOrFailed')}
               />
             </div>
           </div>
@@ -465,56 +452,51 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
         {step === 2 && (
           <div className="col gap-md">
             <div className="section-intro">
-              <h3>Fit the proposals to your lab</h3>
-              <p>
-                These constraints steer the research. Saving a project does not start paid model
-                calls.
-              </p>
+              <h3>{t('projects.fitTheProposalsToYourLab')}</h3>
+              <p>{t('projects.theseConstraintsSteerTheResearchSaving')}</p>
             </div>
             <div className="field">
-              <label htmlFor="project-tools">Available engineering methods</label>
+              <label htmlFor="project-tools">{t('projects.availableEngineeringMethods')}</label>
               <input
                 id="project-tools"
                 value={tools}
                 onChange={(e) => setTools(e.target.value)}
-                placeholder="e.g. CRISPRi, genome integration, plasmid expression"
+                placeholder={t('projects.methodExamples')}
               />
-              <span className="hint">
-                Separate methods with commas. Leave blank if not yet decided.
-              </span>
+              <span className="hint">{t('projects.separateMethodsWithCommasLeaveBlank')}</span>
             </div>
             <div className="field">
-              <label htmlFor="project-forbidden">Exclude from proposals</label>
+              <label htmlFor="project-forbidden">{t('projects.excludeFromProposals')}</label>
               <input
                 id="project-forbidden"
                 value={forbidden}
                 onChange={(e) => setForbidden(e.target.value)}
-                placeholder="e.g. antibiotic markers, plasmids, changes to essential genes"
+                placeholder={t('projects.exclusionExamples')}
               />
             </div>
             <div className="field">
-              <label htmlFor="project-preferences">Practical requirements</label>
+              <label htmlFor="project-preferences">{t('projects.practicalRequirements')}</label>
               <textarea
                 id="project-preferences"
                 rows={2}
                 value={preferences}
                 onChange={(e) => setPreferences(e.target.value)}
-                placeholder="Max edits per strain, available screening capacity, marker-free production, timeline…"
+                placeholder={t('projects.maxEditsPerStrainAvailableScreening')}
               />
             </div>
             <div className="field">
-              <label htmlFor="project-biosafety">Lab biosafety context</label>
+              <label htmlFor="project-biosafety">{t('projects.labBiosafetyContext')}</label>
               <select
                 id="project-biosafety"
                 value={biosafety}
                 onChange={(e) => setBiosafety(e.target.value as typeof biosafety)}
               >
-                <option value="unspecified">Not specified</option>
+                <option value="unspecified">{t('common.notSpecified')}</option>
                 <option value="BSL-1">BSL-1</option>
                 <option value="BSL-2">BSL-2</option>
               </select>
             </div>
-            <div className="section-title">How broadly should research explore?</div>
+            <div className="section-title">{t('projects.howBroadlyShouldResearchExplore')}</div>
             <div className="col gap-sm">
               {DEPTHS.map((d, i) => (
                 <button
@@ -526,21 +508,19 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
                     setBudget(d.budget)
                   }}
                 >
-                  <b>{d.label}</b>
-                  <span>{d.hint}</span>
-                  <small>
-                    Up to {d.budget.targetDesigns} designs · {d.budget.maxCycles} research rounds
-                  </small>
+                  <b>{t(d.label)}</b>
+                  <span>{t(d.hint)}</span>
+                  <small>{t('projects.upToDesignsResearchRounds', { designs: d.budget.targetDesigns, rounds: d.budget.maxCycles })}</small>
                 </button>
               ))}
             </div>
             <details className="advanced">
-              <summary>Advanced research & comparison settings</summary>
+              <summary>{t('projects.advancedResearchComparisonSettings')}</summary>
               <div className="grid grid-3">
                 {(['initialGeneration', 'targetDesigns', 'maxCycles'] as const).map((key, i) => (
                   <div className="field" key={key}>
                     <label htmlFor={`budget-${key}`}>
-                      {['Initial proposals', 'Target designs', 'Max rounds'][i]}
+                      {[t('projects.initialProposals'), t('projects.targetDesigns'), t('projects.maxRounds')][i]}
                     </label>
                     <input
                       id={`budget-${key}`}
@@ -561,17 +541,14 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
                   type="checkbox"
                   checked={onlyNovel}
                   onChange={(e) => setOnlyNovel(e.target.checked)}
-                />{' '}
-                Restrict proposals to novel strategies
-              </label>
+                />{' '}{t('projects.restrictProposalsToNovelStrategies')}</label>
               <TournamentConfigEditor value={tournamentConfig} onChange={setTournamentConfig} />
             </details>
             <div className="brief-summary">
               <b>{title.trim() || productTarget.trim()}</b>
               <p>{goal}</p>
-              <span className="muted">
-                Reference: {baseline || 'unspecified'} → target {target || 'unspecified'} {lab.unit}{' '}
-                · {lab.cultureMode || 'culture format unspecified'}
+              <span className="muted">{t('projects.referenceTargetSummary', { baseline: baseline || t('common.unspecified'), target: target || t('common.unspecified'), culture: lab.unit })}{' '}
+                · {lab.cultureMode ? cultureModeLabel(t, lab.cultureMode) : t('projects.cultureFormatUnspecified')}
               </span>
             </div>
           </div>
@@ -583,28 +560,24 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
         )}
       </div>
       <div className="drawer-footer">
-        <span className="hint">Step {step + 1} of 3</span>
+        <span className="hint">{t('projects.stepOf3', { step: step + 1 })}</span>
         <span className="spacer" />
         {step > 0 && (
-          <button className="btn" disabled={submitting} onClick={() => setStep(step - 1)}>
-            Back
-          </button>
+          <button className="btn" disabled={submitting} onClick={() => setStep(step - 1)}>{t('projects.back')}</button>
         )}
         {step < 2 ? (
           <button
             className="btn btn-primary"
             disabled={step === 0 ? !validGoal : !validReference}
             onClick={() => setStep(step + 1)}
-          >
-            Continue →
-          </button>
+          >{t('projects.continue')}</button>
         ) : (
           <button
             className="btn btn-primary"
             disabled={!validGoal || !validReference || submitting}
             onClick={() => void submit()}
           >
-            {submitting ? 'Saving…' : 'Save and choose host'}
+            {submitting ? t('common.saving') : t('projects.saveAndChooseHost')}
           </button>
         )}
       </div>

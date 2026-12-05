@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n'
 import { useState } from 'react'
 
 export function ExportButton({
@@ -13,6 +14,7 @@ export function ExportButton({
   csv?: boolean
   disabled?: boolean
 }): JSX.Element {
+  const { t } = useI18n()
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const exportFile = async () => {
@@ -24,8 +26,8 @@ export function ExportButton({
         contents: contents(),
         filters: [{ name: csv ? 'CSV' : 'Markdown', extensions: [csv ? 'csv' : 'md'] }]
       })
-      if (result.ok) setMessage('Exported')
-      else if (!result.cancelled) setMessage(result.message || 'Export failed')
+      if (result.ok) setMessage(t('export.exported'))
+      else if (!result.cancelled) setMessage(result.message || t('common.exportFailed'))
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error))
     } finally {
@@ -35,7 +37,7 @@ export function ExportButton({
   return (
     <div className="export-control">
       <button className="btn btn-sm" disabled={disabled || busy} onClick={() => void exportFile()}>
-        {busy ? 'Exporting…' : label}
+        {busy ? t('export.exporting') : label}
       </button>
       {message && (
         <span role="status" className="hint">

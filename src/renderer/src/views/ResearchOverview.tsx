@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n'
 import { useState } from 'react'
 import { useStore } from '../store/useStore'
 import { Empty } from '../components/ui'
@@ -81,11 +82,12 @@ function buildMarkdown(snapshot: CampaignSnapshot, meta: MetaReview): string {
 }
 
 export function ResearchOverview(): JSX.Element {
+  const { t } = useI18n()
   const { snapshot, openDesign, setView, workspaceTasks, runWorkspaceTask } = useStore()
   const [exportError, setExportError] = useState<string | null>(null)
   const [exported, setExported] = useState(false)
 
-  if (!snapshot) return <div className="page"><Empty icon={<IconOverview size={36} />} title="No campaign selected" /></div>
+  if (!snapshot) return <div className="page"><Empty icon={<IconOverview size={36} />} title={t('common.noCampaignSelected')} /></div>
 
   const campaignId = snapshot.campaign.id
   const taskKey = `overview:${campaignId}`
@@ -102,7 +104,7 @@ export function ResearchOverview(): JSX.Element {
   const generate = () => {
     setExportError(null)
     setExported(false)
-    void runWorkspaceTask(taskKey, { view: 'overview', campaignId, label: 'Generating the research overview' }, async () => {
+    void runWorkspaceTask(taskKey, { view: 'overview', campaignId, labelKey: 'overview.generatingTheResearchOverview' }, async () => {
       const result = await window.api.regenerateOverview(campaignId)
       if (!result.ok) throw new Error(result.message)
     })
@@ -121,7 +123,7 @@ export function ResearchOverview(): JSX.Element {
       ]
     })
     if (res.ok) setExported(true)
-    else if (!res.cancelled) setExportError(res.message ?? 'Export failed')
+    else if (!res.cancelled) setExportError(res.message ?? t('common.exportFailed'))
   }
 
   if (!meta) {
@@ -129,12 +131,12 @@ export function ResearchOverview(): JSX.Element {
       <div className="page">
         <Empty
           icon={<IconOverview size={36} />}
-          title="No research overview yet"
-          hint="The Meta-review agent synthesises a DBTL roadmap from the campaign's reviews and tournament. It runs automatically at the end of a campaign — or generate it now from the current state."
+          title={t('overview.noResearchOverviewYet')}
+          hint={t('overview.theMetaReviewAgentSynthesisesA')}
           action={
             <div className="col gap-sm" style={{ alignItems: 'center' }}>
               <button className="btn btn-primary" onClick={generate} disabled={busy}>
-                <IconRefresh size={14} /> {busy ? 'Generating…' : 'Generate research overview'}
+                <IconRefresh size={14} /> {busy ? t('overview.generating') : t('overview.generateResearchOverview')}
               </button>
               {error && <div className="badge err">{error}</div>}
             </div>
@@ -148,37 +150,35 @@ export function ResearchOverview(): JSX.Element {
     <div className="page page-narrow col gap-lg">
       <div className="row">
         <div>
-          <h2 style={{ fontSize: 'var(--fs-xl)', marginBottom: 6 }}>Research overview</h2>
-          <div className="faint" style={{ fontSize: 'var(--fs-sm)' }}>
-            Synthesised by the Meta-review agent · cycle {meta.cycle}
-          </div>
+          <h2 style={{ fontSize: 'var(--fs-xl)', marginBottom: 6 }}>{t('overview.researchOverview')}</h2>
+          <div className="faint" style={{ fontSize: 'var(--fs-sm)' }}>{t('overview.synthesisedByTheMetaReviewAgent', { cycle: meta.cycle })}</div>
         </div>
         <span className="spacer" />
         <div className="row gap-sm">
-          <button className="btn btn-sm" onClick={exportOverview} title="Export the complete research overview as a Markdown file">
-            <IconDownload size={13} /> {exported ? 'Exported ✓' : 'Export'}
+          <button className="btn btn-sm" onClick={exportOverview} title={t('overview.exportTheCompleteResearchOverviewAs')}>
+            <IconDownload size={13} /> {exported ? t('overview.exported') : t('overview.export')}
           </button>
-          <button className="btn btn-sm" onClick={generate} disabled={busy} title="Re-synthesise from the current campaign state">
-            <IconRefresh size={13} /> {busy ? 'Regenerating…' : 'Regenerate'}
+          <button className="btn btn-sm" onClick={generate} disabled={busy} title={t('overview.reSynthesiseFromTheCurrentCampaign')}>
+            <IconRefresh size={13} /> {busy ? t('overview.regenerating') : t('overview.regenerate')}
           </button>
         </div>
       </div>
       {error && <div className="badge err" style={{ alignSelf: 'flex-start' }}>{error}</div>}
 
       <div className="card pad-lg">
-        <div className="section-title">Executive summary</div>
+        <div className="section-title">{t('overview.executiveSummary')}</div>
         <p style={{ lineHeight: 1.6, margin: 0 }}>{meta.overview.summary}</p>
       </div>
 
       <div className="col gap-md">
-        <div className="section-title">Engineering roadmap</div>
+        <div className="section-title">{t('common.engineeringRoadmap')}</div>
         {meta.overview.areas.map((area, i) => (
           <div key={i} className="card">
             <div className="card-title" style={{ marginBottom: 8 }}>{area.title}</div>
             <p className="muted" style={{ marginTop: 0, lineHeight: 1.55 }}>{area.justification}</p>
             {area.exampleExperiments.length > 0 && (
               <>
-                <div className="section-title" style={{ marginTop: 12 }}>Example experiments</div>
+                <div className="section-title" style={{ marginTop: 12 }}>{t('overview.exampleExperiments')}</div>
                 <ul className="list-tight" style={{ margin: 0, paddingLeft: 18 }}>
                   {area.exampleExperiments.map((e, k) => (
                     <li key={k}>{e}</li>
@@ -209,7 +209,7 @@ export function ResearchOverview(): JSX.Element {
 
       {meta.critiquePatterns.length > 0 && (
         <div className="card">
-          <div className="section-title">Recurring critique patterns</div>
+          <div className="section-title">{t('overview.recurringCritiquePatterns')}</div>
           <ul className="list-tight muted" style={{ margin: 0, paddingLeft: 18 }}>
             {meta.critiquePatterns.map((c, i) => (
               <li key={i}>{c}</li>
@@ -220,7 +220,7 @@ export function ResearchOverview(): JSX.Element {
 
       {meta.suggestedExperts.length > 0 && (
         <div className="card">
-          <div className="section-title">Suggested collaborators</div>
+          <div className="section-title">{t('overview.suggestedCollaborators')}</div>
           <div className="col gap-md">
             {meta.suggestedExperts.map((e, i) => (
               <div key={i}>

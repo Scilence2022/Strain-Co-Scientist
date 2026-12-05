@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n'
 import { useId, useMemo, useRef, useState } from 'react'
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from 'd3-force'
 import type { PathwayReaction } from '@shared/engineering'
@@ -84,6 +85,7 @@ function edgePath({ source, target, curved }: NetworkEdge): string {
 }
 
 export function MetabolicNetwork({ reactions }: { reactions: PathwayReaction[] }): JSX.Element {
+  const { t } = useI18n()
   const graph = useMemo(() => layoutNetwork(reactions), [reactions])
   const [selectedId, setSelectedId] = useState<string>()
   const [zoom, setZoom] = useState(1)
@@ -104,19 +106,19 @@ export function MetabolicNetwork({ reactions }: { reactions: PathwayReaction[] }
   return (
     <div className="metabolic-network col gap-sm">
       <div className="metabolic-network-tools row wrap gap-sm">
-        <div className="row wrap gap-sm hint" aria-label="Network legend">
-          <span><i className="metabolic-symbol" /> Metabolite</span>
-          <span><i className="metabolic-symbol reaction" /> Reaction</span>
-          <span>→ Direction</span>
-          <span>↔ Reversible</span>
+        <div className="row wrap gap-sm hint" aria-label={t('network.networkLegend')}>
+          <span><i className="metabolic-symbol" />{' '}{t('network.metabolite')}</span>
+          <span><i className="metabolic-symbol reaction" />{' '}{t('network.reaction')}</span>
+          <span>{t('network.direction')}</span>
+          <span>{t('network.reversible')}</span>
         </div>
-        <div className="row gap-sm" role="group" aria-label="Network zoom">
-          <button type="button" className="btn btn-sm" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => changeZoom(zoom - 0.5)}>−</button>
-          <button type="button" className="btn btn-sm" onClick={() => changeZoom(1)}>Fit</button>
-          <button type="button" className="btn btn-sm" aria-label="Zoom in" disabled={zoom >= 4} onClick={() => changeZoom(zoom + 0.5)}>+</button>
+        <div className="row gap-sm" role="group" aria-label={t('network.networkZoom')}>
+          <button type="button" className="btn btn-sm" aria-label={t('network.zoomOut')} disabled={zoom <= 1} onClick={() => changeZoom(zoom - 0.5)}>−</button>
+          <button type="button" className="btn btn-sm" onClick={() => changeZoom(1)}>{t('network.fit')}</button>
+          <button type="button" className="btn btn-sm" aria-label={t('network.zoomIn')} disabled={zoom >= 4} onClick={() => changeZoom(zoom + 0.5)}>+</button>
         </div>
       </div>
-      <div ref={viewport} className="metabolic-viewport" role="region" aria-label="Metabolic reaction network" tabIndex={0}>
+      <div ref={viewport} className="metabolic-viewport" role="region" aria-label={t('network.metabolicReactionNetwork')} tabIndex={0}>
         <svg className="metabolic-canvas" viewBox={graph.viewBox} width={`${zoom * 100}%`} height={`${zoom * 100}%`}>
           <defs aria-hidden="true">
             {[false, true].map((active) => (
@@ -137,7 +139,7 @@ export function MetabolicNetwork({ reactions }: { reactions: PathwayReaction[] }
           {graph.placed.map((node) => (
             <foreignObject key={node.id} x={node.x - NODE_WIDTH / 2} y={node.y - NODE_HEIGHT / 2} width={NODE_WIDTH} height={NODE_HEIGHT}>
               <button type="button" className={`metabolic-node${node.reaction ? ' reaction' : ''}${neighbors.has(node.id) ? ' connected' : ''}`}
-                title={node.label} aria-label={`${node.reaction ? 'Reaction' : 'Metabolite'} ${node.label}`}
+                title={node.label} aria-label={`${node.reaction ? t('network.reaction') : t('network.metabolite')} ${node.label}`}
                 aria-pressed={selected === node} onClick={() => setSelectedId(selected === node ? undefined : node.id)}>
                 <i className="metabolic-symbol" aria-hidden="true" /><span>{node.label}</span>
               </button>
@@ -147,7 +149,7 @@ export function MetabolicNetwork({ reactions }: { reactions: PathwayReaction[] }
       </div>
       {selected ? (
         <div className="metabolic-node-detail col gap-sm" aria-live="polite">
-          <div className="row wrap gap-sm"><strong>{selected.label}</strong><span className="badge">{selected.reaction ? 'Reaction' : 'Metabolite'}</span></div>
+          <div className="row wrap gap-sm"><strong>{selected.label}</strong><span className="badge">{selected.reaction ? t('network.reaction') : t('network.metabolite')}</span></div>
           {selected.reaction ? (
             <p className="hint">{selected.reaction.reactants.join(' + ')} {selected.reaction.reversible ? '↔' : '→'} {selected.reaction.products.join(' + ')}</p>
           ) : (
@@ -155,12 +157,12 @@ export function MetabolicNetwork({ reactions }: { reactions: PathwayReaction[] }
               {incident.map((edge, index) => {
                 const reaction = edge.source === selected ? edge.target : edge.source
                 return <button type="button" className="btn btn-sm metabolic-reaction-link" key={index}
-                  onClick={() => setSelectedId(reaction.id)}>{reaction.label} · {edge.source === selected ? 'Reactant' : 'Product'}</button>
+                  onClick={() => setSelectedId(reaction.id)}>{reaction.label} · {edge.source === selected ? t('network.reactant') : t('network.product')}</button>
               })}
             </div>
           )}
         </div>
-      ) : <p className="hint">Select a node to inspect its reaction or connected reactions.</p>}
+      ) : <p className="hint">{t('network.selectANodeToInspectIts')}</p>}
     </div>
   )
 }

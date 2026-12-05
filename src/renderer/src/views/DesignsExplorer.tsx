@@ -1,5 +1,7 @@
+import { predictionText } from '../i18n/display'
+import { useI18n } from '../i18n'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { engineeringScope, inEngineeringScope, METABOLIC_TARGET_CATEGORIES, METABOLIC_TARGET_LABELS, PATHWAY_EVIDENCE_LABELS } from '@shared/engineering'
+import { engineeringScope, inEngineeringScope, METABOLIC_TARGET_CATEGORIES, METABOLIC_TARGET_LABELS } from '@shared/engineering'
 import { useStore } from '../store/useStore'
 import {
   DesignStatusBadge,
@@ -14,20 +16,16 @@ import { ExportButton } from '../components/ExportButton'
 import {
   compareDesigns,
   evidenceGradeFor,
-  CRITERION_LABELS,
-  EVOLUTION_STRATEGY_LABELS,
   INTERVENTION_LABELS,
-  REVIEW_TYPE_LABELS,
   type CriterionKey,
   type StrainDesign
 } from '@shared/domain'
 import {
   canShortlist,
-  designGaps,
+  designGapKeys,
   experimentBrief,
   exportName,
-  hasConflictingResults,
-  predictionLabel
+  hasConflictingResults
 } from '@shared/workbench'
 
 const RelatedEvidence = lazy(() => import('../components/RelatedEvidence'))
@@ -35,6 +33,7 @@ const RelatedEvidence = lazy(() => import('../components/RelatedEvidence'))
 type Filter = 'active' | 'all' | 'flagged' | 'rejected'
 
 export function ShortlistButton({ design }: { design: StrainDesign }): JSX.Element {
+  const { t } = useI18n()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const { refreshSnapshot } = useStore()
@@ -45,8 +44,8 @@ export function ShortlistButton({ design }: { design: StrainDesign }): JSX.Eleme
         disabled={busy || !canShortlist(design)}
         title={
           !canShortlist(design)
-            ? 'This design needs review before it can be shortlisted.'
-            : 'Choose candidates for your lab; this does not approve a protocol.'
+            ? t('designs.thisDesignNeedsReviewBeforeIt')
+            : t('designs.chooseCandidatesForYourLabThis')
         }
         onClick={async () => {
           setBusy(true)
@@ -62,10 +61,10 @@ export function ShortlistButton({ design }: { design: StrainDesign }): JSX.Eleme
         }}
       >
         {busy
-          ? 'Saving…'
+          ? t('common.saving')
           : design.status === 'flagged'
-            ? 'Remove from shortlist'
-            : 'Shortlist for lab'}
+            ? t('designs.removeFromShortlist')
+            : t('designs.shortlistForLab')}
       </button>
       {error && (
         <span className="form-error" role="alert">
@@ -77,6 +76,7 @@ export function ShortlistButton({ design }: { design: StrainDesign }): JSX.Eleme
 }
 
 export function DesignsExplorer(): JSX.Element {
+  const { t, locale, number } = useI18n()
   const { snapshot, selectedDesignId, openDesign } = useStore()
   const [filter, setFilter] = useState<Filter>('active')
   const [search, setSearch] = useState('')
@@ -104,12 +104,12 @@ export function DesignsExplorer(): JSX.Element {
           d.mechanism,
           d.engineeringScope?.pathway?.title ?? '',
           ...(d.metabolicTargets ?? []).flatMap((target) =>
-            [target.name, METABOLIC_TARGET_LABELS[target.category], target.hypothesis, ...target.cofactors ?? []]
+            [target.name, METABOLIC_TARGET_LABELS[target.category], t(`target.${target.category}`), target.hypothesis, ...target.cofactors ?? []]
           ),
           ...d.interventions.flatMap((iv) => [
             ...iv.targets,
             iv.details,
-            INTERVENTION_LABELS[iv.type]
+            INTERVENTION_LABELS[iv.type], t(`intervention.${iv.type}`)
           ])
         ]
           .join(' ')
@@ -117,11 +117,11 @@ export function DesignsExplorer(): JSX.Element {
           .includes(query)
       )
     return [...list].sort(compareDesigns)
-  }, [snapshot?.designs, snapshot?.campaign, filter, evidence, search, category, scope])
+  }, [snapshot?.designs, snapshot?.campaign, filter, evidence, search, category, scope, t])
   if (!snapshot)
     return (
       <div className="page">
-        <Empty title="Select a research project to explore strategies" />
+        <Empty title={t('designs.selectAResearchProjectToExplore')} />
       </div>
     )
   const activePathway = engineeringScope(snapshot.campaign)?.pathway
@@ -131,46 +131,44 @@ export function DesignsExplorer(): JSX.Element {
     <div className="page col gap-lg">
       <div className="page-heading">
         <div>
-          <h1>Metabolic targets</h1>
+          <h1>{t('common.metabolicTargets')}</h1>
           <p className="muted">
-            {activePathway && `${activePathway.title} · `}
-            Compare proposed interventions, target hypotheses and their experimental evidence.
-          </p>
+            {activePathway && `${activePathway.title} · `}{t('designs.compareProposedInterventionsTargetHypothesesAnd')}</p>
         </div>
       </div>
       <div className="strategy-toolbar">
-        {hasHistoricalDesigns && <select aria-label="Design scope" value={scope} onChange={(e) => setScope(e.target.value)}>
-          <option value="current">Current host and pathway</option>
-          <option value="all">All project designs</option>
+        {hasHistoricalDesigns && <select aria-label={t('designs.designScope')} value={scope} onChange={(e) => setScope(e.target.value)}>
+          <option value="current">{t('designs.currentHostAndPathway')}</option>
+          <option value="all">{t('designs.allProjectDesigns')}</option>
         </select>}
-        <select aria-label="Target category" value={category} onChange={(e) => setCategory(e.target.value)}>
-          <option value="all">All target categories</option>
-          {METABOLIC_TARGET_CATEGORIES.map((entry) => <option key={entry} value={entry}>{METABOLIC_TARGET_LABELS[entry]}</option>)}
+        <select aria-label={t('designs.targetCategory')} value={category} onChange={(e) => setCategory(e.target.value)}>
+          <option value="all">{t('designs.allTargetCategories')}</option>
+          {METABOLIC_TARGET_CATEGORIES.map((entry) => <option key={entry} value={entry}>{t(`target.${entry}`)}</option>)}
         </select>
         <input
-          aria-label="Search designs, genes or mechanisms"
+          aria-label={t('designs.searchDesignsGenesOrMechanisms')}
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search genes, pathways, mechanisms…"
+          placeholder={t('designs.searchGenesPathwaysMechanisms')}
         />
         <select
-          aria-label="Evidence filter"
+          aria-label={t('designs.evidenceFilter')}
           value={evidence}
           onChange={(e) => setEvidence(e.target.value)}
         >
-          <option value="all">All evidence levels</option>
-          <option value="measured">With lab support or refutation</option>
-          <option value="unmeasured">Predicted only</option>
+          <option value="all">{t('designs.allEvidenceLevels')}</option>
+          <option value="measured">{t('designs.withLabSupportOrRefutation')}</option>
+          <option value="unmeasured">{t('designs.predictedOnly')}</option>
         </select>
       </div>
       <div className="row wrap gap-sm">
         {(
           [
-            ['active', 'Candidate strategies'],
-            ['flagged', 'Lab shortlist'],
-            ['all', 'All proposals'],
-            ['rejected', 'Rejected in review']
+            ['active', t('designs.candidateStrategies')],
+            ['flagged', t('designs.labShortlist')],
+            ['all', t('designs.allProposals')],
+            ['rejected', t('designs.rejectedInReview')]
           ] as [Filter, string][]
         ).map(([key, label]) => (
           <button
@@ -183,36 +181,29 @@ export function DesignsExplorer(): JSX.Element {
           </button>
         ))}
         <span className="spacer" />
-        <span className="hint">{designs.length} designs</span>
+        <span className="hint">{t('designs.designCount', { count: designs.length })}</span>
       </div>
-      <div className="hint">
-        Ordered by lab evidence, then AI comparison rank. “Predicted only” means no decisive active
-        lab result. Review status describes proposal review, not experimental validation.
-      </div>
+      <div className="hint">{t('designs.orderedByLabEvidenceThenAi')}</div>
       {compared.length > 0 && (
         <div className="compare-bar" role="status">
-          <b>{compared.length} of 3 selected</b>
-          <span className="muted">Compare changes, predicted effects, risks and evidence.</span>
+          <b>{t('designs.of3Selected', { count: compared.length })}</b>
+          <span className="muted">{t('designs.compareChangesPredictedEffectsRisksAnd')}</span>
           <span className="spacer" />
-          <button className="btn btn-sm btn-ghost" onClick={() => setCompareIds([])}>
-            Clear
-          </button>
+          <button className="btn btn-sm btn-ghost" onClick={() => setCompareIds([])}>{t('designs.clear')}</button>
           <button
             className="btn btn-sm btn-primary"
             disabled={compared.length < 2}
             onClick={() => setComparing(true)}
-          >
-            Compare selected →
-          </button>
+          >{t('designs.compareSelected')}</button>
         </div>
       )}
       {!designs.length ? (
         <Empty
-          title={snapshot.designs.length ? 'No strategies match these filters' : 'No proposals yet'}
+          title={snapshot.designs.length ? t('designs.noStrategiesMatchTheseFilters') : t('designs.noProposalsYet')}
           hint={
             snapshot.designs.length
-              ? 'Try another gene, clear the search or view all proposals.'
-              : 'Start research from the top bar, or contribute a design in Scientist input.'
+              ? t('designs.tryAnotherGeneClearTheSearch')
+              : t('designs.startResearchFromTheTopBar')
           }
           action={
             snapshot.designs.length ? (
@@ -225,9 +216,7 @@ export function DesignsExplorer(): JSX.Element {
                   setCategory('all')
                   setScope('all')
                 }}
-              >
-                Reset filters
-              </button>
+              >{t('designs.resetFilters')}</button>
             ) : undefined
           }
         />
@@ -236,11 +225,11 @@ export function DesignsExplorer(): JSX.Element {
           <table className="table strategy-table">
             <thead>
               <tr>
-                <th>Compare</th>
-                <th>Strategy & proposed changes</th>
-                <th>Expected effect</th>
-                <th>Lab evidence</th>
-                <th>Next action</th>
+                <th>{t('common.compare')}</th>
+                <th>{t('designs.strategyProposedChanges')}</th>
+                <th>{t('designs.expectedEffect')}</th>
+                <th>{t('designs.labEvidence')}</th>
+                <th>{t('designs.nextAction')}</th>
               </tr>
             </thead>
             <tbody>
@@ -253,7 +242,7 @@ export function DesignsExplorer(): JSX.Element {
                     <td>
                       <input
                         type="checkbox"
-                        aria-label={`Compare ${d.title}`}
+                        aria-label={t('designs.compareDesignAria', { design: d.title })}
                         checked={compareIds.includes(d.id)}
                         disabled={!compareIds.includes(d.id) && compared.length >= 3}
                         onChange={(e) =>
@@ -270,36 +259,30 @@ export function DesignsExplorer(): JSX.Element {
                       <div className="strategy-summary">{d.summary}</div>
                       <div className="row wrap gap-sm">
                         {(d.metabolicTargets ?? []).map((target) =>
-                          <span className="badge accent" key={target.id}>{METABOLIC_TARGET_LABELS[target.category]} · {target.name}</span>
+                          <span className="badge accent" key={target.id}>{t(`target.${target.category}`)} · {target.name}</span>
                         )}
                       </div>
                       <div className="row wrap gap-sm">
                         {d.interventions.map((iv, i) => (
                           <span className="intervention-tag" key={i}>
-                            {INTERVENTION_LABELS[iv.type]}
+                            {t(`intervention.${iv.type}`)}
                             {iv.targets.length ? ` · ${iv.targets.join(', ')}` : ''}
                           </span>
                         ))}
                       </div>
                     </td>
                     <td>
-                      <div className="prediction-text">{predictionLabel(d)}</div>
-                      <small className="muted">
-                        {d.interventions.length} changes · {d.chassis || 'Host not specified'}
-                        {d.engineeringScope?.pathway && ` · ${d.engineeringScope.pathway.title}`}
+                      <div className="prediction-text">{predictionText(t, locale, number, d)}</div>
+                      <small className="muted">{t('designs.changes', { count: d.interventions.length, host: d.chassis || t('designs.hostNotSpecified') })}{d.engineeringScope?.pathway && ` · ${d.engineeringScope.pathway.title}`}
                       </small>
                     </td>
                     <td>
                       <EvidenceBadge grade={d.evidence} showPredicted />
-                      <div className="hint">
-                        {designCount} whole-design · {targetCount} target results
-                      </div>
-                      <div className="hint">
-                        {d.citations.length} supplied references
-                      </div>
+                      <div className="hint">{t('designs.wholeDesignTargetResults', { wholeDesign: designCount, targetResults: targetCount })}</div>
+                      <div className="hint">{t('designs.suppliedReferences', { count: d.citations.length })}</div>
                       {hasConflictingResults(
                         snapshot.results.filter((r) => r.designId === d.id)
-                      ) && <span className="badge warn">Conflicting results</span>}
+                      ) && <span className="badge warn">{t('common.conflictingResults')}</span>}
                     </td>
                     <td>
                       <div className="col gap-sm">
@@ -326,81 +309,80 @@ function CompareDrawer({
   designs: StrainDesign[]
   onClose: () => void
 }): JSX.Element {
+  const { t, locale, number } = useI18n()
   const { snapshot } = useStore()
   if (!snapshot) return <></>
   const rows: { label: string; render: (d: StrainDesign) => React.ReactNode }[] = [
     {
-      label: 'Proposed changes',
+      label: t('designs.proposedChanges'),
       render: (d) => (
         <div className="col gap-sm">
           {d.interventions.map((iv, i) => (
             <div key={i}>
-              <b>{iv.targets.join(', ') || 'Target unspecified'}</b>
+              <b>{iv.targets.join(', ') || t('designs.targetUnspecified')}</b>
               <div>
-                {INTERVENTION_LABELS[iv.type]} · {iv.details}
+                {t(`intervention.${iv.type}`)} · {iv.details}
               </div>
             </div>
           ))}
         </div>
       )
     },
-    { label: 'Mechanism', render: (d) => d.mechanism || 'Not specified' },
+    { label: t('designs.mechanism'), render: (d) => d.mechanism || t('common.notSpecified') },
     {
-      label: 'Expected effect',
+      label: t('designs.expectedEffect'),
       render: (d) => (
         <>
-          {predictionLabel(d)}
+          {predictionText(t, locale, number, d)}
           <p>{d.predictedEffect}</p>
-          <small>Reference: {d.quantPrediction?.baselineNote || 'Not specified'}</small>
+          <small>{t('designs.reference', { reference: d.quantPrediction?.baselineNote || t('common.notSpecified') })}</small>
         </>
       )
     },
     {
-      label: 'Lab evidence',
+      label: t('designs.labEvidence'),
       render: (d) => (
         <>
           <EvidenceBadge grade={d.evidence} showPredicted />
           <p>
-            {snapshot.results.filter((r) => r.designId === d.id && r.status === 'recorded').length}{' '}
-            active result records
-          </p>
+            {t('designs.activeResultRecords', { count: snapshot.results.filter((r) => r.designId === d.id && r.status === 'recorded').length })}</p>
         </>
       )
     },
-    { label: 'Risks stated in proposal', render: (d) => d.risks.join('; ') || 'Not specified' },
+    { label: t('designs.risksStatedInProposal'), render: (d) => d.risks.join('; ') || t('common.notSpecified') },
     {
-      label: 'Evidence gaps',
+      label: t('designs.evidenceGaps'),
       render: (d) =>
-        designGaps(
+        designGapKeys(
           d,
           snapshot.results.filter((r) => r.designId === d.id)
-        ).join('; ') || 'Review the evidence and assay context with your team.'
+        ).map((key) => t(`gap.${key}`)).join('; ') || t('designs.reviewTheEvidenceAndAssayContext')
     },
     {
-      label: 'First proposed test',
+      label: t('designs.firstProposedTest'),
       render: (d) =>
-        d.experimentalPlan.find((s) => s.phase === 'test')?.description || 'Not specified'
+        d.experimentalPlan.find((s) => s.phase === 'test')?.description || t('common.notSpecified')
     },
-    { label: 'Decision', render: (d) => <ShortlistButton design={d} /> }
+    { label: t('designs.decision'), render: (d) => <ShortlistButton design={d} /> }
   ]
   return (
     <Drawer
       wide
-      title="Compare design strategies"
-      subtitle="Compare like-for-like conditions and check the evidence before choosing candidates."
+      title={t('designs.compareDesignStrategies')}
+      subtitle={t('designs.compareSubtitle')}
       onClose={onClose}
     >
       <div className="drawer-body">
         <ExportButton
           name={exportName(snapshot.campaign, 'strategy-comparison.md')}
           contents={() => experimentBrief(snapshot, designs)}
-          label="Export comparison brief"
+          label={t('designs.exportComparisonBrief')}
         />
         <div className="table-scroll">
           <table className="table comparison-table">
             <thead>
               <tr>
-                <th>Decision factor</th>
+                <th>{t('designs.decisionFactor')}</th>
                 {designs.map((d) => (
                   <th key={d.id}>{d.title}</th>
                 ))}
@@ -432,6 +414,7 @@ export function DesignDrawer({
   design: StrainDesign
   onClose: () => void
 }): JSX.Element {
+  const { t, locale, number } = useI18n()
   const { snapshot, refreshSnapshot } = useStore()
   const [tab, setTab] = useState<'proposal' | 'evidence' | 'experiment'>('proposal')
   const [recordTargetId, setRecordTargetId] = useState<string>()
@@ -445,7 +428,7 @@ export function DesignDrawer({
   const reviews = snapshot.reviews.filter((r) => r.designId === design.id)
   const results = snapshot.results.filter((r) => r.designId === design.id)
   const pathway = design.engineeringScope?.pathway
-  const gaps = designGaps(design, results)
+  const gaps = designGapKeys(design, results)
   return (
     <Drawer
       title={design.title}
@@ -458,12 +441,12 @@ export function DesignDrawer({
       }
       onClose={onClose}
     >
-      <div className="detail-tabs" role="tablist" aria-label="Design details">
+      <div className="detail-tabs" role="tablist" aria-label={t('designs.designDetails')}>
         {(
           [
-            ['proposal', 'Strategy & mechanism'],
-            ['evidence', `Evidence & reviews (${reviews.length})`],
-            ['experiment', 'Plan & record results']
+            ['proposal', t('designs.strategyMechanism')],
+            ['evidence', t('designs.evidenceReviews', { count: reviews.length })],
+            ['experiment', t('designs.planRecordResults')]
           ] as const
         ).map(([key, label]) => (
           <button
@@ -482,18 +465,18 @@ export function DesignDrawer({
         {tab === 'proposal' && (
           <>
             <div className="detail-block">
-              <h3>The strategy</h3>
+              <h3>{t('designs.theStrategy')}</h3>
               <p className="prose">{design.summary}</p>
-              <p className="hint">Host: {design.chassis || 'Not specified'}</p>
-              {pathway && <p className="hint">Pathway: {pathway.title} · {PATHWAY_EVIDENCE_LABELS[pathway.evidence]}</p>}
+              <p className="hint">{t('designs.hostSummary', { host: design.chassis || t('common.notSpecified') })}</p>
+              {pathway && <p className="hint">{t('designs.pathwaySummary', { pathway: pathway.title, evidence: t(`pathwayEvidence.${pathway.evidence}`) })}</p>}
             </div>
             <div className="detail-block">
-              <h3>What changes in the strain</h3>
+              <h3>{t('designs.whatChangesInTheStrain')}</h3>
               <div className="col gap-sm">
                 {design.interventions.map((iv, i) => (
                   <div className="lineage-node" key={i}>
                     <div className="row wrap gap-sm">
-                      <span className="badge accent">{INTERVENTION_LABELS[iv.type]}</span>
+                      <span className="badge accent">{t(`intervention.${iv.type}`)}</span>
                       <b className="mono">{iv.targets.join(', ')}</b>
                     </div>
                     <p className="prose">{iv.details}</p>
@@ -502,7 +485,7 @@ export function DesignDrawer({
               </div>
             </div>
             <div className="detail-block">
-              <h3>Metabolic target hypotheses</h3>
+              <h3>{t('designs.metabolicTargetHypotheses')}</h3>
               {design.metabolicTargets?.length ? (
                 <div className="col gap-sm">
                   {design.metabolicTargets.map((target) => {
@@ -511,43 +494,42 @@ export function DesignDrawer({
                     return <article className="lineage-node" key={target.id}>
                       <div className="row wrap gap-sm">
                         <b>{target.name}</b>
-                        <span className="badge accent">{METABOLIC_TARGET_LABELS[target.category]}</span>
+                        <span className="badge accent">{t(`target.${target.category}`)}</span>
                         {target.cofactors?.length ? <span className="badge">{target.cofactors.join(', ')}</span> : null}
                       </div>
                       <p className="prose">{target.hypothesis}</p>
-                      <p className="hint">Readout: {target.readout}</p>
-                      <p className="hint">Uncertainty: {target.limitation}</p>
+                      <p className="hint">{t('designs.readout', { readout: target.readout })}</p>
+                      <p className="hint">{t('designs.uncertainty', { uncertainty: target.limitation })}</p>
                       <div className="row wrap gap-sm">
                         <EvidenceBadge grade={evidenceGradeFor(feedback, target.id)} showPredicted />
-                        <span className="hint">{recorded.length} active results</span>
-                        {hasConflictingResults(feedback) && <span className="badge warn">Conflicting results</span>}
+                        <span className="hint">{t('designs.activeResults', { count: recorded.length })}</span>
+                        {hasConflictingResults(feedback) && <span className="badge warn">{t('common.conflictingResults')}</span>}
                         <span className="spacer" />
                         <button className="btn btn-sm" onClick={() => {
                           setRecordTargetId(target.id)
                           setTab('experiment')
-                        }}>Record target feedback</button>
+                        }}>{t('designs.recordTargetFeedback')}</button>
                       </div>
                     </article>
                   })}
                 </div>
-              ) : <p className="hint">No structured target hypotheses were supplied for this design.</p>}
+              ) : <p className="hint">{t('designs.noStructuredTargetHypothesesWereSupplied')}</p>}
             </div>
             <div className="detail-block">
-              <h3>Why it may work</h3>
-              <p className="prose">{design.mechanism || 'No mechanistic rationale supplied.'}</p>
+              <h3>{t('designs.whyItMayWork')}</h3>
+              <p className="prose">{design.mechanism || t('designs.noMechanisticRationaleSupplied')}</p>
             </div>
             <div className="prediction-callout">
-              <span className="eyebrow">Model prediction · requires testing</span>
-              <h3>{predictionLabel(design)}</h3>
-              <p className="prose">{design.predictedEffect || 'No effect described.'}</p>
-              <p className="hint">
-                Compared with:{' '}
+              <span className="eyebrow">{t('designs.modelPrediction')}</span>
+              <h3>{predictionText(t, locale, number, design)}</h3>
+              <p className="prose">{design.predictedEffect || t('designs.noEffectDescribed')}</p>
+              <p className="hint">{t('designs.comparedWith')}{' '}
                 {design.quantPrediction?.baselineNote ||
-                  'Unspecified reference — clarify before comparing results.'}
+                  t('designs.unspecifiedReferenceClarifyBeforeComparingResults')}
               </p>
             </div>
             <div className="detail-block">
-              <h3>Tradeoffs & failure modes</h3>
+              <h3>{t('designs.tradeoffsFailureModes')}</h3>
               {design.risks.length ? (
                 <ul className="list-tight prose">
                   {design.risks.map((r, i) => (
@@ -555,33 +537,27 @@ export function DesignDrawer({
                   ))}
                 </ul>
               ) : (
-                <p className="hint">
-                  No risks documented in this proposal. This is a gap to review.
-                </p>
+                <p className="hint">{t('designs.noRisksDocumentedInThisProposal')}</p>
               )}
             </div>
             {gaps.length > 0 && (
               <div className="evidence-gaps">
-                <h3>Check before choosing this design</h3>
+                <h3>{t('designs.checkBeforeChoosingThisDesign')}</h3>
                 <ul className="list-tight">
                   {gaps.map((gap) => (
-                    <li key={gap}>{gap}</li>
+                    <li key={gap}>{t(`gap.${gap}`)}</li>
                   ))}
                 </ul>
               </div>
             )}
             <details className="advanced">
-              <summary>AI comparison metrics & design lineage</summary>
-              <p>
-                AI comparison score (Elo): {design.elo} · {design.wins} wins / {design.losses}{' '}
-                losses · Novelty assessment: {design.novelty}/10. These are model assessments, not
-                measured performance.
-              </p>
+              <summary>{t('designs.aiComparisonMetricsDesignLineage')}</summary>
+              <p>{t('designs.aiComparisonScoreEloWins', { elo: design.elo, wins: design.wins, losses: design.losses })}{' '}{t('designs.lossesNoveltyAssessment10TheseAre', { novelty: design.novelty })}</p>
               {design.lineage.strategy && (
-                <p>Refinement: {EVOLUTION_STRATEGY_LABELS[design.lineage.strategy]}</p>
+                <p>{t('designs.refinement', { strategy: t(`evolution.${design.lineage.strategy}`) })}</p>
               )}
               {design.lineage.parentIds.map((id) => (
-                <p key={id}>Parent: {snapshot.designs.find((d) => d.id === id)?.title || id}</p>
+                <p key={id}>{t('designs.parent', { parent: snapshot.designs.find((d) => d.id === id)?.title || id })}</p>
               ))}
             </details>
           </>
@@ -589,24 +565,18 @@ export function DesignDrawer({
         {tab === 'evidence' && (
           <>
             <div className="detail-block">
-              <h3>Experimental evidence</h3>
+              <h3>{t('designs.experimentalEvidence')}</h3>
               {hasConflictingResults(results) && (
-                <p className="evidence-gaps">
-                  Recorded results disagree. Compare batch conditions and replicates before
-                  interpreting the aggregate evidence label.
-                </p>
+                <p className="evidence-gaps">{t('designs.recordedResultsDisagreeCompareBatchConditions')}</p>
               )}
               <ResultsList results={results} design={design} onChanged={refreshSnapshot} />
             </div>
-            <Suspense fallback={<p className="hint">Loading related evidence…</p>}>
+            <Suspense fallback={<p className="hint">{t('designs.loadingRelatedEvidence')}</p>}>
               <RelatedEvidence snapshot={snapshot} designId={design.id} />
             </Suspense>
             <div className="detail-block">
-              <h3>References supplied with the proposal ({design.citations.length})</h3>
-              <p className="hint">
-                A listed reference is a source to inspect. Check the organism, experimental
-                conditions and relevance to this intervention.
-              </p>
+              <h3>{t('designs.referencesSuppliedWithTheProposal', { count: design.citations.length })}</h3>
+              <p className="hint">{t('designs.aListedReferenceIsASource')}</p>
               {design.citations.length ? (
                 design.citations.map((c, i) => (
                   <div className="reference-item" key={i}>
@@ -621,16 +591,16 @@ export function DesignDrawer({
                   </div>
                 ))
               ) : (
-                <p className="muted">No references supplied.</p>
+                <p className="muted">{t('common.noReferencesSupplied')}</p>
               )}
             </div>
             <div className="detail-block">
-              <h3>Reviews ({reviews.length})</h3>
+              <h3>{t('designs.reviews', { count: reviews.length })}</h3>
               <div className="col gap-md">
                 {reviews.map((r) => (
                   <div className="lineage-node" key={r.id}>
                     <div className="row wrap gap-sm">
-                      <span className="badge">{REVIEW_TYPE_LABELS[r.type]}</span>
+                      <span className="badge">{t(`review.${r.type}`)}</span>
                       <VerdictBadge verdict={r.verdict} />
                       <span className="muted">{r.author}</span>
                     </div>
@@ -643,18 +613,18 @@ export function DesignDrawer({
                       </ul>
                     )}
                     <details>
-                      <summary>Review scores</summary>
+                      <summary>{t('designs.reviewScores')}</summary>
                       {(Object.entries(r.scores) as [CriterionKey, number][]).map(
                         ([key, value]) => (
                           <p key={key}>
-                            {CRITERION_LABELS[key]}: {value}/10
+                            {t(`criterion.${key}`)}: {value}/10
                           </p>
                         )
                       )}
                     </details>
                   </div>
                 ))}
-                {!reviews.length && <p className="muted">No reviews recorded yet.</p>}
+                {!reviews.length && <p className="muted">{t('designs.noReviewsRecordedYet')}</p>}
               </div>
             </div>
           </>
@@ -662,31 +632,26 @@ export function DesignDrawer({
         {tab === 'experiment' && (
           <>
             <div className="detail-block">
-              <h3>Proposed Design–Build–Test–Learn plan</h3>
-              <p className="hint">
-                Use this as a planning brief. Confirm controls, reference conditions and your lab's
-                construction and assay procedures.
-              </p>
+              <h3>{t('designs.proposedDesignBuildTestLearnPlan')}</h3>
+              <p className="hint">{t('designs.useThisAsAPlanningBrief')}</p>
               <div className="col gap-sm">
                 {design.experimentalPlan.map((s, i) => (
                   <div className="lineage-node" key={i}>
-                    <span className="badge blue">{s.phase}</span>
+                    <span className="badge blue">{t(`phase.${s.phase}`)}</span>
                     <p className="prose">{s.description}</p>
                   </div>
                 ))}
-                {!design.experimentalPlan.length && <p>No experiment plan supplied.</p>}
+                {!design.experimentalPlan.length && <p>{t('designs.noExperimentPlanSupplied')}</p>}
               </div>
             </div>
             {design.constructSuggestions.length > 0 && (
               <details className="advanced">
-                <summary>
-                  Construct & sequence suggestions ({design.constructSuggestions.length})
-                </summary>
+                <summary>{t('designs.constructSequenceSuggestions', { count: design.constructSuggestions.length })}</summary>
                 {design.constructSuggestions.map((c, i) => (
                   <div className="lineage-node" key={i}>
                     <b>{c.label}</b>
                     <span className="badge">
-                      {c.source === 'model' ? 'Model suggestion' : 'CodeXomics output'}
+                      {c.source === 'model' ? t('common.modelSuggestion') : t('designs.codexomicsOutput')}
                     </span>
                     <p>{c.detail}</p>
                     {c.sequence && <code style={{ overflowWrap: 'anywhere' }}>{c.sequence}</code>}
@@ -695,7 +660,7 @@ export function DesignDrawer({
               </details>
             )}
             <div className="detail-block" ref={resultFormRef}>
-              <h3>Record a measured outcome</h3>
+              <h3>{t('designs.recordAMeasuredOutcome')}</h3>
               <RecordResultForm
                 key={JSON.stringify([design.id, recordTargetId])}
                 campaignId={design.campaignId}
@@ -705,7 +670,7 @@ export function DesignDrawer({
               />
             </div>
             <div className="detail-block">
-              <h3>Result history</h3>
+              <h3>{t('designs.resultHistory')}</h3>
               <ResultsList results={results} design={design} onChanged={refreshSnapshot} />
             </div>
           </>
@@ -717,7 +682,7 @@ export function DesignDrawer({
         <ExportButton
           name={exportName(snapshot.campaign, `${design.id}-brief.md`)}
           contents={() => experimentBrief(snapshot, [design])}
-          label="Export design brief"
+          label={t('designs.exportDesignBrief')}
         />
       </div>
     </Drawer>
