@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createAppStore } from '../src/renderer/src/store/useStore'
+import { createAppStore, REFERENCE_TASK } from '../src/renderer/src/store/useStore'
 import { DEFAULT_SETTINGS, type Campaign } from '../src/shared/domain'
 import type { HostOption } from '../src/shared/engineering'
 import type { EngineEvent, PreloadBridge } from '../src/shared/ipc'
+import type { MetabolicReference } from '../src/shared/metabolicReference'
 import { campaign, deferred, design, snapshot } from './fixtures'
 
 function setup() {
@@ -12,6 +13,7 @@ function setup() {
     getSettings: vi.fn().mockResolvedValue(structuredClone(DEFAULT_SETTINGS)),
     listCampaigns: vi.fn().mockResolvedValue([campaign()]),
     getSnapshot: vi.fn().mockResolvedValue(snapshot()),
+    lookupMetabolicReference: vi.fn(),
     suggestEngineeringOptions: vi.fn<PreloadBridge['suggestEngineeringOptions']>(),
     onEngineEvent: vi.fn((handler) => { listener = handler; return unsubscribe })
   }
@@ -152,5 +154,71 @@ describe('renderer synchronization', () => {
     await store.getState().suggestOptions('campaign1', 'hosts')
     expect(api.suggestEngineeringOptions).toHaveBeenCalledTimes(2)
     expect(store.getState().planningSuggestions.campaign1?.hosts?.status).toBe('complete')
+  })
+})
+
+describe('workspace tasks', () => {
+  it('tracks an in-flight request across views and project changes and prevents duplicate starts', async () => {
+    const { store, api, emit } = setup()
+    await store.getState().init()
+    const work = deferred<void>()
+    const action = vi.fn(() => work.promise)
+    const key = 'planning:campaign1'
+    const task = { view: 'pathways', campaignId: 'campaign1', label: 'Loading options' } as const
+
+    store.getState().setView('pathways')
+    const running = store.getState().runWorkspaceTask(key, task, action)
+    store.getState().setView('hosts')
+    expect(store.getState().workspaceTasks.get(key)).toEqual({ ...task, status: 'running' })
+    expect(await store.getState().runWorkspaceTask(key, { ...task, view: 'hosts' }, action)).toBe(false)
+    expect(action).toHaveBeenCalledOnce()
+
+    api.getSnapshot.mockResolvedValueOnce(snapshot('b'))
+    await store.getState().selectCampaign('b')
+    const updated = { ...campaign(), title: 'Updated project' }
+    emit({ kind: 'campaign-upsert', campaignId: 'campaign1', campaign: updated })
+    work.resolve()
+    expect(await running).toBe(true)
+    expect(store.getState().workspaceTasks.has(key)).toBe(false)
+    expect(store.getState().campaigns[0]).toEqual(updated)
+    expect(store.getState().snapshot?.campaign.id).toBe('b')
+  })
+
+  it('retains a background failure and clears it after a successful retry', async () => {
+    const { store } = setup()
+    const work = deferred<void>()
+    const key = 'overview:campaign1'
+    const task = { view: 'overview', campaignId: 'campaign1', label: 'Generating overview' } as const
+    const running = store.getState().runWorkspaceTask(key, task, () => work.promise)
+
+    store.getState().setView('log')
+    work.reject(new Error("Error invoking remote method 'regenerateOverview': Error: Request failed"))
+    expect(await running).toBe(false)
+    store.getState().setView('overview')
+    expect(store.getState().workspaceTasks.get(key)).toEqual({
+      ...task, status: 'failed', message: 'Request failed'
+    })
+    expect(await store.getState().runWorkspaceTask(key, task, async () => {})).toBe(true)
+    expect(store.getState().workspaceTasks.has(key)).toBe(false)
+  })
+
+  it('keeps the reference query and result when the lookup finishes on another view', async () => {
+    const { store, api } = setup()
+    const pending = deferred<MetabolicReference>()
+    api.lookupMetabolicReference.mockReturnValueOnce(pending.promise)
+    const result: MetabolicReference = { kind: 'pathway', id: 'record1', name: 'Reference record', url: '', reactions: [] }
+    store.getState().setView('pathways')
+
+    const running = store.getState().lookupReference(result.id)
+    store.getState().setView('log')
+    expect(store.getState().workspaceTasks.get(REFERENCE_TASK)?.status).toBe('running')
+    expect(await store.getState().lookupReference('record2')).toBe(false)
+    expect(api.lookupMetabolicReference).toHaveBeenCalledExactlyOnceWith(result.id)
+
+    pending.resolve(result)
+    expect(await running).toBe(true)
+    store.getState().setView('pathways')
+    expect(store.getState().referenceLookup).toEqual({ query: result.id, result })
+    expect(store.getState().workspaceTasks.has(REFERENCE_TASK)).toBe(false)
   })
 })

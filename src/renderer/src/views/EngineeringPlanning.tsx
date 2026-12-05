@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Campaign, HostContext } from '@shared/domain'
+import type { HostContext } from '@shared/domain'
 import {
   availablePathways, effectiveHost, formatHost, hostKey, PATHWAY_EVIDENCE, PATHWAY_EVIDENCE_LABELS,
   selectedHost, YIELD_KINDS,
@@ -15,9 +15,7 @@ import { MetabolicReference } from './MetabolicReference'
 import { PathwayExplorer } from './PathwayExplorer'
 
 export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.Element {
-  const { snapshot, setView, suggestOptions, planningSuggestions } = useStore()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const { snapshot, setView, suggestOptions, planningSuggestions, workspaceTasks, runWorkspaceTask } = useStore()
   const campaign = snapshot?.campaign
   if (!campaign) return (
     <div className="page col gap-lg">
@@ -38,27 +36,19 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
   const feedbackStage = activeStage ?? stage
   const suggestion = requests?.[feedbackStage]
   const suggesting = activeStage === stage
+  const taskKey = `planning:${campaign.id}`
+  const task = workspaceTasks.get(taskKey)
+  const busy = task?.status === 'running'
+  const error = task?.status === 'failed' && task.view === stage ? task.message : ''
   const editingDisabled = busy || !!activeStage || campaign.status === 'running'
 
-  const run = async (action: () => Promise<Campaign>): Promise<boolean> => {
-    if (editingDisabled) return false
-    setBusy(true)
-    setError('')
-    try {
-      await action()
-      return true
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-      return false
-    } finally {
-      setBusy(false)
-    }
+  const decide = (decision: EngineeringDecision): Promise<boolean> => {
+    if (editingDisabled) return Promise.resolve(false)
+    return runWorkspaceTask(taskKey, { view: stage, campaignId: campaign.id, label: 'Updating the plan' },
+      () => window.api.updateEngineeringPlan(campaign.id, decision))
   }
-  const decide = (decision: EngineeringDecision) => run(() => window.api.updateEngineeringPlan(campaign.id, decision))
   const suggest = () => {
-    if (editingDisabled) return
-    setError('')
-    void suggestOptions(campaign.id, stage)
+    if (!editingDisabled) void suggestOptions(campaign.id, stage)
   }
 
   return (

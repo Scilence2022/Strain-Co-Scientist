@@ -6,6 +6,7 @@ import type {
 } from '@shared/domain'
 import type { PlanningStage } from '@shared/engineering'
 import type { EngineEvent, PreloadBridge } from '@shared/ipc'
+import type { MetabolicReference } from '@shared/metabolicReference'
 
 export type ViewKey =
   | 'dashboard'
@@ -24,6 +25,17 @@ export type ViewKey =
 
 export type ExperimentSection = 'queue' | 'record' | 'notebook' | 'calibration'
 
+interface WorkspaceTask {
+  view: ViewKey
+  label: string
+  campaignId?: string
+}
+
+type WorkspaceTaskState =
+  | (WorkspaceTask & { status: 'running' })
+  | (WorkspaceTask & { status: 'failed'; message: string })
+
+export const REFERENCE_TASK = 'reference'
 export type PlanningSuggestion =
   | { status: 'running'; startedAt: number }
   | { status: 'complete'; addedIds: string[] }
@@ -41,6 +53,8 @@ interface State {
   snapshot: CampaignSnapshot | null
   view: ViewKey
   selectedDesignId: string | null
+  workspaceTasks: ReadonlyMap<string, WorkspaceTaskState>
+  referenceLookup: { query: string; result?: MetabolicReference }
   planningSuggestions: Record<string, Partial<Record<PlanningStage, PlanningSuggestion>> | undefined>
 
   init: () => Promise<void>
@@ -55,6 +69,9 @@ interface State {
   openDesign: (id: string | null) => void
   suggestOptions: (id: string, stage: PlanningStage) => Promise<void>
   applyEvent: (e: EngineEvent) => void
+  runWorkspaceTask: (key: string, task: WorkspaceTask, action: () => Promise<unknown>) => Promise<boolean>
+  setReferenceQuery: (query: string) => void
+  lookupReference: (query: string) => Promise<boolean>
 }
 
 const MAX_EVENTS = 600
@@ -107,6 +124,42 @@ export function createAppStore(bridge: () => PreloadBridge) {
       experimentSection: 'queue',
       openExperiments: (experimentSection) => set({ view: 'experiments', experimentSection }),
       selectedDesignId: null,
+      workspaceTasks: new Map(),
+      referenceLookup: { query: '' },
+
+      runWorkspaceTask: async (key, task, action) => {
+        if (get().workspaceTasks.get(key)?.status === 'running') return false
+        set(({ workspaceTasks }) => ({
+          workspaceTasks: new Map(workspaceTasks).set(key, { ...task, status: 'running' })
+        }))
+        try {
+          await action()
+          set(({ workspaceTasks }) => {
+            const next = new Map(workspaceTasks)
+            next.delete(key)
+            return { workspaceTasks: next }
+          })
+          return true
+        } catch (error) {
+          const message = messageOf(error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+          set(({ workspaceTasks }) => ({
+            workspaceTasks: new Map(workspaceTasks).set(key, { ...task, status: 'failed', message })
+          }))
+          return false
+        }
+      },
+      setReferenceQuery: (query) => set(({ referenceLookup }) => ({
+        referenceLookup: { ...referenceLookup, query }
+      })),
+      lookupReference: (query) => get().runWorkspaceTask(
+        REFERENCE_TASK,
+        { view: 'pathways', label: 'Looking up database records' },
+        async () => {
+          set({ referenceLookup: { query } })
+          const result = await bridge().lookupMetabolicReference(query)
+          set({ referenceLookup: { query, result } })
+        }
+      ),
       planningSuggestions: {},
 
       init: () => {

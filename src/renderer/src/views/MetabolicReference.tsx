@@ -1,32 +1,18 @@
-import { useMemo, useState } from 'react'
-import {
-  METABOLIC_REFERENCE_PATHWAYS, type MetabolicReference as LookupResult
-} from '@shared/metabolicReference'
+import { useMemo } from 'react'
+import { METABOLIC_REFERENCE_PATHWAYS } from '@shared/metabolicReference'
 import { MetabolicNetwork } from '../components/MetabolicNetwork'
+import { REFERENCE_TASK, useStore } from '../store/useStore'
 
 export function MetabolicReference(): JSX.Element {
-  const [query, setQuery] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [result, setResult] = useState<LookupResult>()
+  const { query, result } = useStore((state) => state.referenceLookup)
+  const task = useStore((state) => state.workspaceTasks.get(REFERENCE_TASK))
+  const setQuery = useStore((state) => state.setReferenceQuery)
+  const lookup = useStore((state) => state.lookupReference)
+  const loading = task?.status === 'running'
+  const error = task?.status === 'failed' ? task.message : ''
   const network = useMemo(() => result && result.kind !== 'enzyme'
     ? result.reactions.map(({ networkReaction }) => networkReaction)
     : undefined, [result])
-
-  async function lookup(id: string): Promise<void> {
-    setQuery(id)
-    setLoading(true)
-    setResult(undefined)
-    setError('')
-    try {
-      setResult(await window.api.lookupMetabolicReference(id))
-    } catch (failure) {
-      const message = failure instanceof Error ? failure.message : String(failure)
-      setError(message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''))
-    } finally {
-      setLoading(false)
-    }
-  }
 
   return (
     <section className="card pad-lg col gap-md" aria-labelledby="metabolic-reference-heading">

@@ -81,13 +81,17 @@ function buildMarkdown(snapshot: CampaignSnapshot, meta: MetaReview): string {
 }
 
 export function ResearchOverview(): JSX.Element {
-  const { snapshot, selectedId, openDesign, setView } = useStore()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { snapshot, openDesign, setView, workspaceTasks, runWorkspaceTask } = useStore()
+  const [exportError, setExportError] = useState<string | null>(null)
   const [exported, setExported] = useState(false)
 
   if (!snapshot) return <div className="page"><Empty icon={<IconOverview size={36} />} title="No campaign selected" /></div>
 
+  const campaignId = snapshot.campaign.id
+  const taskKey = `overview:${campaignId}`
+  const task = workspaceTasks.get(taskKey)
+  const busy = task?.status === 'running'
+  const error = exportError ?? (task?.status === 'failed' ? task.message : null)
   const latest = snapshot.metaReviews.filter((meta) => meta.engineeringScopeId === engineeringScopeId(snapshot.campaign)).at(-1)
   // A meta-review record can exist with an empty overview (e.g. an LLM parse
   // failure at end-of-run). Treat that as "not generated" so the scientist can
@@ -95,21 +99,18 @@ export function ResearchOverview(): JSX.Element {
   const meta = latest && (latest.overview.summary.trim() || latest.overview.areas.length > 0) ? latest : undefined
   const designTitle = (id: string) => snapshot.designs.find((d) => d.id === id)?.title
 
-  const generate = async () => {
-    if (!selectedId) return
-    setBusy(true)
-    setError(null)
+  const generate = () => {
+    setExportError(null)
     setExported(false)
-    const res = await window.api.regenerateOverview(selectedId)
-    setBusy(false)
-    if (!res.ok) setError(res.message)
-    // On success the new meta-review streams in via the engine event and the
-    // view re-renders automatically.
+    void runWorkspaceTask(taskKey, { view: 'overview', campaignId, label: 'Generating the research overview' }, async () => {
+      const result = await window.api.regenerateOverview(campaignId)
+      if (!result.ok) throw new Error(result.message)
+    })
   }
 
   const exportOverview = async () => {
     if (!snapshot || !meta) return
-    setError(null)
+    setExportError(null)
     setExported(false)
     const res = await window.api.exportFile({
       defaultName: `research-overview-${slugify(snapshot.campaign.title)}.md`,
@@ -120,7 +121,7 @@ export function ResearchOverview(): JSX.Element {
       ]
     })
     if (res.ok) setExported(true)
-    else if (!res.cancelled) setError(res.message ?? 'Export failed')
+    else if (!res.cancelled) setExportError(res.message ?? 'Export failed')
   }
 
   if (!meta) {
