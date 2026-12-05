@@ -140,9 +140,9 @@ Campaigns interrupted by an application restart are restored as **paused**;
 queued and running tasks are marked cancelled. Resume starts a fresh worker only
 after the previous worker has finished. Pause, stop, deletion, and application
 shutdown cancel in-flight LLM requests and wait for workers before completing.
-MCP HTTP requests have a 30-second deadline; LLM requests have a 120-second
-deadline. A failed seed cycle stops with an error instead of spending the rest
-of the campaign budget on repeated empty output.
+MCP HTTP requests have a 30-second deadline. OpenAI-compatible LLM requests
+have a 120-second deadline, extended to 300 seconds for requests with an output
+budget of at least 8,000 tokens. A failed seed cycle stops with an error.
 
 Writes are serialized and use private temporary files plus atomic rename.
 Failed snapshot writes remain pending for a later retry; settings take effect

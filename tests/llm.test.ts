@@ -9,9 +9,13 @@ const request = { agent: 'generation' as const, system: 'Test', prompt: 'Test', 
 function client() {
   return new OpenAICompatibleClient({ provider: 'local', apiKey: '', baseUrl: 'http://localhost:11434/v1', temperature: 0.5, maxTokensFallback: 1000 })
 }
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 describe('LLM request reliability', () => {
   it('uses a bounded abortable request and supports keyless local servers', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
     const fetch = vi.fn(async (_url, init: RequestInit) => {
       expect(init.signal).toBeInstanceOf(AbortSignal)
       expect(init.headers).not.toHaveProperty('Authorization')
@@ -19,6 +23,23 @@ describe('LLM request reliability', () => {
     })
     vi.stubGlobal('fetch', fetch)
     expect(await client().complete(request)).toMatchObject({ text: 'Ready', stopReason: 'stop' })
+    expect(timeout).toHaveBeenCalledWith(120_000)
+  })
+
+  it('allows more time for large completions and identifies a deadline during body reads', async () => {
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    const response = new Response()
+    vi.spyOn(response, 'json').mockImplementation(async () => {
+      deadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+      throw new DOMException('Aborted while reading the response', 'AbortError')
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
+
+    const controller = new AbortController()
+    await expect(client().complete({ ...request, maxTokens: 22_000, signal: controller.signal }))
+      .rejects.toThrow(`${getProvider('local')!.label} (test-model) timed out after 300 seconds`)
+    expect(timeout).toHaveBeenCalledWith(300_000)
   })
 
   it('propagates cancellation to the network request', async () => {
@@ -27,8 +48,9 @@ describe('LLM request reliability', () => {
     }))
     const controller = new AbortController()
     const result = client().complete({ ...request, signal: controller.signal })
-    controller.abort()
-    await expect(result).rejects.toThrow()
+    const reason = new Error('Campaign paused')
+    controller.abort(reason)
+    await expect(result).rejects.toBe(reason)
   })
 
   it('rejects empty and error responses', async () => {

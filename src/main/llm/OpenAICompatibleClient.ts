@@ -38,13 +38,14 @@ export class OpenAICompatibleClient implements LLMClient {
     const model = req.model ?? ''
     // Adaptive output budget: clamp to the model's real max-output ceiling
     // (e.g. DeepSeek V4 emits up to 384K tokens, far above Claude's 128K).
+    const maxTokens = resolveMaxOutputTokens(model, req.maxTokens ?? this.cfg.maxTokensFallback)
     const isZhongkeyuFlash = this.cfg.provider === 'zhongkeyu' && model === 'deepseek-v4.1-flash'
     const body = {
       model,
       // The gateway enables thinking by default, which can consume the entire
       // output budget before a bounded planning or review request returns JSON.
       ...(isZhongkeyuFlash ? { thinking: { type: 'disabled' }, reasoning_effort: 'none' } : {}),
-      max_tokens: resolveMaxOutputTokens(model, req.maxTokens ?? this.cfg.maxTokensFallback),
+      max_tokens: maxTokens,
       temperature: this.cfg.temperature,
       messages: [
         { role: 'system', content: req.system },
@@ -60,33 +61,44 @@ export class OpenAICompatibleClient implements LLMClient {
     if (this.cfg.apiKey.trim()) {
       headers['Authorization'] = `Bearer ${this.cfg.apiKey}`
     }
-    const res = await fetch(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: req.signal
-        ? AbortSignal.any([req.signal, AbortSignal.timeout(120_000)])
-        : AbortSignal.timeout(120_000)
-    })
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '')
-      throw new Error(
-        `LLM request failed (${this.provider?.label ?? this.cfg.provider} ${res.status}): ${errText || res.statusText}`
-      )
-    }
-    const json: any = await res.json()
-    const text = json.choices?.[0]?.message?.content
-    if (typeof text !== 'string' || !text.trim()) {
-      throw new Error('LLM returned no text content')
-    }
-    return {
-      text,
-      model,
-      stopReason: json.choices?.[0]?.finish_reason ?? undefined,
-      usage: {
-        inputTokens: json.usage?.prompt_tokens ?? 0,
-        outputTokens: json.usage?.completion_tokens ?? 0
+    // Non-streaming completions with large outputs may take several minutes.
+    const timeoutMs = maxTokens >= 8_000 ? 300_000 : 120_000
+    const deadline = AbortSignal.timeout(timeoutMs)
+    const signal = req.signal ? AbortSignal.any([req.signal, deadline]) : deadline
+    const providerLabel = this.provider?.label ?? this.cfg.provider
+    try {
+      const res = await fetch(`${this.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal
+      })
+      if (!res.ok) {
+        const errText = await res.text().catch(() => {
+          signal.throwIfAborted()
+          return ''
+        })
+        throw new Error(`LLM request failed (${providerLabel} ${res.status}): ${errText || res.statusText}`)
       }
+      const json: any = await res.json()
+      const text = json.choices?.[0]?.message?.content
+      if (typeof text !== 'string' || !text.trim()) {
+        throw new Error('LLM returned no text content')
+      }
+      return {
+        text,
+        model,
+        stopReason: json.choices?.[0]?.finish_reason ?? undefined,
+        usage: {
+          inputTokens: json.usage?.prompt_tokens ?? 0,
+          outputTokens: json.usage?.completion_tokens ?? 0
+        }
+      }
+    } catch (err) {
+      if (deadline.aborted && signal.reason === deadline.reason) {
+        throw new Error(`LLM request to ${providerLabel} (${model}) timed out after ${timeoutMs / 1000} seconds`, { cause: err })
+      }
+      throw err
     }
   }
 
