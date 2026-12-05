@@ -1,3 +1,4 @@
+import { useI18n, type MessageKey } from '../i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   forceCenter,
@@ -30,14 +31,14 @@ const PALETTES: Record<string, string[]> = {
   warm: ['#c4443a', '#c4861a', '#d8694a', '#b0593a', '#c46a1a', '#a8492a', '#c4554a', '#d89a3a'],
   pastel: ['#6fcabf', '#86aef0', '#a99fe0', '#e0c074', '#7fd0a0', '#e89a92', '#8fd0dd', '#d3a3c8']
 }
-const PALETTE_KEYS = Object.keys(PALETTES)
+const PALETTE_KEYS = ['standard', 'cool', 'warm', 'pastel'] as const
 
 type NodeShape = 'circle' | 'square' | 'triangle' | 'diamond'
-const SHAPES: { key: NodeShape; glyph: string; label: string }[] = [
-  { key: 'circle', glyph: '●', label: 'Circle' },
-  { key: 'square', glyph: '■', label: 'Square' },
-  { key: 'triangle', glyph: '▲', label: 'Triangle' },
-  { key: 'diamond', glyph: '◆', label: 'Diamond' }
+const SHAPES: { key: NodeShape; glyph: string; label: MessageKey }[] = [
+  { key: 'circle', glyph: '●', label: 'graph.circle' },
+  { key: 'square', glyph: '■', label: 'graph.square' },
+  { key: 'triangle', glyph: '▲', label: 'graph.triangle' },
+  { key: 'diamond', glyph: '◆', label: 'graph.diamond' }
 ]
 
 const FONT_MIN = 7
@@ -100,6 +101,7 @@ export function ProximityGraph({
   selectedId: string | null
   onSelect: (id: string) => void
 }): JSX.Element {
+  const { t } = useI18n()
   const svgRef = useRef<SVGSVGElement>(null)
   const [nodes, setNodes] = useState<Node[]>([])
   const [tf, setTf] = useState<Transform>({ k: 1, x: 0, y: 0 })
@@ -291,21 +293,21 @@ export function ProximityGraph({
   }
 
   if (!designs.length) {
-    return <div className="empty">No active designs to map yet.</div>
+    return <div className="empty">{t('graph.noActiveDesignsToMapYet')}</div>
   }
 
   return (
     <div className="graph-wrap">
       <div className="graph-toolbar">
         <div className="graph-tool">
-          <span className="graph-tool-label">Shape</span>
-          <div className="graph-seg" role="group" aria-label="Node shape">
+          <span className="graph-tool-label">{t('graph.shape')}</span>
+          <div className="graph-seg" role="group" aria-label={t('graph.nodeShape')}>
             {SHAPES.map((s) => (
               <button
                 key={s.key}
                 className={shape === s.key ? 'on' : ''}
-                title={s.label}
-                aria-label={s.label}
+                title={t(s.label)}
+                aria-label={t(s.label)}
                 aria-pressed={shape === s.key}
                 onClick={() => pickShape(s.key)}
               >
@@ -315,7 +317,7 @@ export function ProximityGraph({
           </div>
         </div>
         <div className="graph-tool">
-          <span className="graph-tool-label">Size</span>
+          <span className="graph-tool-label">{t('graph.size')}</span>
           <input
             className="graph-range"
             type="range"
@@ -323,12 +325,12 @@ export function ProximityGraph({
             max={SIZE_MAX}
             step={0.1}
             value={sizeScale}
-            aria-label="Node size"
+            aria-label={t('graph.nodeSize')}
             onChange={(e) => pickSize(Number(e.target.value))}
           />
         </div>
         <div className="graph-tool">
-          <span className="graph-tool-label">Label</span>
+          <span className="graph-tool-label">{t('graph.label')}</span>
           <input
             className="graph-range"
             type="range"
@@ -336,22 +338,22 @@ export function ProximityGraph({
             max={FONT_MAX}
             step={0.5}
             value={labelFont}
-            aria-label="Label font size"
+            aria-label={t('graph.labelFontSize')}
             onChange={(e) => pickFont(Number(e.target.value))}
           />
           <input
             className="graph-color"
             type="color"
             value={labelColor || DEFAULT_LABEL_SWATCH}
-            title="Label color"
-            aria-label="Label color"
+            title={t('graph.labelColor')}
+            aria-label={t('graph.labelColor')}
             onChange={(e) => pickLabelColor(e.target.value)}
           />
           {labelColor && (
             <button
               className="graph-reset"
-              title="Reset label color"
-              aria-label="Reset label color"
+              title={t('graph.resetLabelColor')}
+              aria-label={t('graph.resetLabelColor')}
               onClick={() => pickLabelColor('')}
             >
               ↺
@@ -359,35 +361,35 @@ export function ProximityGraph({
           )}
         </div>
         <div className="graph-tool">
-          <span className="graph-tool-label">Colors</span>
+          <span className="graph-tool-label">{t('graph.colors')}</span>
           <select
             className="graph-select"
             value={palette}
-            aria-label="Cluster color palette"
+            aria-label={t('graph.clusterColorPalette')}
             onChange={(e) => pickPalette(e.target.value)}
           >
             {PALETTE_KEYS.map((p) => (
               <option key={p} value={p}>
-                {p[0].toUpperCase() + p.slice(1)}
+                {t(`graph.palette.${p}`)}
               </option>
             ))}
           </select>
         </div>
         <div className="graph-tool">
-          <span className="graph-tool-label">Background</span>
+          <span className="graph-tool-label">{t('graph.background')}</span>
           <input
             className="graph-color"
             type="color"
             value={bgColor || DEFAULT_BG_SWATCH}
-            title="Background color"
-            aria-label="Background color"
+            title={t('graph.backgroundColor')}
+            aria-label={t('graph.backgroundColor')}
             onChange={(e) => pickBgColor(e.target.value)}
           />
           {bgColor && (
             <button
               className="graph-reset"
-              title="Reset background color"
-              aria-label="Reset background color"
+              title={t('graph.resetBackgroundColor')}
+              aria-label={t('graph.resetBackgroundColor')}
               onClick={() => pickBgColor('')}
             >
               ↺
@@ -445,24 +447,24 @@ export function ProximityGraph({
       <div className="graph-controls">
         <button
           className="graph-zoom-btn"
-          title="Zoom in"
-          aria-label="Zoom in"
+          title={t('network.zoomIn')}
+          aria-label={t('network.zoomIn')}
           onClick={() => zoomByButton(1.3)}
         >
           +
         </button>
         <button
           className="graph-zoom-btn"
-          title="Zoom out"
-          aria-label="Zoom out"
+          title={t('network.zoomOut')}
+          aria-label={t('network.zoomOut')}
           onClick={() => zoomByButton(1 / 1.3)}
         >
           −
         </button>
         <button
           className="graph-zoom-btn"
-          title="Fit to view"
-          aria-label="Fit to view"
+          title={t('graph.fitToView')}
+          aria-label={t('graph.fitToView')}
           onClick={() => setTf(fit(nodes))}
           style={{ fontSize: 13 }}
         >

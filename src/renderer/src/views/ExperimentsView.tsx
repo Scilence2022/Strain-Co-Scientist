@@ -1,8 +1,8 @@
+import { useI18n } from '../i18n'
 import { useMemo, useState } from 'react'
 import { engineeringScope, inEngineeringScope } from '@shared/engineering'
 import {
   compareDesigns,
-  INTERVENTION_LABELS,
   type CampaignSnapshot,
   type ExperimentalResult,
   type InterventionType,
@@ -19,13 +19,14 @@ import { CalibrationScatter, BiasTrend } from '../components/Charts'
 import { ResultNotebook } from './ResultNotebook'
 
 export function ExperimentsView(): JSX.Element {
+  const { t } = useI18n()
   const { snapshot, refreshSnapshot, openDesign, setView, experimentSection, openExperiments } =
     useStore()
   const [recordingId, setRecordingId] = useState('')
   if (!snapshot)
     return (
       <div className="page">
-        <Empty icon={<IconExperiment size={36} />} title="No campaign selected" />
+        <Empty icon={<IconExperiment size={36} />} title={t('common.noCampaignSelected')} />
       </div>
     )
 
@@ -44,26 +45,24 @@ export function ExperimentsView(): JSX.Element {
     openExperiments('record')
   }
   const sections: { id: ExperimentSection; label: string; count?: number }[] = [
-    { id: 'queue', label: 'Batch queue', count: shortlisted.length },
-    { id: 'record', label: 'Record result' },
-    { id: 'notebook', label: 'Result notebook', count: snapshot.results.length },
-    { id: 'calibration', label: 'Calibration' }
+    { id: 'queue', label: t('experiments.batchQueue'), count: shortlisted.length },
+    { id: 'record', label: t('experiments.recordResult') },
+    { id: 'notebook', label: t('experiments.resultNotebook'), count: snapshot.results.length },
+    { id: 'calibration', label: t('experiments.calibration') }
   ]
   return (
     <div className="page col gap-lg">
       <header className="page-heading">
         <div>
           <div className="eyebrow">{snapshot.campaign.title}</div>
-          <h1>Experiments &amp; results</h1>
+          <h1>{t('common.experimentsResults')}</h1>
           <p className="muted">{pathway?.title ?? snapshot.campaign.productTarget}</p>
         </div>
         {terminal && active.some((r) => currentIds.has(r.designId)) && (
-          <button className="btn" onClick={() => window.api.reopenCampaign(snapshot.campaign.id)}>
-            Start a results-informed round
-          </button>
+          <button className="btn" onClick={() => window.api.reopenCampaign(snapshot.campaign.id)}>{t('experiments.startAResultsInformedRound')}</button>
         )}
       </header>
-      <nav className="tabs experiment-tabs" aria-label="Experiment workspace">
+      <nav className="tabs experiment-tabs" aria-label={t('experiments.experimentWorkspace')}>
         {sections.map(({ id, label, count }) => (
           <button
             key={id}
@@ -79,28 +78,23 @@ export function ExperimentsView(): JSX.Element {
       {experimentSection === 'queue' && (
         <section className="card pad-lg">
           <div className="card-head">
-            <h2 className="card-title">Current-plan shortlist</h2>
-            <span className="badge warn">{pendingCount} awaiting whole-design results</span>
+            <h2 className="card-title">{t('experiments.currentPlanShortlist')}</h2>
+            <span className="badge warn">{t('experiments.awaitingResults', { count: pendingCount })}</span>
           </div>
-          <p className="hint">
-            Designs awaiting their first active whole-design result appear first. Target
-            observations stay linked to their own hypotheses.
-          </p>
+          <p className="hint">{t('experiments.designsAwaitingTheirFirstActiveWhole')}</p>
           {!!shortlisted.length && (
             <ExportButton
               name={exportName(snapshot.campaign, 'experiment-brief.md')}
               contents={() => experimentBrief(snapshot, shortlisted)}
-              label={`Export shortlist brief (${shortlisted.length})`}
+              label={t('experiments.exportShortlistBrief', { count: shortlisted.length })}
             />
           )}
           {!shortlisted.length ? (
             <Empty
-              title="No shortlisted designs in the current plan"
-              hint="Compare target designs and choose a small, informative set for your lab."
+              title={t('experiments.noShortlistedDesignsInTheCurrent')}
+              hint={t('experiments.compareTargetDesignsAndChooseA')}
               action={
-                <button className="btn" onClick={() => setView('designs')}>
-                  Choose candidates →
-                </button>
+                <button className="btn" onClick={() => setView('designs')}>{t('experiments.chooseCandidates')}</button>
               }
             />
           ) : (
@@ -111,19 +105,16 @@ export function ExperimentsView(): JSX.Element {
                     <button className="text-button design-title" onClick={() => openDesign(d.id)}>
                       {d.title}
                     </button>
-                    <div className="hint">
-                      {d.interventions.length} proposed changes ·{' '}
+                    <div className="hint">{t('experiments.proposedChanges', { count: d.interventions.length })}{' '}
                       {whole
-                        ? `${whole} whole-design record${whole === 1 ? '' : 's'}`
-                        : 'Awaiting whole-design result'}
+                        ? t('experiments.wholeDesignRecords', { count: whole })
+                        : t('experiments.awaitingWholeDesignResult')}
                       {targets > 0 &&
-                        ` · ${targets} target-specific record${targets === 1 ? '' : 's'}`}
+                        t('experiments.targetRecords', { count: targets })}
                     </div>
                   </div>
                   <EvidenceBadge grade={d.evidence} showPredicted />
-                  <button className="btn btn-sm btn-primary" onClick={() => record(d.id)}>
-                    Record result
-                  </button>
+                  <button className="btn btn-sm btn-primary" onClick={() => record(d.id)}>{t('experiments.recordResult')}</button>
                 </div>
               ))}
             </div>
@@ -133,26 +124,23 @@ export function ExperimentsView(): JSX.Element {
       {experimentSection === 'record' && (
         <section className="card pad-lg">
           <div className="card-head">
-            <h2 className="card-title">Record an experiment</h2>
+            <h2 className="card-title">{t('experiments.recordAnExperiment')}</h2>
           </div>
-          <p className="hint">
-            Record any design, including a failed build or an inconclusive assay. Keep actual batch
-            conditions with the data.
-          </p>
+          <p className="hint">{t('experiments.recordAnyDesignIncludingAFailed')}</p>
           <div className="field">
-            <label htmlFor="result-design">Design tested</label>
+            <label htmlFor="result-design">{t('experiments.designTested')}</label>
             <select
               id="result-design"
               value={recordingId}
               onChange={(e) => setRecordingId(e.target.value)}
             >
-              <option value="">Choose a design…</option>
+              <option value="">{t('experiments.chooseADesign')}</option>
               {[...snapshot.designs].sort(compareDesigns).map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.title}
                   {d.engineeringScope?.pathway && ` · ${d.engineeringScope.pathway.title}`}
-                  {!inEngineeringScope(snapshot.campaign, d) && ' · previous plan'}
-                  {d.status === 'flagged' ? ' · shortlisted' : ''}
+                  {!inEngineeringScope(snapshot.campaign, d) && t('experiments.previousPlan')}
+                  {d.status === 'flagged' ? t('experiments.shortlisted') : ''}
                 </option>
               ))}
             </select>
@@ -199,6 +187,7 @@ function signedMeasured(r: ExperimentalResult): number | undefined {
 }
 
 function Calibration({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Element {
+  const { t } = useI18n()
   const points = useMemo(() => {
     const designs = snapshot.designs
     const results = snapshot.results
@@ -236,16 +225,12 @@ function Calibration({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Element 
 
   return (
     <section className="card pad-lg">
-      <h2 className="card-title">Project prediction accuracy</h2>
-      <p className="hint">
-        Compares latest active measurements with quantified predictions of the same phenotype.
-        Relative changes are comparable only when baseline and culture context are appropriate;
-        review the underlying batches.
-      </p>
+      <h2 className="card-title">{t('experiments.projectPredictionAccuracy')}</h2>
+      <p className="hint">{t('experiments.comparesLatestActiveMeasurementsWithQuantified')}</p>
       <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
         <div className="card">
           <div className="card-head">
-            <div className="card-title">Predicted vs measured</div>
+            <div className="card-title">{t('experiments.predictedVsMeasured')}</div>
             {latestCal && latestCal.nPairs > 1 && (
               <span className="badge">Spearman {latestCal.spearman.toFixed(2)}</span>
             )}
@@ -254,21 +239,19 @@ function Calibration({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Element 
         </div>
         <div className="card">
           <div className="card-head">
-            <div className="card-title">Calibration over cycles</div>
+            <div className="card-title">{t('experiments.calibrationOverCycles')}</div>
             {latestCal && (
-              <span className="badge">
-                {latestCal.nPairs} pair{latestCal.nPairs === 1 ? '' : 's'}
-              </span>
+              <span className="badge">{t('experiments.calibrationPairs', { count: latestCal.nPairs })}</span>
             )}
           </div>
           <BiasTrend profiles={calibration} />
           {typeBias.length > 0 && (
             <div className="col gap-sm" style={{ marginTop: 12 }}>
-              <div className="section-title">Bias by intervention type</div>
-              {typeBias.map(([t, v]) => (
-                <div key={t} className="row gap-md">
+              <div className="section-title">{t('experiments.biasByInterventionType')}</div>
+              {typeBias.map(([type, v]) => (
+                <div key={type} className="row gap-md">
                   <span className="muted" style={{ width: 120, fontSize: 'var(--fs-sm)' }}>
-                    {INTERVENTION_LABELS[t]}
+                    {t(`intervention.${type}`)}
                   </span>
                   <div className="bar-mini" style={{ flex: 1 }}>
                     <span
@@ -284,9 +267,7 @@ function Calibration({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Element 
                   </span>
                 </div>
               ))}
-              <span className="faint" style={{ fontSize: 'var(--fs-xs)' }}>
-                Points = signed prediction error (predicted − measured). Positive = over-predicted.
-              </span>
+              <span className="faint" style={{ fontSize: 'var(--fs-xs)' }}>{t('experiments.pointsSignedPredictionErrorPredictedMeasured')}</span>
             </div>
           )}
         </div>

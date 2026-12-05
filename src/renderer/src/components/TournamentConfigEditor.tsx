@@ -1,5 +1,6 @@
+import { useI18n } from '../i18n'
 import type { CriterionKey, TournamentConfig } from '@shared/domain'
-import { CRITERIA_KEYS, CRITERION_LABELS } from '@shared/domain'
+import { CRITERIA_KEYS } from '@shared/domain'
 
 /**
  * Editor for a campaign's tournament scoring configuration. Used both in the
@@ -17,6 +18,7 @@ export function TournamentConfigEditor({
   value: TournamentConfig
   onChange: (next: TournamentConfig) => void
 }): JSX.Element {
+  const { t } = useI18n()
   const set = (patch: Partial<TournamentConfig>): void => onChange({ ...value, ...patch })
   const setWeight = (k: CriterionKey, n: number): void =>
     onChange({ ...value, weights: { ...value.weights, [k]: clampNum(n, 0, 10) } })
@@ -26,17 +28,14 @@ export function TournamentConfigEditor({
 
   return (
     <div className="col gap-sm">
-      <div className="section-title">Judge weights</div>
-      <div className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: -4 }}>
-        Each match scores both designs 0–10 per criterion; the higher weighted total wins. Set a
-        weight to 0 to ignore a dimension entirely.
-      </div>
+      <div className="section-title">{t('scoring.judgeWeights')}</div>
+      <div className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: -4 }}>{t('scoring.eachMatchScoresBothDesigns0')}</div>
       <div className="tc-weights">
         {CRITERIA_KEYS.map((k) => {
           const w = value.weights[k] ?? 0
           return (
             <div key={k} className="tc-weight-row">
-              <label className="tc-weight-label">{CRITERION_LABELS[k]}</label>
+              <label className="tc-weight-label">{t(`criterion.${k}`)}</label>
               <input
                 type="number"
                 min={0}
@@ -52,10 +51,10 @@ export function TournamentConfigEditor({
       </div>
 
       <div className="divider" />
-      <div className="section-title">Match scheduling</div>
+      <div className="section-title">{t('scoring.matchScheduling')}</div>
       <div className="grid grid-3">
         <div className="field">
-          <label>Top debates / cycle</label>
+          <label>{t('scoring.topDebatesCycle')}</label>
           <input
             type="number"
             min={0}
@@ -65,7 +64,7 @@ export function TournamentConfigEditor({
           />
         </div>
         <div className="field">
-          <label>Single-turn / cycle</label>
+          <label>{t('scoring.singleTurnCycle')}</label>
           <input
             type="number"
             min={0}
@@ -75,7 +74,7 @@ export function TournamentConfigEditor({
           />
         </div>
         <div className="field">
-          <label>Max pairs / cycle</label>
+          <label>{t('scoring.maxPairsCycle')}</label>
           <input
             type="number"
             min={1}
@@ -88,17 +87,17 @@ export function TournamentConfigEditor({
 
       <div className="grid grid-3">
         <div className="field">
-          <label>Tie handling</label>
+          <label>{t('scoring.tieHandling')}</label>
           <select
             value={value.tieHandling}
             onChange={(e) => set({ tieHandling: e.target.value as TournamentConfig['tieHandling'] })}
           >
-            <option value="higher-elo">Higher Elo wins</option>
-            <option value="draw">Draw (½ point)</option>
+            <option value="higher-elo">{t('scoring.higherEloWins')}</option>
+            <option value="draw">{t('scoring.drawPoint')}</option>
           </select>
         </div>
         <div className="field">
-          <label>Elo K-factor</label>
+          <label>{t('scoring.eloKFactor')}</label>
           <input
             type="number"
             min={8}
@@ -113,9 +112,7 @@ export function TournamentConfigEditor({
               type="checkbox"
               checked={value.randomizeOrder}
               onChange={(e) => set({ randomizeOrder: e.target.checked })}
-            />
-            Randomize A/B order
-          </label>
+            />{t('scoring.randomizeABOrder')}</label>
         </div>
       </div>
     </div>

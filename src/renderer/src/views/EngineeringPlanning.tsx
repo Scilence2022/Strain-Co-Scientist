@@ -1,11 +1,13 @@
+import { hostLabel } from '../i18n/display'
+import { useI18n } from '../i18n'
 import { useEffect, useState } from 'react'
 import type { HostContext } from '@shared/domain'
 import {
-  availablePathways, effectiveHost, formatHost, hostKey, PATHWAY_EVIDENCE, PATHWAY_EVIDENCE_LABELS,
+  availablePathways, effectiveHost, formatHost, hostKey, PATHWAY_EVIDENCE,
   selectedHost, YIELD_KINDS,
   type EngineeringDecision, type PathwayDraft, type PlanningStage
 } from '@shared/engineering'
-import { HOST_PRESET_LIST, HOST_PRESETS } from '@shared/hosts'
+import { HOST_PRESET_LIST } from '@shared/hosts'
 import { pathwayDraftSchema } from '@shared/validation'
 import { useStore, type PlanningSuggestion } from '../store/useStore'
 import { IconBeaker, IconCheck } from '../components/Icons'
@@ -15,12 +17,13 @@ import { MetabolicReference } from './MetabolicReference'
 import { PathwayExplorer } from './PathwayExplorer'
 
 export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.Element {
+  const { t } = useI18n()
   const { snapshot, setView, suggestOptions, planningSuggestions, workspaceTasks, runWorkspaceTask } = useStore()
   const campaign = snapshot?.campaign
   if (!campaign) return (
     <div className="page col gap-lg">
       {stage === 'pathways' && <MetabolicReference />}
-      <Empty title="Choose a research project" />
+      <Empty title={t('planning.chooseAResearchProject')} />
     </div>
   )
 
@@ -44,7 +47,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
 
   const decide = (decision: EngineeringDecision): Promise<boolean> => {
     if (editingDisabled) return Promise.resolve(false)
-    return runWorkspaceTask(taskKey, { view: stage, campaignId: campaign.id, label: 'Updating the plan' },
+    return runWorkspaceTask(taskKey, { view: stage, campaignId: campaign.id, labelKey: 'planning.updatingThePlan' },
       () => window.api.updateEngineeringPlan(campaign.id, decision))
   }
   const suggest = () => {
@@ -56,42 +59,42 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
       <div className="page-heading">
         <div>
           <div className="eyebrow">{campaign.title}</div>
-          <h1>{stage === 'hosts' ? 'Choose a host' : 'Compare metabolic pathways'}</h1>
+          <h1>{stage === 'hosts' ? t('common.chooseAHost') : t('planning.compareMetabolicPathways')}</h1>
           <p className="muted">
             {stage === 'hosts'
-              ? 'Compare host fit, strain background and practical tradeoffs for your production goal.'
-              : `Host: ${formatHost(host)}. Compare time to first validation, yield, reaction count and evidence.`}
+              ? t('planning.compareHostFitStrainBackgroundAnd')
+              : t('planning.hostCompareTimeToFirstValidation', { host: hostLabel(t, host) })}
           </p>
         </div>
         <div className="row wrap gap-sm">
           <button className="btn" onClick={() => setView(stage === 'hosts' ? 'pathways' : 'hosts')}>
-            {stage === 'hosts' ? 'Compare pathways →' : 'Change host'}
+            {stage === 'hosts' ? t('planning.comparePathways') : t('planning.changeHost')}
           </button>
           {stage === 'pathways' && pathwayId &&
-            <button className="btn btn-primary" onClick={() => setView('designs')}>Open target analysis →</button>}
+            <button className="btn btn-primary" onClick={() => setView('designs')}>{t('planning.openTargetAnalysis')}</button>}
         </div>
       </div>
 
       {error && <div className="form-error" role="alert">{error}</div>}
-      {busy && <div className="hint" role="status">Updating the plan…</div>}
-      {campaign.status === 'running' && <p className="hint">Pause research to change the host or pathway for the next round.</p>}
+      {busy && <div className="hint" role="status">{t('planning.updatingPlanInProgress')}</div>}
+      {campaign.status === 'running' && <p className="hint">{t('planning.pauseResearchToChangeTheHost')}</p>}
 
       {stage === 'hosts' ? (
         <>
           <section className="card pad-lg">
             <div className="card-head row wrap gap-sm">
               <div className="col gap-sm">
-                <h2 className="card-title">Host options</h2>
+                <h2 className="card-title">{t('planning.hostOptions')}</h2>
                 <div className="hint row wrap gap-sm">
-                  {host.preset === 'agnostic' ? 'No host selected' : <>
-                    <span className="host-is-selected"><IconCheck size={14} /> Current host</span>
-                    <strong>{formatHost(host)}</strong>
-                    {!hostOption && <span>From project brief</span>}
+                  {host.preset === 'agnostic' ? t('planning.noHostSelected') : <>
+                    <span className="host-is-selected"><IconCheck size={14} />{' '}{t('planning.currentHost')}</span>
+                    <strong>{hostLabel(t, host)}</strong>
+                    {!hostOption && <span>{t('planning.fromProjectBrief')}</span>}
                   </>}
                 </div>
               </div>
               <button className="btn btn-primary" disabled={editingDisabled} onClick={suggest}>
-                {suggesting ? 'Suggesting hosts…' : suggestion?.status === 'failed' ? 'Retry host suggestions' : 'Suggest hosts'}
+                {suggesting ? t('planning.suggestingHosts') : suggestion?.status === 'failed' ? t('planning.retryHostSuggestions') : t('planning.suggestHosts')}
               </button>
             </div>
             <SuggestionFeedback stage={feedbackStage} suggestion={suggestion} />
@@ -101,8 +104,8 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
                 onSelect={(optionId) => void decide({ action: 'select-host', optionId })} />
             ) : !suggesting && (
               <div className="host-empty">
-                <Empty icon={<IconBeaker size={24} />} title="No candidate hosts yet"
-                  hint="Request suggestions for this project or specify a host manually below." />
+                <Empty icon={<IconBeaker size={24} />} title={t('planning.noCandidateHostsYet')}
+                  hint={t('planning.requestSuggestionsForThisProjectOr')} />
               </div>
             )}
           </section>
@@ -111,20 +114,20 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
       ) : host.preset === 'agnostic' ? (
         <>
           <SuggestionFeedback stage={feedbackStage} suggestion={suggestion} />
-          <Empty title="Choose a host to compare pathways"
-            action={<button className="btn btn-primary" onClick={() => setView('hosts')}>Choose host</button>} />
+          <Empty title={t('planning.chooseAHostToComparePathways')}
+            action={<button className="btn btn-primary" onClick={() => setView('hosts')}>{t('planning.chooseHost')}</button>} />
         </>
       ) : (
         <>
           <section className="card pad-lg col gap-md">
             <div>
               <div className="card-head row wrap gap-sm">
-                <h2 className="card-title">Pathway options</h2>
+                <h2 className="card-title">{t('planning.pathwayOptions')}</h2>
                 <div className="row wrap gap-sm">
                   {pathwayId && <button className="btn" disabled={editingDisabled}
-                    onClick={() => void decide({ action: 'clear-pathway' })}>Clear pathway selection</button>}
+                    onClick={() => void decide({ action: 'clear-pathway' })}>{t('planning.clearPathwaySelection')}</button>}
                   <button className="btn btn-primary" disabled={editingDisabled} onClick={suggest}>
-                    {suggesting ? 'Suggesting pathways…' : 'Suggest pathways'}
+                    {suggesting ? t('planning.suggestingPathways') : t('planning.suggestPathways')}
                   </button>
                 </div>
               </div>
@@ -134,7 +137,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
               <PathwayExplorer key={hostKey(host)} pathways={pathways} selectedId={pathwayId}
                 disabled={editingDisabled} saveError={error} onDecision={decide} />
             ) : (
-              <Empty title="No pathways listed for this host" hint="Add a pathway or request model suggestions for this project." />
+              <Empty title={t('planning.noPathwaysListedForThisHost')} hint={t('planning.addAPathwayOrRequestModel')} />
             )}
           </section>
           <PathwayEditor key={formatHost(host)} disabled={editingDisabled} onSave={decide} />
@@ -148,6 +151,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
 function SuggestionFeedback({ stage, suggestion }: {
   stage: PlanningStage; suggestion?: PlanningSuggestion
 }): JSX.Element {
+  const { t } = useI18n()
   const startedAt = suggestion?.status === 'running' ? suggestion.startedAt : undefined
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -159,7 +163,7 @@ function SuggestionFeedback({ stage, suggestion }: {
 
   const elapsed = startedAt === undefined ? 0 : Math.max(0, Math.floor((now - startedAt) / 1000))
   const duration = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`
-  const subject = stage === 'hosts' ? 'host' : 'pathway'
+  const subject = t(stage === 'hosts' ? 'planning.hostSubject' : 'planning.pathwaySubject')
   const added = suggestion?.status === 'complete' ? suggestion.addedIds.length : 0
 
   return (
@@ -167,19 +171,17 @@ function SuggestionFeedback({ stage, suggestion }: {
       <div role="status">
         {startedAt !== undefined && <div className="suggestion-progress">
           <div className="row wrap gap-sm suggestion-progress-heading">
-            <strong>Generating {subject} suggestions</strong>
-            <span className="hint mono" aria-hidden="true">{duration} elapsed</span>
+            <strong>{t('planning.generatingSuggestions', { stage: subject })}</strong>
+            <span className="hint mono" aria-hidden="true">{t('planning.elapsed', { elapsed: duration })}</span>
           </div>
-          <p className="hint">Waiting for the model to return options for this project.</p>
-          <div className="suggestion-progress-track" role="progressbar" aria-label={`Generating ${subject} suggestions`}><span /></div>
+          <p className="hint">{t('planning.waitingForTheModelToReturn')}</p>
+          <div className="suggestion-progress-track" role="progressbar" aria-label={t('planning.generatingSuggestions', { stage: subject })}><span /></div>
         </div>}
         {suggestion?.status === 'complete' && <p className="hint suggestion-complete">
-          <IconCheck size={16} />{added ? `${added} new ${subject} option${added === 1 ? '' : 's'} added` : `No new ${subject} options added`}
+          <IconCheck size={16} />{added ? t('planning.optionsAdded', { count: added, stage: subject }) : t('planning.noNewOptionsAdded', { stage: subject })}
         </p>}
       </div>
-      {suggestion?.status === 'failed' && <p className="form-error" role="alert">
-        Could not suggest {stage}. {suggestion.message}
-      </p>}
+      {suggestion?.status === 'failed' && <p className="form-error" role="alert">{t('planning.couldNotSuggest', { stage: subject, error: suggestion.message })}</p>}
     </div>
   )
 }
@@ -187,10 +189,11 @@ function SuggestionFeedback({ stage, suggestion }: {
 function HostEditor({ host, disabled, onSave }: {
   host: HostContext; disabled: boolean; onSave: (decision: EngineeringDecision) => Promise<boolean>
 }): JSX.Element {
+  const { t } = useI18n()
   const [draft, setDraft] = useState(host)
   return (
     <details className="card advanced">
-      <summary>Specify a host manually</summary>
+      <summary>{t('planning.specifyAHostManually')}</summary>
       <form className="col gap-md" onSubmit={(e) => {
         e.preventDefault()
         if (draft.preset === 'agnostic') return
@@ -203,30 +206,30 @@ function HostEditor({ host, disabled, onSave }: {
       }}>
         <div className="grid grid-2">
           <div className="field">
-            <label htmlFor="plan-host-preset">Host</label>
+            <label htmlFor="plan-host-preset">{t('common.host')}</label>
             <select id="plan-host-preset" required value={draft.preset === 'agnostic' ? '' : draft.preset}
               onChange={(e) => setDraft({ preset: (e.target.value || 'agnostic') as HostContext['preset'] })}>
-              <option value="" disabled>Choose a host…</option>
+              <option value="" disabled>{t('planning.chooseHostPlaceholder')}</option>
               {HOST_PRESET_LIST.filter((preset) => preset.id !== 'agnostic').map((preset) => (
-                <option value={preset.id} key={preset.id}>{preset.name}</option>
+                <option value={preset.id} key={preset.id}>{preset.id === 'custom' ? t('host.custom') : preset.name}</option>
               ))}
             </select>
           </div>
           {draft.preset === 'custom' && <div className="field">
-            <label htmlFor="plan-host-name">Organism name</label>
+            <label htmlFor="plan-host-name">{t('planning.organismName')}</label>
             <input id="plan-host-name" required value={draft.customName ?? ''} onChange={(e) => setDraft({ ...draft, customName: e.target.value })} />
           </div>}
           <div className="field">
-            <label htmlFor="plan-host-strain">Strain background</label>
+            <label htmlFor="plan-host-strain">{t('planning.strainBackground')}</label>
             <input id="plan-host-strain" value={draft.strainBackground ?? ''} onChange={(e) => setDraft({ ...draft, strainBackground: e.target.value })} />
           </div>
         </div>
-        {draft.preset !== 'agnostic' && <p className="hint">{HOST_PRESETS[draft.preset].strengths}</p>}
+        {draft.preset !== 'agnostic' && <p className="hint">{t(`host.strengths.${draft.preset}`)}</p>}
         <div className="field">
-          <label htmlFor="plan-host-notes">Selection rationale and host notes</label>
+          <label htmlFor="plan-host-notes">{t('planning.selectionRationaleAndHostNotes')}</label>
           <textarea id="plan-host-notes" rows={2} value={draft.notes ?? ''} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
         </div>
-        <div><button className="btn btn-primary" type="submit" disabled={disabled || draft.preset === 'agnostic'}>Save host selection</button></div>
+        <div><button className="btn btn-primary" type="submit" disabled={disabled || draft.preset === 'agnostic'}>{t('planning.saveHostSelection')}</button></div>
       </form>
     </details>
   )
@@ -235,11 +238,12 @@ function HostEditor({ host, disabled, onSave }: {
 function PathwayEditor({ disabled, onSave }: {
   disabled: boolean; onSave: (decision: EngineeringDecision) => Promise<boolean>
 }): JSX.Element {
+  const { t } = useI18n()
   const [evidence, setEvidence] = useState<PathwayDraft['evidence']>('unknown')
   const [error, setError] = useState('')
   return (
     <details className="card advanced">
-      <summary>Add a pathway manually</summary>
+      <summary>{t('planning.addAPathwayManually')}</summary>
       <form className="col gap-md" onSubmit={async (event) => {
         event.preventDefault()
         const form = event.currentTarget
@@ -265,48 +269,48 @@ function PathwayEditor({ disabled, onSave }: {
         }
       }}>
         <div className="grid grid-2">
-          <PlanField name="title" label="Pathway name" required />
+          <PlanField name="title" label={t('planning.pathwayName')} required />
           <div className="field">
-            <label htmlFor="pathway-evidence">Evidence status</label>
+            <label htmlFor="pathway-evidence">{t('planning.evidenceStatus')}</label>
             <select id="pathway-evidence" value={evidence} onChange={(e) => setEvidence(e.target.value as PathwayDraft['evidence'])}>
-              {PATHWAY_EVIDENCE.map((status) => <option value={status} key={status}>{PATHWAY_EVIDENCE_LABELS[status]}</option>)}
+              {PATHWAY_EVIDENCE.map((status) => <option value={status} key={status}>{t(`pathwayEvidence.${status}`)}</option>)}
             </select>
           </div>
-          <PlanField name="summary" label="Route concept and starting material" required multiline />
-          <PlanField name="limitations" label="Tradeoffs and evidence gaps" required multiline />
+          <PlanField name="summary" label={t('planning.routeConceptAndStartingMaterial')} required multiline />
+          <PlanField name="limitations" label={t('planning.tradeoffsAndEvidenceGaps')} required multiline />
         </div>
         <div className="pathway-metrics">
           <fieldset className="card col gap-sm">
-            <legend>Time to first validation</legend>
-            <PlanField name="days" label="Estimated days" type="number" />
-            <PlanField name="timeBasis" label="Starting point, endpoint and resources" />
+            <legend>{t('planning.timeToFirstValidation')}</legend>
+            <PlanField name="days" label={t('planning.estimatedDays')} type="number" />
+            <PlanField name="timeBasis" label={t('planning.startingPointEndpointAndResources')} />
           </fieldset>
           <fieldset className="card col gap-sm">
-            <legend>Yield</legend>
+            <legend>{t('common.yield')}</legend>
             <div className="grid grid-2">
-              <PlanField name="yield" label="Value" type="number" />
-              <PlanField name="yieldUnit" label="Unit" />
+              <PlanField name="yield" label={t('planning.value')} type="number" />
+              <PlanField name="yieldUnit" label={t('common.unit')} />
             </div>
             <div className="field">
-              <label htmlFor="pathway-yieldKind">Yield type</label>
+              <label htmlFor="pathway-yieldKind">{t('planning.yieldType')}</label>
               <select id="pathway-yieldKind" name="yieldKind">
-                {YIELD_KINDS.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
+                {YIELD_KINDS.map((kind) => <option key={kind} value={kind}>{t(`yield.${kind}`)}</option>)}
               </select>
             </div>
-            <PlanField name="yieldBasis" label="Product, substrate and conditions" />
+            <PlanField name="yieldBasis" label={t('planning.productSubstrateAndConditions')} />
           </fieldset>
           <fieldset className="card col gap-sm">
-            <legend>Reaction steps</legend>
-            <PlanField name="steps" label="Number of steps" type="number" />
-            <PlanField name="stepBasis" label="Start, end and counting convention" />
+            <legend>{t('planning.reactionSteps')}</legend>
+            <PlanField name="steps" label={t('planning.numberOfSteps')} type="number" />
+            <PlanField name="stepBasis" label={t('planning.startEndAndCountingConvention')} />
           </fieldset>
         </div>
         <div className="grid grid-2">
-          <PlanField name="reference" label="Reference title or DOI" />
-          <PlanField name="referenceUrl" label="Reference URL" type="url" />
+          <PlanField name="reference" label={t('planning.referenceTitleOrDoi')} />
+          <PlanField name="referenceUrl" label={t('planning.referenceUrl')} type="url" />
         </div>
         {error && <div className="form-error" role="alert">{error}</div>}
-        <div><button className="btn btn-primary" type="submit" disabled={disabled}>Add to comparison</button></div>
+        <div><button className="btn btn-primary" type="submit" disabled={disabled}>{t('planning.addToComparison')}</button></div>
       </form>
     </details>
   )

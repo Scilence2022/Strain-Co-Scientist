@@ -1,11 +1,13 @@
+import { useI18n } from '../i18n'
 import { useStore } from '../store/useStore'
 import { ProximityGraph } from '../components/ProximityGraph'
 import { Empty } from '../components/ui'
 import { IconGraph } from '../components/Icons'
 
 export function ProximityView(): JSX.Element {
+  const { t } = useI18n()
   const { snapshot, selectedDesignId, openDesign } = useStore()
-  if (!snapshot) return <div className="page"><Empty icon={<IconGraph size={36} />} title="No campaign selected" /></div>
+  if (!snapshot) return <div className="page"><Empty icon={<IconGraph size={36} />} title={t('common.noCampaignSelected')} /></div>
 
   const active = snapshot.designs.filter((d) => d.status === 'active' || d.status === 'flagged')
   const clusters = new Set(active.map((d) => d.clusterId ?? 0)).size
@@ -13,16 +15,13 @@ export function ProximityView(): JSX.Element {
   return (
     <div className="page">
       <div className="row" style={{ marginBottom: 16 }}>
-        <h2 style={{ fontSize: 'var(--fs-xl)' }}>Proximity map</h2>
+        <h2 style={{ fontSize: 'var(--fs-xl)' }}>{t('strategyMap.proximityMap')}</h2>
         <span className="spacer" />
-        <span className="badge">{active.length} designs</span>
-        <span className="badge accent">{clusters} clusters</span>
+        <span className="badge">{t('designs.designCount', { count: active.length })}</span>
+        <span className="badge accent">{t('strategyMap.clusterCount', { count: clusters })}</span>
       </div>
       <div className="card pad-lg">
-        <div className="faint" style={{ fontSize: 'var(--fs-sm)', marginBottom: 10 }}>
-          The Proximity agent groups related designs by intervention and content similarity. Colour = cluster, size = Elo.
-          Click a node to inspect the design. Scroll to zoom, drag to pan, or use the controls to fit the full map.
-        </div>
+        <div className="faint" style={{ fontSize: 'var(--fs-sm)', marginBottom: 10 }}>{t('strategyMap.theProximityAgentGroupsRelatedDesigns')}</div>
         <ProximityGraph designs={active} selectedId={selectedDesignId} onSelect={openDesign} />
       </div>
     </div>

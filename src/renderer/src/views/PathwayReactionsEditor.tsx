@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n'
 import { useId, useRef, useState } from 'react'
 import { MAX_PATHWAY_REACTIONS, type PathwayOption, type PathwayReaction } from '@shared/engineering'
 import { pathwayReactionsSchema } from '@shared/validation'
@@ -13,6 +14,7 @@ export function PathwayReactionsEditor({ pathway, disabled, saveError, onSave, o
   onSave: (reactions: PathwayReaction[]) => Promise<boolean>
   onClose: () => void
 }): JSX.Element {
+  const { t } = useI18n()
   const formId = useId()
   const [rows, setRows] = useState<ReactionFields[]>(() => pathway.reactions?.length
     ? pathway.reactions.map((reaction, id) => ({ ...reaction, id, reactants: reaction.reactants.join('\n'), products: reaction.products.join('\n') }))
@@ -26,7 +28,7 @@ export function PathwayReactionsEditor({ pathway, disabled, saveError, onSave, o
   const close = () => { if (!saving) onClose() }
 
   return (
-    <Drawer title="Edit pathway reactions" subtitle={pathway.title} onClose={close}>
+    <Drawer title={t('reactions.editPathwayReactions')} subtitle={pathway.title} onClose={close}>
       <div className="drawer-body">
         <form className="pathway-reaction-form col gap-md" id={formId} onSubmit={async (event) => {
           event.preventDefault()
@@ -37,7 +39,7 @@ export function PathwayReactionsEditor({ pathway, disabled, saveError, onSave, o
           })))
           setFailed(false)
           if (!parsed.success) {
-            setValidationError(parsed.error.issues.map(({ path, message }) => `Reaction ${Number(path[0]) + 1} · ${path[1]} — ${message}`).join('. '))
+            setValidationError(parsed.error.issues.map(({ path, message }) => t('reactions.validationIssue', { reaction: Number(path[0]) + 1, reactants: path[1], products: message })).join('. '))
             return
           }
           setValidationError('')
@@ -47,38 +49,35 @@ export function PathwayReactionsEditor({ pathway, disabled, saveError, onSave, o
             setSaving(false)
           }
         }}>
-          <p className="hint" id={`${formId}-participants`}>Enter one metabolite per line. Use the same name and capitalization to connect it across reactions.</p>
+          <p className="hint" id={`${formId}-participants`}>{t('reactions.enterOneMetabolitePerLineUse')}</p>
           {rows.map((row, index) => {
             const field = `${formId}-${row.id}`
             return (
               <fieldset className="card col gap-sm" key={row.id} disabled={disabled || saving}>
-                <legend>Reaction {index + 1}</legend>
+                <legend>{t('reactions.numberedReaction', { reaction: index + 1 })}</legend>
                 <div className="field">
-                  <label htmlFor={`${field}-name`}>Reaction name</label>
+                  <label htmlFor={`${field}-name`}>{t('reactions.reactionName')}</label>
                   <input id={`${field}-name`} value={row.name} maxLength={160} required
                     onChange={(event) => update(row.id, { name: event.target.value })} />
                 </div>
                 <div className="grid grid-2">
                   <div className="field">
-                    <label htmlFor={`${field}-reactants`}>Reactants</label>
+                    <label htmlFor={`${field}-reactants`}>{t('reactions.reactants')}</label>
                     <textarea id={`${field}-reactants`} value={row.reactants} rows={3} required aria-describedby={`${formId}-participants`}
                       onChange={(event) => update(row.id, { reactants: event.target.value })} />
                   </div>
                   <div className="field">
-                    <label htmlFor={`${field}-products`}>Products</label>
+                    <label htmlFor={`${field}-products`}>{t('reactions.products')}</label>
                     <textarea id={`${field}-products`} value={row.products} rows={3} required aria-describedby={`${formId}-participants`}
                       onChange={(event) => update(row.id, { products: event.target.value })} />
                   </div>
                 </div>
                 <div className="pathway-reaction-actions row wrap gap-sm">
                   <label className="checkbox-row">
-                    <input type="checkbox" checked={row.reversible} onChange={(event) => update(row.id, { reversible: event.target.checked })} />
-                    Reversible reaction
-                  </label>
-                  <button className="btn btn-sm btn-ghost" type="button" aria-label={`Remove reaction ${index + 1}`}
+                    <input type="checkbox" checked={row.reversible} onChange={(event) => update(row.id, { reversible: event.target.checked })} />{t('reactions.reversibleReaction')}</label>
+                  <button className="btn btn-sm btn-ghost" type="button" aria-label={t('reactions.removeReaction', { reaction: index + 1 })}
                     onClick={() => setRows((current) => current.filter((entry) => entry.id !== row.id))}>
-                    <IconTrash size={14} /> Remove
-                  </button>
+                    <IconTrash size={14} />{' '}{t('reactions.remove')}</button>
                 </div>
               </fieldset>
             )
@@ -88,15 +87,15 @@ export function PathwayReactionsEditor({ pathway, disabled, saveError, onSave, o
               onClick={() => {
                 const id = nextId.current++
                 setRows((current) => [...current, { id, name: '', reactants: '', products: '', reversible: false }])
-              }}><IconPlus /> Add reaction</button>
+              }}><IconPlus />{' '}{t('reactions.addReaction')}</button>
           </div>
           {(validationError || (failed && saveError)) && <div className="form-error" role="alert">{validationError || saveError}</div>}
         </form>
       </div>
       <div className="drawer-footer">
-        <button className="btn" type="button" onClick={close} disabled={saving}>Cancel</button>
+        <button className="btn" type="button" onClick={close} disabled={saving}>{t('common.cancel')}</button>
         <button className="btn btn-primary" type="submit" form={formId} disabled={disabled || saving}>
-          {saving ? 'Saving…' : 'Save reactions'}
+          {saving ? t('common.saving') : t('reactions.saveReactions')}
         </button>
       </div>
     </Drawer>

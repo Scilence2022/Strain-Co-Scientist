@@ -1,7 +1,8 @@
+import { useI18n } from '../i18n'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  filterPathways, PATHWAY_EVIDENCE, PATHWAY_EVIDENCE_LABELS, pathwayLeaders,
+  filterPathways, PATHWAY_EVIDENCE, pathwayLeaders,
   type EngineeringDecision, type PathwayDraft, type PathwayOption, type PathwayReaction
 } from '@shared/engineering'
 import { IconCheck, IconGraph, IconOverview } from '../components/Icons'
@@ -16,6 +17,7 @@ export function PathwayExplorer({ pathways, selectedId, disabled, saveError, onD
   saveError: string
   onDecision: (decision: EngineeringDecision) => Promise<boolean>
 }): JSX.Element {
+  const { t } = useI18n()
   const [query, setQuery] = useState('')
   const [evidence, setEvidence] = useState<PathwayDraft['evidence'] | ''>('')
   const [view, setView] = useState<'network' | 'comparison'>('network')
@@ -44,73 +46,73 @@ export function PathwayExplorer({ pathways, selectedId, disabled, saveError, onD
     <div className="pathway-explorer col gap-md">
       <div className="pathway-filters">
         <div className="field">
-          <label htmlFor="pathway-search">Search pathways</label>
+          <label htmlFor="pathway-search">{t('pathways.searchPathways')}</label>
           <input type="search" id="pathway-search" value={query} onChange={(event) => setQuery(event.target.value)}
-            placeholder="Pathway, metabolite, reaction or reference" />
+            placeholder={t('pathways.pathwayMetaboliteReactionOrReference')} />
         </div>
         <div className="field">
-          <label htmlFor="pathway-evidence-filter">Filter by evidence</label>
+          <label htmlFor="pathway-evidence-filter">{t('pathways.filterByEvidence')}</label>
           <select id="pathway-evidence-filter" value={evidence} onChange={(event) => setEvidence(event.target.value as typeof evidence)}>
-            <option value="">All evidence statuses</option>
-            {PATHWAY_EVIDENCE.map((status) => <option value={status} key={status}>{PATHWAY_EVIDENCE_LABELS[status]}</option>)}
+            <option value="">{t('pathways.allEvidenceStatuses')}</option>
+            {PATHWAY_EVIDENCE.map((status) => <option value={status} key={status}>{t(`pathwayEvidence.${status}`)}</option>)}
           </select>
         </div>
-        <div className="pathway-view-switch" role="group" aria-label="Pathway view">
-          <button className="btn" aria-pressed={view === 'network'} onClick={() => setView('network')}><IconGraph /> Network</button>
-          <button className="btn" aria-pressed={view === 'comparison'} onClick={() => setView('comparison')}><IconOverview /> Compare</button>
+        <div className="pathway-view-switch" role="group" aria-label={t('pathways.pathwayView')}>
+          <button className="btn" aria-pressed={view === 'network'} onClick={() => setView('network')}><IconGraph />{' '}{t('pathways.network')}</button>
+          <button className="btn" aria-pressed={view === 'comparison'} onClick={() => setView('comparison')}><IconOverview />{' '}{t('common.compare')}</button>
         </div>
       </div>
       <div className="pathway-filter-status row wrap gap-sm">
-        <p className="hint" role="status">{matches.length} of {pathways.length} {pathways.length === 1 ? 'pathway' : 'pathways'}</p>
-        {selected && <p className="hint pathway-current"><IconCheck size={14} /> Selected for research · {selected.title}</p>}
+        <p className="hint" role="status">{t('pathways.filteredCount', { visible: matches.length, count: pathways.length })}</p>
+        {selected && <p className="hint pathway-current"><IconCheck size={14} />{' '}{t('pathways.selectedForResearch', { pathway: selected.title })}</p>}
       </div>
       {!preview ? (
-        <Empty title="No matching pathways" hint="Search a different term or clear the evidence filter."
-          action={<button className="btn btn-sm" onClick={() => { setQuery(''); setEvidence('') }}>Clear filters</button>} />
+        <Empty title={t('pathways.noMatchingPathways')} hint={t('pathways.searchADifferentTermOrClear')}
+          action={<button className="btn btn-sm" onClick={() => { setQuery(''); setEvidence('') }}>{t('common.clearFilters')}</button>} />
       ) : view === 'comparison' ? (
         <>
-          <p className="hint">Highlights compare available values on a shared basis. Review the supplied sources for reported model suggestions.</p>
+          <p className="hint">{t('pathways.highlightsCompareAvailableValuesOnA')}</p>
           <PathwayTable pathways={matches} selectedId={selectedId} disabled={disabled} onSelect={select} onPreview={viewNetwork} />
         </>
       ) : (
         <div className="pathway-workspace">
-          <nav className="pathway-list" aria-label="Matching pathways">
+          <nav className="pathway-list" aria-label={t('pathways.matchingPathways')}>
             {matches.map((pathway) => (
               <button className="pathway-list-option" key={pathway.id} aria-current={preview.id === pathway.id}
                 onClick={() => setPreviewId(pathway.id)}>
                 <strong>{pathway.title}</strong>
-                <span className="hint">{PATHWAY_EVIDENCE_LABELS[pathway.evidence]}</span>
-                {pathway.id === selectedId && <span className="badge accent">Selected</span>}
+                <span className="hint">{t(`pathwayEvidence.${pathway.evidence}`)}</span>
+                {pathway.id === selectedId && <span className="badge accent">{t('common.selected')}</span>}
               </button>
             ))}
           </nav>
-          <section className="pathway-preview col gap-md" aria-label="Pathway preview">
+          <section className="pathway-preview col gap-md" aria-label={t('pathways.pathwayPreview')}>
             <header className="pathway-preview-heading">
               <div className="col gap-sm">
                 <h3>{preview.title}</h3>
                 <div className="row wrap gap-sm">
-                  <span className={`badge${preview.evidence === 'hypothetical' ? ' warn' : ''}`}>{PATHWAY_EVIDENCE_LABELS[preview.evidence]}</span>
-                  <span className="hint">{preview.source === 'model' ? 'Model suggestion' : 'Scientist entry'}</span>
+                  <span className={`badge${preview.evidence === 'hypothetical' ? ' warn' : ''}`}>{t(`pathwayEvidence.${preview.evidence}`)}</span>
+                  <span className="hint">{preview.source === 'model' ? t('common.modelSuggestion') : t('common.scientistEntry')}</span>
                 </div>
               </div>
               <button className={preview.id === selectedId ? 'btn' : 'btn btn-primary'}
                 disabled={disabled || preview.id === selectedId} onClick={() => select(preview.id)}>
-                {preview.id === selectedId ? 'Pathway selected' : 'Use this pathway'}
+                {preview.id === selectedId ? t('pathways.pathwaySelected') : t('pathways.useThisPathway')}
               </button>
             </header>
             <p className="prose">{preview.summary}</p>
             <div className="pathway-network-heading row wrap gap-sm">
-              <h4>Reaction network</h4>
+              <h4>{t('pathways.reactionNetwork')}</h4>
               <button className="btn btn-sm" disabled={disabled} onClick={() => setEditingId(preview.id)}>
-                {preview.reactions?.length ? 'Edit reactions' : 'Add reactions'}
+                {preview.reactions?.length ? t('pathways.editReactions') : t('pathways.addReactions')}
               </button>
             </div>
             {preview.reactions?.length ? (
               <MetabolicNetwork key={`${preview.id}-${networkRevision}`} reactions={preview.reactions} />
             ) : (
               <div className="pathway-network-empty">
-                <Empty icon={<IconGraph size={25} />} title="No reactions recorded"
-                  hint="Add reactants and products to map this pathway." />
+                <Empty icon={<IconGraph size={25} />} title={t('pathways.noReactionsRecorded')}
+                  hint={t('pathways.addReactantsAndProductsToMap')} />
               </div>
             )}
             <p className="hint">{preview.limitations}</p>
@@ -131,16 +133,17 @@ function PathwayTable({ pathways, selectedId, disabled, onSelect, onPreview }: {
   pathways: PathwayOption[]; selectedId?: string; disabled: boolean
   onSelect: (id: string) => void; onPreview: (id: string) => void
 }): JSX.Element {
+  const { t } = useI18n()
   const leaders = pathwayLeaders(pathways)
   return (
-    <div className="table-scroll" tabIndex={0} role="region" aria-label="Pathway comparison">
+    <div className="table-scroll" tabIndex={0} role="region" aria-label={t('pathways.pathwayComparison')}>
       <table className="table pathway-table">
         <thead><tr>
-          <th scope="col">Pathway and evidence</th>
-          <th scope="col">Time to first validation</th>
-          <th scope="col">Yield</th>
-          <th scope="col">Reaction steps</th>
-          <th scope="col">Selection</th>
+          <th scope="col">{t('pathways.pathwayAndEvidence')}</th>
+          <th scope="col">{t('planning.timeToFirstValidation')}</th>
+          <th scope="col">{t('common.yield')}</th>
+          <th scope="col">{t('planning.reactionSteps')}</th>
+          <th scope="col">{t('pathways.selection')}</th>
         </tr></thead>
         <tbody>
           {pathways.map((p) => (
@@ -148,22 +151,22 @@ function PathwayTable({ pathways, selectedId, disabled, onSelect, onPreview }: {
               <th scope="row">
                 <h3><button className="text-button" onClick={() => onPreview(p.id)}>{p.title}</button></h3>
                 <div className="row wrap gap-sm">
-                  <span className={p.evidence === 'hypothetical' ? 'badge warn' : 'badge'}>{PATHWAY_EVIDENCE_LABELS[p.evidence]}</span>
-                  <span className="hint">{p.source === 'model' ? 'Model suggestion' : 'Scientist entry'}</span>
+                  <span className={p.evidence === 'hypothetical' ? 'badge warn' : 'badge'}>{t(`pathwayEvidence.${p.evidence}`)}</span>
+                  <span className="hint">{p.source === 'model' ? t('common.modelSuggestion') : t('common.scientistEntry')}</span>
                 </div>
                 <p className="prose">{p.summary}</p>
                 <p className="hint">{p.limitations}</p>
                 <References citations={p.citations} />
               </th>
-              <td><Metric value={p.timeToValidation && `${p.timeToValidation.days} days (estimated)`}
-                basis={p.timeToValidation?.basis} leader={leaders.time.has(p.id) ? 'Shortest estimate' : undefined} /></td>
-              <td><Metric value={p.yield && `${p.yield.value} ${p.yield.unit} (${p.yield.kind})`}
-                basis={p.yield?.basis} leader={leaders.yield.has(p.id) ? 'Highest comparable yield' : undefined} /></td>
+              <td><Metric value={p.timeToValidation && t('pathways.estimatedDays', { count: p.timeToValidation.days })}
+                basis={p.timeToValidation?.basis} leader={leaders.time.has(p.id) ? t('pathways.shortestEstimate') : undefined} /></td>
+              <td><Metric value={p.yield && `${p.yield.value} ${p.yield.unit} (${t(`yield.${p.yield.kind}`)})`}
+                basis={p.yield?.basis} leader={leaders.yield.has(p.id) ? t('pathways.highestComparableYield') : undefined} /></td>
               <td><Metric value={p.steps && String(p.steps.count)} basis={p.steps?.basis}
-                leader={leaders.steps.has(p.id) ? 'Fewest steps' : undefined} /></td>
+                leader={leaders.steps.has(p.id) ? t('pathways.fewestSteps') : undefined} /></td>
               <td><button className={selectedId === p.id ? 'btn btn-sm' : 'btn btn-primary btn-sm'}
                 disabled={disabled || selectedId === p.id} onClick={() => onSelect(p.id)}>
-                {selectedId === p.id ? 'Selected' : 'Use pathway'}
+                {selectedId === p.id ? t('common.selected') : t('pathways.usePathway')}
               </button></td>
             </tr>
           ))}
@@ -174,7 +177,8 @@ function PathwayTable({ pathways, selectedId, disabled, onSelect, onPreview }: {
 }
 
 function Metric({ value, basis, leader }: { value?: string; basis?: string; leader?: string }): JSX.Element {
-  if (!value) return <span className="hint">Unknown</span>
+  const { t } = useI18n()
+  if (!value) return <span className="hint">{t('pathways.unknown')}</span>
   return <div className="col gap-sm">
     <b>{value}</b>
     <span className="hint">{basis}</span>

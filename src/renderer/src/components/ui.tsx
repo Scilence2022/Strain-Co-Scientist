@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n'
 import type {
   CampaignStatus,
   Citation,
@@ -6,39 +7,23 @@ import type {
   ResultOutcome,
   Review
 } from '@shared/domain'
-import { EVIDENCE_GRADE_LABELS, RESULT_OUTCOME_LABELS } from '@shared/domain'
-
-export function timeAgo(ts: number): string {
-  const s = Math.floor((Date.now() - ts) / 1000)
-  if (s < 60) return `${s}s ago`
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
-  return `${Math.floor(s / 86400)}d ago`
-}
-
-export function clockTime(ts: number): string {
-  const d = new Date(ts)
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-}
-function pad(n: number): string {
-  return n.toString().padStart(2, '0')
-}
 
 export function DesignStatusBadge({ status }: { status: DesignStatus }): JSX.Element {
+  const { t } = useI18n()
   const map: Record<DesignStatus, { cls: string; label: string; hint: string }> = {
-    draft: { cls: '', label: 'Draft', hint: 'Generated, awaiting its initial review.' },
-    reviewing: { cls: 'blue', label: 'Reviewing', hint: 'Under review.' },
+    draft: { cls: '', label: t('common.draft'), hint: t('status.generatedAwaitingItsInitialReview') },
+    reviewing: { cls: 'blue', label: t('status.reviewing'), hint: t('status.underReview') },
     active: {
       cls: 'accent',
-      label: 'Candidate',
-      hint: 'Available for comparison after proposal review or expert contribution. Review the evidence before experimental planning.'
+      label: t('status.candidate'),
+      hint: t('status.availableForComparisonAfterProposalReview')
     },
     rejected: {
       cls: 'err',
-      label: 'Rejected',
-      hint: 'Failed the initial safety/feasibility review — never entered the tournament. This is independent of Elo (rejected designs keep the default 1200 because they play no matches).'
+      label: t('monitor.rejected'),
+      hint: t('status.failedTheInitialSafetyFeasibilityReview')
     },
-    flagged: { cls: 'warn', label: 'Shortlisted', hint: 'Selected by a scientist for experimental planning.' }
+    flagged: { cls: 'warn', label: t('workbench.shortlisted'), hint: t('status.selectedByAScientistForExperimental') }
   }
   const m = map[status]
   return (
@@ -49,18 +34,20 @@ export function DesignStatusBadge({ status }: { status: DesignStatus }): JSX.Ele
 }
 
 export function VerdictBadge({ verdict }: { verdict: Review['verdict'] }): JSX.Element {
+  const { t } = useI18n()
   const cls = verdict === 'pass' ? 'ok' : verdict === 'reject' ? 'err' : 'warn'
-  return <span className={`badge ${cls}`}>{verdict}</span>
+  return <span className={`badge ${cls}`}>{t(verdict === 'pass' ? 'scientist.pass' : verdict === 'revise' ? 'scientist.revise' : 'scientist.reject')}</span>
 }
 
 export function CampaignStatusPill({ status }: { status: CampaignStatus }): JSX.Element {
+  const { t } = useI18n()
   const map: Record<CampaignStatus, { dot: string; label: string }> = {
-    draft: { dot: '', label: 'Draft' },
-    running: { dot: 'run', label: 'Running' },
-    paused: { dot: '', label: 'Paused' },
-    completed: { dot: 'ok', label: 'Completed' },
-    stopped: { dot: '', label: 'Stopped' },
-    error: { dot: 'err', label: 'Error' }
+    draft: { dot: '', label: t('common.draft') },
+    running: { dot: 'run', label: t('status.running') },
+    paused: { dot: '', label: t('status.paused') },
+    completed: { dot: 'ok', label: t('status.completed') },
+    stopped: { dot: '', label: t('status.stopped') },
+    error: { dot: 'err', label: t('common.error') }
   }
   const m = map[status]
   return (
@@ -83,6 +70,7 @@ export function EvidenceBadge({
   grade?: EvidenceGrade
   showPredicted?: boolean
 }): JSX.Element | null {
+  const { t } = useI18n()
   const g: EvidenceGrade = grade ?? 'predicted-only'
   if (g === 'predicted-only' && !showPredicted) return null
   const cls: Record<EvidenceGrade, string> = {
@@ -92,13 +80,14 @@ export function EvidenceBadge({
     'measured-refuted': 'err'
   }
   return (
-    <span className={`badge ${cls[g]}`} title="Evidence grade (measured outranks predicted)">
-      {EVIDENCE_GRADE_LABELS[g]}
+    <span className={`badge ${cls[g]}`} title={t('status.evidenceGradeMeasuredOutranksPredicted')}>
+      {t(`grade.${g}`)}
     </span>
   )
 }
 
 export function OutcomeBadge({ outcome }: { outcome: ResultOutcome }): JSX.Element {
+  const { t } = useI18n()
   const cls: Record<ResultOutcome, string> = {
     confirmed: 'ok',
     partial: 'blue',
@@ -106,12 +95,13 @@ export function OutcomeBadge({ outcome }: { outcome: ResultOutcome }): JSX.Eleme
     inconclusive: 'warn',
     'build-failed': 'err'
   }
-  return <span className={`badge ${cls[outcome]}`}>{RESULT_OUTCOME_LABELS[outcome]}</span>
+  return <span className={`badge ${cls[outcome]}`}>{t(`outcome.${outcome}`)}</span>
 }
 
 export function OriginBadge({ origin }: { origin: string }): JSX.Element {
+  const { t } = useI18n()
   const map: Record<string, string> = { generated: '', evolved: 'blue', expert: 'warn' }
-  const label = origin === 'generated' ? 'Generated' : origin === 'evolved' ? 'Evolved' : 'Expert'
+  const label = origin === 'generated' ? t('status.generated') : origin === 'evolved' ? t('status.evolved') : t('status.expert')
   return <span className={`badge ${map[origin] ?? ''}`}>{label}</span>
 }
 
@@ -137,10 +127,11 @@ export function Empty({
 }
 
 export function References({ citations }: { citations?: Citation[] }): JSX.Element | null {
+  const { t } = useI18n()
   if (!citations?.length) return null
   return (
     <details>
-      <summary>Supplied references ({citations.length})</summary>
+      <summary>{t('status.suppliedReferences', { count: citations.length })}</summary>
       <ul className="list-tight">
         {citations.map((citation, index) => (
           <li key={index}>

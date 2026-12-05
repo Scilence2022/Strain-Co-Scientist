@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n'
 import { useState } from 'react'
 import { useStore } from '../store/useStore'
 import { NAV } from '../App'
@@ -6,6 +7,7 @@ import { IconPause, IconPlay, IconStop } from '../components/Icons'
 import { getProvider } from '@shared/providers'
 
 export function TopBar(): JSX.Element {
+  const { t } = useI18n()
   const { campaigns, selectedId, selectCampaign, view, snapshot, settings, setView } = useStore()
   const [busy, setBusy] = useState(false)
   const control = async (action: () => Promise<void> | null | undefined) => {
@@ -22,7 +24,7 @@ export function TopBar(): JSX.Element {
   const campaign = snapshot?.campaign
   const status = campaign?.status
 
-  const title = NAV.find((n) => n.key === view)?.label ?? 'Settings'
+  const title = t(NAV.find((item) => item.key === view)?.label ?? 'common.settings')
 
   const onStart = () => (selectedId ? window.api.startCampaign(selectedId) : undefined)
   const onPause = () => (selectedId ? window.api.pauseCampaign(selectedId) : undefined)
@@ -48,12 +50,12 @@ export function TopBar(): JSX.Element {
       <div className="topbar-spacer" />
 
       <select
-        aria-label="Current research project"
+        aria-label={t('topBar.currentResearchProject')}
         value={selectedId ?? ''}
         onChange={(e) => selectCampaign(e.target.value || null)}
         style={{ width: 280 }}
       >
-        {campaigns.length === 0 && <option value="">No research projects yet</option>}
+        {campaigns.length === 0 && <option value="">{t('topBar.noResearchProjectsYet')}</option>}
         {campaigns.map((c) => (
           <option key={c.id} value={c.id}>
             {c.title}
@@ -69,16 +71,15 @@ export function TopBar(): JSX.Element {
                 className="btn btn-sm"
                 disabled={busy}
                 onClick={() => void control(onPause)}
-                title="Pause"
+                title={t('topBar.pause')}
               >
-                <IconPause size={14} /> Pause
-              </button>
+                <IconPause size={14} />{' '}{t('topBar.pause')}</button>
               <button
                 className="btn btn-sm btn-danger"
                 disabled={busy}
-                aria-label="Stop research"
+                aria-label={t('topBar.stopResearch')}
                 onClick={() => void control(onStop)}
-                title="Stop"
+                title={t('topBar.stop')}
               >
                 <IconStop size={14} />
               </button>
@@ -90,12 +91,11 @@ export function TopBar(): JSX.Element {
                 disabled={busy}
                 onClick={() => (hasApiKey ? void control(onResume) : setView('settings'))}
               >
-                <IconPlay size={14} /> Resume
-              </button>
+                <IconPlay size={14} />{' '}{t('topBar.resume')}</button>
               <button
                 className="btn btn-sm btn-danger"
                 disabled={busy}
-                aria-label="Stop research"
+                aria-label={t('topBar.stopResearch')}
                 onClick={() => void control(onStop)}
               >
                 <IconStop size={14} />
@@ -109,10 +109,10 @@ export function TopBar(): JSX.Element {
             >
               <IconPlay size={14} />{' '}
               {!hasApiKey
-                ? 'Set up research'
+                ? t('topBar.setUpResearch')
                 : status === 'completed' || status === 'stopped'
-                  ? 'Research again'
-                  : 'Start research'}
+                  ? t('topBar.researchAgain')
+                  : t('topBar.startResearch')}
             </button>
           )}
         </div>
@@ -123,9 +123,9 @@ export function TopBar(): JSX.Element {
       <button
         className="btn btn-sm btn-ghost"
         onClick={() => setView('settings')}
-        title="Configure models and evidence sources"
+        title={t('topBar.configureModelsAndEvidenceSources')}
       >
-        {hasApiKey ? 'Research configured' : 'Setup needed'}
+        {hasApiKey ? t('topBar.researchConfigured') : t('providers.setupNeeded')}
       </button>
     </header>
   )

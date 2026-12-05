@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n'
 import { useState } from 'react'
 import type { Campaign, LabContext } from '@shared/domain'
 import { METRIC_LABELS, METRIC_UNITS } from '@shared/workbench'
@@ -12,6 +13,7 @@ export function LabReferenceEditor({
   campaign: Campaign
   onClose: () => void
 }): JSX.Element {
+  const { t } = useI18n()
   const { refreshSnapshot } = useStore()
   const [lab, setLab] = useState<LabContext>(
     campaign.labContext ?? { metric: 'titer', unit: 'g/L' }
@@ -27,12 +29,12 @@ export function LabReferenceEditor({
       targetValue: target.trim() ? Number(target) : undefined
     }
     if ((baseline.trim() || target.trim()) && !lab.unit?.trim()) {
-      setError('Specify a shared measurement unit.')
+      setError(t('reference.specifyASharedMeasurementUnit'))
       return
     }
     const parsed = labContextSchema.safeParse(next)
     if (!parsed.success) {
-      setError('Check the measurement values; use finite numbers or leave unknown values blank.')
+      setError(t('reference.checkTheMeasurementValuesUseFinite'))
       return
     }
     setBusy(true)
@@ -48,32 +50,29 @@ export function LabReferenceEditor({
     }
   }
   const textFields: { key: keyof LabContext; label: string }[] = [
-    { key: 'baselineStrain', label: 'Reference / parental strain' },
-    { key: 'carbonSource', label: 'Carbon source' },
-    { key: 'cultureMode', label: 'Culture format' },
-    { key: 'medium', label: 'Medium' },
-    { key: 'conditions', label: 'Culture conditions' },
-    { key: 'assay', label: 'Available measurements' },
-    { key: 'bottlenecks', label: 'Known bottlenecks & previous attempts' }
+    { key: 'baselineStrain', label: t('projects.referenceParentalStrain') },
+    { key: 'carbonSource', label: t('projects.carbonSource') },
+    { key: 'cultureMode', label: t('projects.cultureFormat') },
+    { key: 'medium', label: t('projects.medium') },
+    { key: 'conditions', label: t('projects.cultureConditions') },
+    { key: 'assay', label: t('projects.availableMeasurements') },
+    { key: 'bottlenecks', label: t('projects.knownBottlenecksPreviousAttempts') }
   ]
   return (
     <Drawer
-      title="Edit the experimental reference"
-      subtitle="Applies to future research. Existing design predictions and recorded batch values retain their original context."
+      title={t('reference.editTheExperimentalReference')}
+      subtitle={t('reference.formSubtitle')}
       onClose={() => {
         if (!busy) onClose()
       }}
     >
       <div className="drawer-body col gap-md">
         {campaign.status === 'running' && (
-          <div className="evidence-gaps">
-            Pause research before changing the reference so in-flight proposals use consistent
-            conditions.
-          </div>
+          <div className="evidence-gaps">{t('reference.pauseResearchBeforeChangingTheReference')}</div>
         )}
         <div className="grid grid-2">
           <div className="field">
-            <label htmlFor="reference-metric">Primary measurement</label>
+            <label htmlFor="reference-metric">{t('projects.primaryMeasurement')}</label>
             <select
               id="reference-metric"
               value={lab.metric}
@@ -84,15 +83,15 @@ export function LabReferenceEditor({
                 setTarget('')
               }}
             >
-              {Object.entries(METRIC_LABELS).map(([key, label]) => (
+              {(Object.keys(METRIC_LABELS) as LabContext['metric'][]).map((key) => (
                 <option key={key} value={key}>
-                  {label}
+                  {t(`metric.${key}`)}
                 </option>
               ))}
             </select>
           </div>
           <div className="field">
-            <label htmlFor="reference-unit">Shared measurement unit</label>
+            <label htmlFor="reference-unit">{t('reference.sharedMeasurementUnit')}</label>
             <input
               id="reference-unit"
               value={lab.unit ?? ''}
@@ -100,7 +99,7 @@ export function LabReferenceEditor({
             />
           </div>
           <div className="field">
-            <label htmlFor="reference-baseline">Current baseline</label>
+            <label htmlFor="reference-baseline">{t('projects.currentBaseline')}</label>
             <input
               id="reference-baseline"
               type="number"
@@ -110,7 +109,7 @@ export function LabReferenceEditor({
             />
           </div>
           <div className="field">
-            <label htmlFor="reference-target">Success target</label>
+            <label htmlFor="reference-target">{t('projects.successTarget')}</label>
             <input
               id="reference-target"
               type="number"
@@ -138,14 +137,14 @@ export function LabReferenceEditor({
         )}
       </div>
       <div className="drawer-footer">
-        <span className="hint">Unknown values can remain blank.</span>
+        <span className="hint">{t('reference.unknownValuesCanRemainBlank')}</span>
         <span className="spacer" />
         <button
           className="btn btn-primary"
           disabled={busy || campaign.status === 'running'}
           onClick={() => void save()}
         >
-          {busy ? 'Saving…' : 'Save experimental reference'}
+          {busy ? t('common.saving') : t('reference.saveExperimentalReference')}
         </button>
       </div>
     </Drawer>

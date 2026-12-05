@@ -1,3 +1,4 @@
+import type { MessageKey } from '../i18n/locale'
 import { create } from 'zustand'
 import type {
   AppSettings,
@@ -25,11 +26,10 @@ export type ViewKey =
 
 export type ExperimentSection = 'queue' | 'record' | 'notebook' | 'calibration'
 
-interface WorkspaceTask {
+type WorkspaceTask = {
   view: ViewKey
-  label: string
   campaignId?: string
-}
+} & ({ labelKey: MessageKey; label?: never } | { label: string; labelKey?: never })
 
 type WorkspaceTaskState =
   | (WorkspaceTask & { status: 'running' })
@@ -153,7 +153,7 @@ export function createAppStore(bridge: () => PreloadBridge) {
       })),
       lookupReference: (query) => get().runWorkspaceTask(
         REFERENCE_TASK,
-        { view: 'pathways', label: 'Looking up database records' },
+        { view: 'pathways', labelKey: 'workspace.lookupReference' },
         async () => {
           set({ referenceLookup: { query } })
           const result = await bridge().lookupMetabolicReference(query)

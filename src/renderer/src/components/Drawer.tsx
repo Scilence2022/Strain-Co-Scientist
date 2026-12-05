@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n'
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { IconClose } from './Icons'
 
@@ -16,6 +17,7 @@ export function Drawer({
   actions?: ReactNode
   wide?: boolean
 }): JSX.Element {
+  const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
   const titleId = useId()
   const closeRef = useRef(onClose)
@@ -84,7 +86,7 @@ export function Drawer({
             )}
           </div>
           {actions}
-          <button className="btn btn-icon btn-ghost" aria-label="Close dialog" onClick={onClose}>
+          <button className="btn btn-icon btn-ghost" aria-label={t('common.closeDialog')} onClick={onClose}>
             <IconClose size={18} />
           </button>
         </div>
