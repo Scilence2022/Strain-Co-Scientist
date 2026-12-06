@@ -1120,6 +1120,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .knowledge-entry-notes { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .knowledge-refutation { padding: 10px 14px; border-left: 3px solid var(--red); background: rgba(212, 104, 95, 0.08); color: var(--text-muted); line-height: 1.6; overflow-wrap: anywhere; }
 .knowledge-refutation strong { color: var(--red); margin-right: 6px; }
+.knowledge-proposal { border-left: 3px solid var(--amber); }
 .knowledge-source-row { display: grid; grid-template-columns: 130px minmax(0, 2fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .knowledge-source-row .btn-icon { width: 32px; height: 32px; }
 @media (max-width: 900px) {

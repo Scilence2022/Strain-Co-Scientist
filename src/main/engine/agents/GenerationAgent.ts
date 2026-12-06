@@ -3,7 +3,7 @@ import { effectiveHost, formatHost, inEngineeringScope } from '@shared/engineeri
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
 import { generationPrompt, knowledgeQueries, SYSTEM_PREAMBLE, type GenerationStrategy } from '../prompts'
-import { coerceDesign, toDesignObjects } from './util'
+import { coerceDesign, groundingMeta, toDesignObjects } from './util'
 
 /**
  * Generation agent. Produces an initial set of designs (and later expansions)
@@ -66,7 +66,7 @@ export class GenerationAgent {
 
     designs.forEach((d) => this.ctx.upsertDesign(d))
     const grounded = literature ? ' (literature-grounded)' : ''
-    const grounding = knowledge ? { knowledgeEntries: knowledge.entries, literaturePassages: knowledge.passages } : {}
+    const grounding = groundingMeta(knowledge)
     if (designs.length === 0) {
       // Make the failure diagnosable instead of a bland "0 designs": record the
       // stop reason, output-token count, and a snippet of the raw model output.

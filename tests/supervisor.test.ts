@@ -12,6 +12,7 @@ import { Store } from '../src/main/memory/Store'
 import { Supervisor } from '../src/main/engine/Supervisor'
 import { EngineContext } from '../src/main/engine/context'
 import { KnowledgeEntries } from '../src/main/knowledge/KnowledgeEntries'
+import { KnowledgeProposals } from '../src/main/knowledge/KnowledgeProposals'
 import { KnowledgeRetrieval } from '../src/main/knowledge/KnowledgeRetrieval'
 import { LiteratureFullText } from '../src/main/reference/LiteratureFullText'
 import { LiteratureLibrary } from '../src/main/reference/LiteratureLibrary'
@@ -27,8 +28,9 @@ async function setup(complete: (request: LLMRequest) => Promise<LLMResponse>) {
   store.upsertCampaign(c)
   const entries = new KnowledgeEntries(store)
   const knowledge = new KnowledgeRetrieval(store, entries, new LiteratureFullText(store), new LiteratureLibrary(store))
-  const ctx = new EngineContext(store, { complete, ping: async () => '' }, { available: false } as never, { available: false } as never, structuredClone(DEFAULT_SETTINGS), vi.fn(), undefined, knowledge)
-  return { store, campaign: c, entries, supervisor: new Supervisor(ctx, c.id) }
+  const proposals = new KnowledgeProposals(store, entries)
+  const ctx = new EngineContext(store, { complete, ping: async () => '' }, { available: false } as never, { available: false } as never, structuredClone(DEFAULT_SETTINGS), vi.fn(), undefined, knowledge, proposals)
+  return { store, campaign: c, entries, proposals, supervisor: new Supervisor(ctx, c.id) }
 }
 const response = (text: string): LLMResponse => ({ text, model: 'test', usage: { inputTokens: 1, outputTokens: 1 } })
 afterEach(async () => {
@@ -193,6 +195,46 @@ describe('supervisor orchestration', () => {
     await expect(supervisor.run()).resolves.toBe('completed')
     expect(complete.mock.calls.find(([req]) => req.agent === 'reflection')![0].prompt).not.toContain('PROJECT KNOWLEDGE')
     expect(store.getSnapshot(c.id)?.events.some(({ message }) => message.startsWith('Project knowledge could not be retrieved'))).toBe(true)
+  })
+
+  it('collects the knowledge entries a calibration review proposes, for the scientist to confirm', async () => {
+    const complete = vi.fn(async (req: LLMRequest) => {
+      if (req.agent === 'evolution') return response('{"title":"Follow-up design"}')
+      if (req.agent === 'reflection') return response(JSON.stringify({
+        verdict: 'revise', scores: { safety: 9 }, narrative: 'Interpretation',
+        knowledgeProposals: [
+          { statement: 'ldhA knockout lowers lactate only in M9', kind: 'finding', scope: 'M9', notes: 'Batch A' },
+          { statement: 'ldhA knockout lowers lactate only in M9', kind: 'finding' },
+          { statement: 'Plasmid X is unstable', kind: 'lesson' },
+          { statement: 'No kind given' },
+          { statement: 'Fifth', kind: 'lesson' }, { statement: 'Sixth', kind: 'lesson' }
+        ]
+      }))
+      return response('{"overview":{"summary":"Summary","areas":[]}}')
+    })
+    const { supervisor, store, campaign: c, proposals } = await setup(complete)
+    c.computeBudget.maxCycles = 1
+    const d = design('measured')
+    d.reviewCount = 2
+    d.interventions = [{ type: 'knockout', targets: ['ldhA'], details: 'Delete ldhA' }]
+    store.upsertDesign(d)
+    store.addResult({ id: 'result1', campaignId: c.id, designId: d.id, createdAt: 2, outcome: 'partial', status: 'recorded',
+      author: 'Scientist', observations: 'Lactate fell', conditions: 'M9 batch' })
+    store.addResult({ id: 'disputed', campaignId: c.id, designId: d.id, createdAt: 3, outcome: 'refuted', status: 'disputed',
+      author: 'Scientist', observations: 'Excluded' })
+    await supervisor.run()
+
+    const listed = await proposals.list(c.id)
+    expect(listed.map(({ statement }) => statement)).toEqual(['ldhA knockout lowers lactate only in M9', 'Plasmid X is unstable', 'Fifth'])
+    expect(listed[0]).toMatchObject({
+      designId: d.id, kind: 'finding', scope: 'M9', notes: 'Batch A',
+      reviewId: store.getSnapshot(c.id)!.reviews.find((review) => review.type === 'calibration')!.id,
+      sources: [{ kind: 'design', id: d.id }, { kind: 'result', id: 'result1' }]
+    })
+    const calibration = complete.mock.calls.find(([req]) => req.agent === 'reflection')![0].prompt
+    expect(calibration).toContain('"knowledgeProposals"')
+    expect(store.getSnapshot(c.id)?.events.some(({ message }) => message.includes('proposed 3 knowledge entries for confirmation'))).toBe(true)
+    expect(await new KnowledgeEntries(store).list(c.id)).toEqual([])
   })
 
 })

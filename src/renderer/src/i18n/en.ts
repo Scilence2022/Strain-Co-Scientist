@@ -127,6 +127,13 @@ export const en = {
   'knowledge.refuteEntry': 'Refute or retire',
   'knowledge.confirmDeleteEntry': 'Delete this knowledge entry? The records it cites are not affected.',
   'knowledge.invalidEntry': 'Check the statement, the sources, and the reason for refuting the entry.',
+  'knowledge.proposalsHeading': 'Proposed by agents ({count})',
+  'knowledge.proposalsHelp': 'Calibration reviews distil conclusions from recorded results. Save the ones you confirm as knowledge entries — edit them first if needed — or dismiss them. Until confirmed, proposals are neither searched nor shown to agents.',
+  'knowledge.proposalFrom': 'From the calibration review of “{design}”',
+  'knowledge.proposalSources': { one: 'Cites {count} project record', other: 'Cites {count} project records' },
+  'knowledge.reviewProposal': 'Review and save',
+  'knowledge.dismissProposal': 'Dismiss',
+  'knowledge.confirmDismissProposal': 'Dismiss this proposed entry? It will not be recorded.',
 
   'literature.title': 'Project literature',
   'literature.step': 'Literature research',

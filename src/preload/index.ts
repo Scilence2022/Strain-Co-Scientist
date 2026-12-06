@@ -26,6 +26,8 @@ const api: PreloadBridge = {
   listKnowledgeEntries: (...args) => ipcRenderer.invoke('listKnowledgeEntries', ...args),
   saveKnowledgeEntry: (...args) => ipcRenderer.invoke('saveKnowledgeEntry', ...args),
   removeKnowledgeEntry: (...args) => ipcRenderer.invoke('removeKnowledgeEntry', ...args),
+  listKnowledgeProposals: (...args) => ipcRenderer.invoke('listKnowledgeProposals', ...args),
+  removeKnowledgeProposal: (...args) => ipcRenderer.invoke('removeKnowledgeProposal', ...args),
 
   regenerateOverview: (id) => ipcRenderer.invoke('regenerateOverview', id),
 

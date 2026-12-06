@@ -130,6 +130,13 @@ export const zhCN = {
   'knowledge.refuteEntry': '推翻或停用',
   'knowledge.confirmDeleteEntry': '删除该知识条目？其引用的记录不受影响。',
   'knowledge.invalidEntry': '请检查结论、来源以及推翻原因。',
+  'knowledge.proposalsHeading': 'agent 提议的知识条目（{count}）',
+  'knowledge.proposalsHelp': '校准评审会从已记录的结果中提炼结论。确认无误的可保存为知识条目（可先编辑），否则忽略。提议在被确认前既不进入检索，也不会提供给 agent。',
+  'knowledge.proposalFrom': '来自对“{design}”的校准评审',
+  'knowledge.proposalSources': '引用 {count} 条项目记录',
+  'knowledge.reviewProposal': '审核并保存',
+  'knowledge.dismissProposal': '忽略',
+  'knowledge.confirmDismissProposal': '忽略这条提议？它不会被记录。',
 
   'literature.title': '项目文献',
   'literature.step': '文献调研',

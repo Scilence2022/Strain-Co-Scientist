@@ -3,7 +3,7 @@ import type { CampaignSnapshot } from '@shared/domain'
 import {
   knowledgeEntryInputSchema, knowledgeEntryKinds, knowledgeEntryStatuses, knowledgeSourceKinds,
   type KnowledgeEntry, type KnowledgeEntryInput, type KnowledgeEntryKind, type KnowledgeEntryStatus,
-  type KnowledgeSource, type KnowledgeSourceKind
+  type KnowledgeProposal, type KnowledgeSource, type KnowledgeSourceKind
 } from '@shared/knowledge'
 import type { LiteratureRecord } from '@shared/literature'
 import { Drawer } from '../components/Drawer'
@@ -20,19 +20,26 @@ export function EntryStatusBadge({ status }: { status: KnowledgeEntryStatus }): 
   </span>
 }
 
-export function KnowledgeEntriesView({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Element {
+export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }: {
+  snapshot: CampaignSnapshot
+  proposals: KnowledgeProposal[]
+  onProposalsChange: (proposals: KnowledgeProposal[]) => void
+}): JSX.Element {
   const { t, date } = useI18n()
   const { campaign, designs, results, metaReviews } = snapshot
   const sourceRecordId = useStore((state) => state.sourceRecordId)
   const setView = useStore((state) => state.setView)
   const openSource = useStore((state) => state.openKnowledgeSource)
+  const openDesign = useStore((state) => state.openDesign)
   const [entries, setEntries] = useState<KnowledgeEntry[] | null>(null)
   const [literature, setLiterature] = useState<LiteratureRecord[]>([])
   const [failed, setFailed] = useState(false)
   const [retry, setRetry] = useState(0)
   const [status, setStatus] = useState<KnowledgeEntryStatus | ''>('')
   const [filter, setFilter] = useState('')
-  const [editor, setEditor] = useState<{ entry?: KnowledgeEntry; status?: KnowledgeEntryStatus } | null>(null)
+  const [editor, setEditor] = useState<{
+    entry?: KnowledgeEntry; status?: KnowledgeEntryStatus; proposal?: KnowledgeProposal
+  } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -88,8 +95,39 @@ export function KnowledgeEntriesView({ snapshot }: { snapshot: CampaignSnapshot 
     })
   }
 
+  const dismiss = (proposal: KnowledgeProposal) => {
+    if (!window.confirm(t('knowledge.confirmDismissProposal'))) return
+    void run(async () => onProposalsChange(await window.api.removeKnowledgeProposal(campaign.id, proposal.id)))
+  }
+
   return (
     <div className="col gap-lg">
+      {!sourceRecordId && proposals.length > 0 && <section className="card pad-lg col gap-md">
+        <div className="card-head">
+          <h2 className="card-title">{t('knowledge.proposalsHeading', { count: proposals.length })}</h2>
+        </div>
+        <p className="hint">{t('knowledge.proposalsHelp')}</p>
+        {proposals.map((proposal) => (
+          <article className="card knowledge-entry knowledge-proposal col gap-sm" key={proposal.id}>
+            <div className="row gap-sm wrap">
+              <span className="badge blue">{t(`knowledge.entryKind.${proposal.kind}`)}</span>
+              <span className="hint">{t('knowledge.proposalFrom', {
+                design: designs.find(({ id }) => id === proposal.designId)?.title ?? t('knowledge.sourceUnavailable')
+              })}</span>
+              {proposal.scope && <span className="hint">{t('knowledge.scopeLabel', { scope: proposal.scope })}</span>}
+            </div>
+            <p className="knowledge-entry-statement">{proposal.statement}</p>
+            {proposal.notes && <p className="muted knowledge-entry-notes">{proposal.notes}</p>}
+            <div className="row gap-sm wrap">
+              <span className="hint">{t('knowledge.proposalSources', { count: proposal.sources.length })}</span>
+              <span className="spacer" />
+              <button className="btn btn-sm btn-primary" disabled={busy}
+                onClick={() => setEditor({ proposal })}>{t('knowledge.reviewProposal')}</button>
+              <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => dismiss(proposal)}>{t('knowledge.dismissProposal')}</button>
+            </div>
+          </article>
+        ))}
+      </section>}
       <section className="card pad-lg col gap-md">
         <div className="card-head">
           <h2 className="card-title">{t('knowledge.entriesHeading', { count: entries?.length ?? 0 })}</h2>
@@ -153,10 +191,11 @@ export function KnowledgeEntriesView({ snapshot }: { snapshot: CampaignSnapshot 
           </article>
         ))}
       </section>
-      {editor && <EntryEditor key={editor.entry?.id ?? 'new'} entry={editor.entry} status={editor.status}
-        sourceOptions={options} disabled={busy}
+      {editor && <EntryEditor key={editor.entry?.id ?? editor.proposal?.id ?? 'new'} entry={editor.entry} proposal={editor.proposal}
+        status={editor.status} sourceOptions={options} disabled={busy}
         onSave={(input, id) => void run(async () => {
           setEntries(await window.api.saveKnowledgeEntry(campaign.id, input, id))
+          if (editor.proposal) onProposalsChange(await window.api.removeKnowledgeProposal(campaign.id, editor.proposal.id))
           setEditor(null)
         })}
         onClose={() => setEditor(null)} />}
@@ -164,8 +203,10 @@ export function KnowledgeEntriesView({ snapshot }: { snapshot: CampaignSnapshot 
   )
 }
 
-function EntryEditor({ entry, status, sourceOptions, onSave, onClose, disabled }: {
+function EntryEditor({ entry, proposal, status, sourceOptions, onSave, onClose, disabled }: {
   entry?: KnowledgeEntry
+  /** Prefills the form from an agent proposal; saving confirms it. */
+  proposal?: KnowledgeProposal
   status?: KnowledgeEntryStatus
   sourceOptions: Record<KnowledgeSourceKind, { id: string; label: string }[]>
   onSave: (input: KnowledgeEntryInput, id: string | null) => void
@@ -173,11 +214,12 @@ function EntryEditor({ entry, status, sourceOptions, onSave, onClose, disabled }
   disabled: boolean
 }): JSX.Element {
   const { t } = useI18n()
-  const [statement, setStatement] = useState(entry?.statement ?? '')
-  const [kind, setKind] = useState<KnowledgeEntryKind>(entry?.kind ?? 'finding')
-  const [scope, setScope] = useState(entry?.scope ?? '')
-  const [sources, setSources] = useState<KnowledgeSource[]>(entry?.sources ?? [])
-  const [notes, setNotes] = useState(entry?.notes ?? '')
+  const draft = entry ?? proposal
+  const [statement, setStatement] = useState(draft?.statement ?? '')
+  const [kind, setKind] = useState<KnowledgeEntryKind>(draft?.kind ?? 'finding')
+  const [scope, setScope] = useState(draft?.scope ?? '')
+  const [sources, setSources] = useState<KnowledgeSource[]>(draft?.sources ?? [])
+  const [notes, setNotes] = useState(draft?.notes ?? '')
   const [entryStatus, setEntryStatus] = useState<KnowledgeEntryStatus>(status ?? entry?.status ?? 'active')
   const [refutation, setRefutation] = useState(entry?.refutation ?? '')
   const [author, setAuthor] = useState(entry?.author ?? 'Scientist')
@@ -200,8 +242,7 @@ function EntryEditor({ entry, status, sourceOptions, onSave, onClose, disabled }
   }
 
   return (
-    <Drawer title={t(entry ? 'knowledge.editEntry' : 'knowledge.newEntry')} onClose={onClose}>
-      <form className="drawer-body col gap-sm" onSubmit={submit}>
+    <Drawer title={t(entry ? 'knowledge.editEntry' : 'knowledge.newEntry')} onClose={onClose}>      <form className="drawer-body col gap-sm" onSubmit={submit}>
         <fieldset disabled={disabled} className="citation-review-form col gap-sm">
           <label className="field">
             <span>{t('knowledge.statement')}</span>

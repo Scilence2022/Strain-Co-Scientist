@@ -138,3 +138,11 @@ export function clampScore(v: unknown, fallback: number): number {
   if (!Number.isFinite(n)) return fallback
   return Math.max(0, Math.min(10, Math.round(n)))
 }
+
+/** How many project-knowledge items grounded an agent task. */
+export type Grounding = { entries: number; passages: number }
+
+/** Activity-log payload for a task that was grounded in project knowledge. */
+export function groundingMeta(knowledge?: Grounding): { knowledgeEntries?: number; literaturePassages?: number } {
+  return knowledge ? { knowledgeEntries: knowledge.entries, literaturePassages: knowledge.passages } : {}
+}

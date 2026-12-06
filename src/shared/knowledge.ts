@@ -55,3 +55,27 @@ export type KnowledgeEntry = {
   /** Why the entry no longer holds; present unless active. */
   refutation?: string
 }
+
+/** What a calibration review suggests the project should remember from its results. */
+export const knowledgeProposalSchema = z.object({
+  statement: text(2000).trim().min(1),
+  kind: z.enum(knowledgeEntryKinds),
+  scope: text(500).optional(),
+  notes: text(4000).optional()
+})
+export type KnowledgeProposalInput = z.infer<typeof knowledgeProposalSchema>
+
+/** A proposal awaiting the scientist's confirmation; it never reaches the index or the prompts. */
+export type KnowledgeProposal = {
+  id: string
+  createdAt: number
+  /** The calibration review that proposed it. */
+  reviewId: string
+  designId: string
+  statement: string
+  kind: KnowledgeEntryKind
+  scope?: string
+  notes?: string
+  /** The design and the recorded results the review was interpreting. */
+  sources: KnowledgeSource[]
+}

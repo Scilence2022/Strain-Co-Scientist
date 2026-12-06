@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { CampaignSnapshot } from '@shared/domain'
-import type { KnowledgeEntry } from '@shared/knowledge'
+import type { KnowledgeEntry, KnowledgeProposal } from '@shared/knowledge'
 import type { LiteratureFullTextResult, LiteratureRecord } from '@shared/literature'
 import { DesignStatusBadge, Empty, EvidenceBadge, OutcomeBadge } from '../components/ui'
 import { useI18n } from '../i18n'
@@ -17,9 +17,20 @@ export function KnowledgeBase(): JSX.Element {
   const { snapshot, setView } = useStore()
   const sourceRecordId = useStore((state) => state.sourceRecordId)
   const [tab, setTab] = useState<'search' | 'entries'>(sourceRecordId ? 'entries' : 'search')
+  const [proposals, setProposals] = useState<KnowledgeProposal[]>([])
 
   // Opening an entry from the search list switches to the entries tab focused on it.
   useEffect(() => { if (sourceRecordId) setTab('entries') }, [sourceRecordId])
+
+  useEffect(() => {
+    if (!snapshot) return
+    let cancelled = false
+    void window.api.listKnowledgeProposals(snapshot.campaign.id).then(
+      (list) => { if (!cancelled) setProposals(list) },
+      () => { if (!cancelled) setProposals([]) }
+    )
+    return () => { cancelled = true }
+  }, [snapshot?.campaign.id])
 
   return (
     <div className="page col gap-lg">
@@ -35,9 +46,13 @@ export function KnowledgeBase(): JSX.Element {
             <button className={tab === 'search' ? 'btn btn-primary' : 'btn'} aria-pressed={tab === 'search'}
               onClick={() => { setView('knowledge'); setTab('search') }}>{t('knowledge.tabs.search')}</button>
             <button className={tab === 'entries' ? 'btn btn-primary' : 'btn'} aria-pressed={tab === 'entries'}
-              onClick={() => { setView('knowledge'); setTab('entries') }}>{t('knowledge.tabs.entries')}</button>
+              onClick={() => { setView('knowledge'); setTab('entries') }}>
+              {t('knowledge.tabs.entries')}{proposals.length > 0 ? ` (${proposals.length})` : ''}
+            </button>
           </div>
-          {tab === 'search' ? <ProjectKnowledge snapshot={snapshot} /> : <KnowledgeEntriesView snapshot={snapshot} />}
+          {tab === 'search' ? <ProjectKnowledge snapshot={snapshot} /> : (
+            <KnowledgeEntriesView snapshot={snapshot} proposals={proposals} onProposalsChange={setProposals} />
+          )}
         </>
       ) : (
         <Empty title={t('knowledge.selectProject')} action={

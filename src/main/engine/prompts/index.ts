@@ -14,6 +14,7 @@ import {
   RESULT_OUTCOME_LABELS
 } from '@shared/domain'
 import { HOST_PRESETS } from '@shared/hosts'
+import { knowledgeEntryKinds } from '@shared/knowledge'
 import { effectiveHost, engineeringScope, formatHost, hostKey, resultScopeLabel,
   METABOLIC_TARGET_CATEGORIES, METABOLIC_TARGET_LABELS, COFACTORS, PATHWAY_EVIDENCE_LABELS } from '@shared/engineering'
 import { hostDisplayName } from '@shared/hosts'
@@ -229,8 +230,12 @@ export function reviewPrompt(
     simulation: `SIMULATION REVIEW. Mentally simulate the mechanism and the proposed experiment step-by-step (flux rerouting, cofactor balance, expected phenotype). Identify failure scenarios and where the design could break.`,
     tournament: `TOURNAMENT REVIEW. Using recurring issues seen across the campaign, re-review this design focusing on the most common failure modes.`,
     expert: `EXPERT REVIEW.`,
-    calibration: `CALIBRATION REVIEW. Interpret each recorded result in its scope and batch conditions. Compare whole-design observations against comparable design predictions. For target-specific feedback, assess the named hypothesis and suggest a discriminating follow-up. A production phenotype alone cannot establish which intervention caused the effect. A target result alone cannot validate or refute the whole design.`
+    calibration: `CALIBRATION REVIEW. Interpret each recorded result in its scope and batch conditions. Compare whole-design observations against comparable design predictions. For target-specific feedback, assess the named hypothesis and suggest a discriminating follow-up. A production phenotype alone cannot establish which intervention caused the effect. A target result alone cannot validate or refute the whole design. Then distil up to 3 conclusions the results support into knowledgeProposals — findings, negative results, constraints or lessons, each with the host, conditions or batch it holds for. Skip what the results contradict and what PROJECT KNOWLEDGE already records; the scientist confirms proposals before they become knowledge.`
   }
+
+  const proposals = type === 'calibration'
+    ? `,\n  "knowledgeProposals": [ { "statement": "one sentence the project should remember from these results", "kind": "${knowledgeEntryKinds.join('|')}", "scope": "host, conditions or batch it holds for", "notes": "what supports it and what would change it" } ]`
+    : ''
 
   return `${goalContext(campaign)}
 
@@ -250,7 +255,7 @@ Return STRICT JSON:
   "scores": { "alignment": n, "effectiveness": n, "plausibility": n, "novelty": n, "testability": n, "hostCompatibility": n, "safety": n },
   "verdict": "pass|revise|reject",
   "narrative": "the review, with specific, actionable critique",
-  "evidence": ["concrete evidence points used (cite literature/genomic facts where used)"]
+  "evidence": ["concrete evidence points used (cite literature/genomic facts where used)"]${proposals}
 }`
 }
 
