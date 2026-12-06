@@ -3,8 +3,9 @@ import { useRef, useState } from 'react'
 import { useStore } from '../store/useStore'
 import { IconCheck, IconRefresh } from '../components/Icons'
 import { ModelDefaultsTab, ResearchStepsSection } from './ModelSettings'
+import type { ResearchStep } from './ResearchWorkerDraft'
 import { ProviderSettings, type ModelDiscovery } from './ProviderSettings'
-import type { AgentRole, AppSettings, LLMProvider, ProviderAccountConfig, UiTheme } from '@shared/domain'
+import type { AppSettings, LLMProvider, ProviderAccountConfig, UiTheme } from '@shared/domain'
 import type { LlmPingResult, McpTestResult, McpTool, ProviderCredentials, ProviderModelProbe } from '@shared/ipc'
 import { defaultSelectedModels, getProvider, resolveBaseUrl } from '@shared/providers'
 
@@ -35,7 +36,7 @@ export function Settings(): JSX.Element {
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState<string>()
   const [tab, setTab] = useState<TabKey>('engine')
-  const [step, setStep] = useState<AgentRole>('generation')
+  const [step, setStep] = useState<ResearchStep>('generation')
   const [providerId, setProviderId] = useState<LLMProvider>(settings?.llm.tiers.fastTier.provider ?? 'anthropic')
   const [tests, setTests] = useState<Record<string, McpTestResult | 'loading'>>({})
   const [llmTest, setLlmTest] = useState<{ probe: ProviderModelProbe; result: LlmPingResult | 'loading' }>()

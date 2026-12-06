@@ -6,13 +6,14 @@ import {
 } from '@shared/providers'
 import { useI18n } from '../i18n'
 
-export function ModelRefField({ value, selectable, accounts, tier, onChange, focusProvider }: {
+export function ModelRefField({ value, selectable, accounts, tier, onChange, focusProvider, showLimits = true }: {
   value: ModelRef
   selectable: ProviderDefinition[]
   accounts: AppSettings['llm']['providers']
   tier?: keyof ModelTierConfig
   onChange: (ref: ModelRef) => void
   focusProvider?: boolean
+  showLimits?: boolean
 }): JSX.Element {
   const { t } = useI18n()
   const id = useId()
@@ -20,7 +21,7 @@ export function ModelRefField({ value, selectable, accounts, tier, onChange, foc
   const provider = getProvider(value.provider)
   const ids = effectiveModelIds(provider, accounts[value.provider])
   const options = value.model && !ids.includes(value.model) ? [value.model, ...ids] : ids
-  const limits = value.model.trim() ? modelCapabilities(value.model) : undefined
+  const limits = showLimits && value.model.trim() ? modelCapabilities(value.model) : undefined
 
   const changeProvider = (providerId: LLMProvider) => {
     const next = getProvider(providerId)

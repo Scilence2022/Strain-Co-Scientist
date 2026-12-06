@@ -5,8 +5,8 @@ import { PROVIDERS_ORDERED, getProvider } from '@shared/providers'
 import { ModelRefField } from '../components/ModelRefField'
 import { IconPlus, IconRefresh } from '../components/Icons'
 import { useI18n } from '../i18n'
+import { RESEARCH_STEPS, readWorkerDrafts, ResearchWorkerDraft, writeWorkerDrafts, type ResearchStep } from './ResearchWorkerDraft'
 
-const RESEARCH_STEPS: AgentRole[] = ['generation', 'reflection', 'ranking', 'proximity', 'evolution', 'meta-review']
 const TIER_LABEL = { highTier: 'providers.highTier', fastTier: 'providers.fastTier' } as const
 
 type SettingsEditor = {
@@ -25,12 +25,16 @@ function modelChoices(llm: AppSettings['llm'], step: AgentRole): ModelRef[] {
 }
 
 export function ResearchStepsSection({ draft, patch, step, onSelectStep, onOpenProviders }: SettingsEditor & {
-  step: AgentRole
-  onSelectStep: (role: AgentRole) => void
+  step: ResearchStep
+  onSelectStep: (role: ResearchStep) => void
   onOpenProviders: () => void
 }): JSX.Element {
   const { t } = useI18n()
   const { llm } = draft
+  const [editingDraft, setEditingDraft] = useState(true)
+  const [workerDrafts, setWorkerDrafts] = useState(readWorkerDrafts)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const activeModel = llm.overrides[step] ?? llm.tiers[modelTierForAgent(step)]
 
   return (
     <section className="research-models col gap-md" aria-labelledby="settings-research-steps-title">
@@ -40,7 +44,13 @@ export function ResearchStepsSection({ draft, patch, step, onSelectStep, onOpenP
           <span className="spacer" />
           <button type="button" className="btn btn-sm" onClick={onOpenProviders}>{t('settings.manageProviders')}</button>
         </div>
-        <p className="hint">{t('settings.chooseOneModelPerStep')}</p>
+        <div className="row wrap gap-sm" role="group" aria-label={t('settings.researchSteps')}>
+          <button type="button" className={`btn btn-sm${editingDraft ? ' btn-primary' : ''}`}
+            aria-pressed={editingDraft} onClick={() => setEditingDraft(true)}>{t('settings.workerDraft.label')}</button>
+          <button type="button" className={`btn btn-sm${editingDraft ? '' : ' btn-primary'}`}
+            aria-pressed={!editingDraft} onClick={() => setEditingDraft(false)}>{t('settings.workerDraft.currentModel')}</button>
+        </div>
+        <p className="hint">{t(editingDraft ? 'settings.workerDraft.scope' : 'settings.chooseOneModelPerStep')}</p>
       </header>
       <div className="research-model-workspace">
         <nav className="card research-step-list" aria-label={t('settings.researchSteps')}>
@@ -52,16 +62,32 @@ export function ResearchStepsSection({ draft, patch, step, onSelectStep, onOpenP
               <button key={role} className="research-step" type="button"
                 aria-current={step === role ? 'true' : undefined} onClick={() => onSelectStep(role)}>
                 <strong>{t(`agent.${role}`)}</strong>
-                <span className="research-step-model">{active.model}</span>
-                <span className="research-step-provider">
-                  {providerLabel(active.provider)}
-                  {!enabled && <> · {t('providers.disabled')}</>}
-                </span>
+                {editingDraft ? <span className="research-step-provider">
+                  {t('settings.workerDraft.count', { count: workerDrafts[role]?.length ?? 0 })}
+                </span> : <>
+                  <span className="research-step-model">{active.model}</span>
+                  <span className="research-step-provider">
+                    {providerLabel(active.provider)}
+                    {!enabled && <> · {t('providers.disabled')}</>}
+                  </span>
+                </>}
               </button>
             )
           })}
         </nav>
-        <StepModels key={step} step={step} draft={draft} patch={patch} />
+        {editingDraft ? (
+          <ResearchWorkerDraft step={step} workers={workerDrafts[step] ?? []} activeModel={activeModel}
+            accounts={llm.providers} saveFailed={saveFailed} onChange={(workers) => {
+              const next = { ...workerDrafts, [step]: workers }
+              setWorkerDrafts(next)
+              try {
+                writeWorkerDrafts(next)
+                setSaveFailed(false)
+              } catch {
+                setSaveFailed(true)
+              }
+            }} />
+        ) : <StepModels key={step} step={step} draft={draft} patch={patch} />}
       </div>
     </section>
   )
