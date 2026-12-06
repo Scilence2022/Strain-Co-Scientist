@@ -144,6 +144,10 @@ export function filterPathways(pathways: PathwayOption[], query: string, evidenc
   })
 }
 
+export function selectedPathway(campaign: Campaign): PathwayOption | undefined {
+  return availablePathways(campaign).find((pathway) => pathway.id === campaign.engineering?.selectedPathwayId)
+}
+
 export function engineeringScopeId(campaign: Campaign): string | undefined {
   return campaign.engineering?.selectedPathwayId ?? campaign.engineering?.selectedHostId
 }
@@ -151,7 +155,7 @@ export function engineeringScopeId(campaign: Campaign): string | undefined {
 export function engineeringScope(campaign: Campaign): EngineeringScope | undefined {
   const id = engineeringScopeId(campaign)
   if (!id) return undefined
-  const selected = availablePathways(campaign).find((p) => p.id === campaign.engineering?.selectedPathwayId)
+  const selected = selectedPathway(campaign)
   let pathway: EngineeringScope['pathway']
   if (selected) {
     const { reactions, ...metadata } = selected

@@ -1,0 +1,82 @@
+import { z } from 'zod'
+import { doiSchema } from './citationReview'
+import type { Campaign, CampaignSnapshot, HostContext } from './domain'
+import { effectiveHost, inEngineeringScope, selectedPathway, type PathwayOption } from './engineering'
+import { hostDisplayName } from './hosts'
+
+export const literatureResearchStatusSchema = z.enum(['completed', 'deferred'])
+export type LiteratureResearchStatus = z.infer<typeof literatureResearchStatusSchema>
+
+export type LiteratureResearchScope = {
+  status: LiteratureResearchStatus | 'pending'
+  host: HostContext
+  pathway: PathwayOption
+  query: string
+}
+
+export function literatureResearch(campaign: Campaign): LiteratureResearchScope | { status: 'needs-host' | 'needs-pathway' } {
+  const host = effectiveHost(campaign)
+  if (host.preset === 'agnostic') return { status: 'needs-host' }
+  const pathway = selectedPathway(campaign)
+  if (!pathway) return { status: 'needs-pathway' }
+  const projectStatus = campaign.literatureResearchByPathway?.[pathway.id]
+  const status = projectStatus === 'completed' || projectStatus === 'deferred' ? projectStatus : 'pending'
+  const query = [campaign.productTarget, hostDisplayName(host.preset, host.customName), pathway.title]
+    .map((term) => term.trim()).filter(Boolean).join(' ').slice(0, 300)
+  return { status, host, pathway, query }
+}
+
+export function shouldReviewLiterature({ campaign, designs }: CampaignSnapshot): boolean {
+  return campaign.status !== 'running' && literatureResearch(campaign).status === 'pending' &&
+    (campaign.status === 'draft' || !designs.some((design) => inEngineeringScope(campaign, design)))
+}
+
+export const literatureQuerySchema = z.string().trim().min(1).max(300)
+export const literatureMetadataSchema = z.object({
+  title: z.string().trim().min(1).max(1000),
+  doi: doiSchema.optional(),
+  firstAuthor: z.string().trim().min(1).max(300).optional(),
+  year: z.number().int().min(1000).max(9999).optional(),
+  url: z.string().trim().max(4096).refine((value) => {
+    try {
+      const url = new URL(value)
+      return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password
+    } catch { return false }
+  }, 'Enter an HTTP or HTTPS link').optional()
+})
+export const literatureEditSchema = literatureMetadataSchema.extend({
+  fullText: z.string().trim().min(1).max(2_000_000).optional()
+})
+export const literatureCandidateSchema = literatureMetadataSchema.extend({
+  key: z.string().min(1).max(304),
+  fullTextId: z.string().regex(/^PMC\d{1,15}$/).optional()
+})
+
+export const literatureFormats = ['pdf', 'xml', 'txt'] as const
+export type LiteratureFormat = typeof literatureFormats[number]
+export type LiteratureMetadata = z.infer<typeof literatureMetadataSchema>
+export type LiteratureEdit = z.infer<typeof literatureEditSchema>
+export type LiteratureCandidate = z.infer<typeof literatureCandidateSchema>
+export type LiteratureAttachment = {
+  id: string
+  name: string
+  format: LiteratureFormat
+}
+export type LiteratureRecord = LiteratureMetadata & {
+  id: string
+  addedAt: number
+  attachments: LiteratureAttachment[]
+}
+export type LiteratureCollection = {
+  records: LiteratureRecord[]
+  saved: number
+  downloadFailed: number
+}
+export type LiteratureImport = {
+  records: LiteratureRecord[]
+  added: number
+  updated: number
+  unrecognized: number
+  failed: number
+}
+export type LiteraturePreview = { text: string; format: 'xml' | 'txt'; truncated: boolean }

@@ -1,3 +1,4 @@
+import type { LiteratureResearchStatus } from './literature'
 import type { EngineeringPlan, EngineeringScope, MetabolicTarget } from './engineering'
 
 /**
@@ -209,6 +210,7 @@ export interface Campaign {
   /** Scientist-supplied reference conditions; optional for existing campaigns. */
   labContext?: LabContext
   engineering?: EngineeringPlan
+  literatureResearchByPathway?: Record<string, LiteratureResearchStatus>
 
   /** Constraints the agents must honour. */
   constraints: {

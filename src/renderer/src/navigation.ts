@@ -17,7 +17,7 @@ export const navigation: { label: MessageKey; items: Destination[] }[] = [
     items: [
       { key: 'dashboard', label: 'common.researchWorkbench', icon: IconDashboard },
       { key: 'campaigns', label: 'common.researchProjects', icon: IconCampaigns },
-      { key: 'citation-review', label: 'citationReview.title', icon: IconOverview }
+      { key: 'literature', label: 'literature.title', icon: IconOverview }
     ]
   },
   {
@@ -25,6 +25,7 @@ export const navigation: { label: MessageKey; items: Destination[] }[] = [
     items: [
       { key: 'hosts', label: 'common.hostSelection', icon: IconBeaker },
       { key: 'pathways', label: 'common.synthesisPathways', icon: IconGraph },
+      { key: 'literature-research', label: 'literature.step', icon: IconOverview },
       { key: 'designs', label: 'common.candidateDesigns', icon: IconTarget },
       { key: 'experiments', label: 'common.experimentsResults', icon: IconExperiment },
       { key: 'overview', label: 'common.engineeringRoadmap', icon: IconOverview },

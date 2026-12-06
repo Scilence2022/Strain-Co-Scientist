@@ -19,7 +19,7 @@ const crossrefWork = z.object({ message: z.object({
   type: z.string().optional()
 }) })
 
-async function lookupCitation(doi: string): Promise<CitationSource | 'not-found' | 'lookup-failed'> {
+export async function lookupCitation(doi: string): Promise<CitationSource | 'not-found' | 'lookup-failed'> {
   try {
     const response = await fetch(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, {
       redirect: 'error', signal: AbortSignal.timeout(12_000), headers: { Accept: 'application/json' }

@@ -13,11 +13,13 @@ export const citationReviewersSchema = z.array(z.object({
   weight: z.number().finite().min(0.1).max(100)
 })).max(CITATION_REVIEWER_LIMIT)
 
+export const doiSchema = z.string().trim().max(300)
+  .transform((doi) => doi.replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i, ''))
+  .pipe(z.string().regex(/^10\.\d{4,9}\/\S+$/i))
+
 export const citationReviewInputSchema = z.object({
   citation: z.object({
-    doi: z.string().trim().max(300)
-      .transform((doi) => doi.replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i, ''))
-      .pipe(z.string().regex(/^10\.\d{4,9}\/\S+$/i)),
+    doi: doiSchema,
     title: z.string().trim().min(1).max(1000),
     firstAuthor: z.string().trim().min(1).max(300).optional(),
     year: z.number().int().min(1000).max(9999).optional()

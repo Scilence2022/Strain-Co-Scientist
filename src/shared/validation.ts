@@ -3,6 +3,7 @@ import { CRITERIA_KEYS, OBJECTIVE_LABELS, INTERVENTION_LABELS, RESULT_OUTCOME_LA
 import type { IpcApiChannel } from './ipc'
 import { PROVIDER_IDS } from './providers'
 import { citationReviewInputSchema } from './citationReview'
+import { literatureCandidateSchema, literatureEditSchema, literatureQuerySchema, literatureResearchStatusSchema } from './literature'
 import { COFACTORS, MAX_PATHWAY_REACTIONS, METABOLIC_TARGET_CATEGORIES, PATHWAY_EVIDENCE, YIELD_KINDS } from './engineering'
 
 const text = z.string().max(100_000)
@@ -140,6 +141,16 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   pingLlm: z.union([z.tuple([]), z.tuple([providerModelProbe])]),
   listProviderModels: z.union([z.tuple([provider]), z.tuple([provider, providerCredentialsSchema])]),
   runCitationReview: z.tuple([citationReviewInputSchema]),
+  setLiteratureResearchStatus: z.tuple([id, id, literatureResearchStatusSchema]),
+  listLiterature: z.tuple([id]),
+  searchLiterature: z.tuple([id, literatureQuerySchema]),
+  collectLiterature: z.tuple([id, literatureQuerySchema]),
+  addLiteratureCandidate: z.tuple([id, literatureCandidateSchema]),
+  saveLiterature: z.tuple([id, literatureEditSchema, id.nullable()]),
+  importLiterature: z.tuple([id, id.nullable()]),
+  removeLiterature: z.tuple([id, id]),
+  openLiteratureFile: z.tuple([id, id, id]),
+  previewLiteratureFile: z.tuple([id, id, id]),
   listCampaigns: z.tuple([]), createCampaign: z.tuple([campaignInputSchema]), deleteCampaign: z.tuple([id]), getSnapshot: z.tuple([id]),
   updateTournamentConfig: z.tuple([id, tournamentConfigSchema]),
   suggestEngineeringOptions: z.tuple([id, z.enum(['hosts', 'pathways'])]),

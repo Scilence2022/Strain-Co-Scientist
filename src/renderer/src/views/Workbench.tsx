@@ -2,6 +2,7 @@ import { cultureModeLabel, hostLabel, predictionText } from '../i18n/display'
 import { useI18n } from '../i18n'
 import { useState } from 'react'
 import { currentBatch } from '@shared/resultNotebook'
+import { literatureResearch, shouldReviewLiterature } from '@shared/literature'
 import { LabReferenceEditor } from '../components/LabReferenceEditor'
 import { useStore } from '../store/useStore'
 import { compareDesigns } from '@shared/domain'
@@ -46,6 +47,7 @@ export function Workbench(): JSX.Element {
   const { campaign } = snapshot
   const host = effectiveHost(campaign)
   const pathway = engineeringScope(campaign)?.pathway
+  const literature = literatureResearch(campaign)
   const currentDesigns = snapshot.designs.filter((design) => inEngineeringScope(campaign, design))
   const currentIds = new Set(currentDesigns.map((design) => design.id))
   const results = snapshot.results.filter((result) => currentIds.has(result.designId))
@@ -63,17 +65,32 @@ export function Workbench(): JSX.Element {
   const targetFeedback = recorded.filter((r) => r.targetId).length
   const latest = snapshot.metaReviews.filter((meta) => meta.engineeringScopeId === engineeringScopeId(campaign)).at(-1)
   const lab = campaign.labContext
-  const next = host.preset === 'agnostic' && !candidates.length
-    ? { title: t('workbench.chooseAHostForThisGoal'), text: t('workbench.compareCandidateChassisOrSpecifyThe'), action: t('workbench.reviewHosts'), view: 'hosts' as const }
-    : !pathway && !candidates.length && campaign.status !== 'running'
-      ? { title: t('workbench.comparePathwaysInYourHost'), text: t('workbench.selectARouteToFocusThe'), action: t('workbench.reviewPathways'), view: 'pathways' as const }
-      : pendingCount
-        ? { title: t('workbench.shortlistedAwaitingResults', { count: pendingCount }), text: t('workbench.recordTheControlBatchConditionsAnd'), action: t('workbench.openExperiments'), view: 'experiments' as const }
-        : recorded.length
-          ? { title: t('workbench.useMeasuredResultsToRefineThe'), text: t('workbench.reviewSupportRefutationAndUnresolvedObservations'), action: t('workbench.reviewFeedback'), view: 'experiments' as const }
-          : candidates.length
-            ? { title: t('workbench.chooseTargetHypothesesToTest'), text: t('workbench.compareTheExpectedEffectReadoutAnd'), action: t('workbench.compareCandidateDesigns'), view: 'designs' as const }
-            : { title: campaign.status === 'running' ? t('workbench.targetAnalysisIsInProgress') : t('workbench.yourEngineeringPlanIsReady'), text: t('workbench.reviewTheExperimentalReferenceAndUse'), action: t('workbench.reviewThePlan'), view: 'pathways' as const }
+  const initialStep = () => {
+    switch (literature.status) {
+      case 'needs-host':
+        return { title: t('workbench.chooseAHostForThisGoal'), text: t('workbench.compareCandidateChassisOrSpecifyThe'), action: t('workbench.reviewHosts'), view: 'hosts' as const }
+      case 'needs-pathway':
+        return { title: t('workbench.comparePathwaysInYourHost'), text: t('workbench.selectARouteToFocusThe'), action: t('workbench.reviewPathways'), view: 'pathways' as const }
+      case 'pending':
+        return { title: t('literature.step'), text: t('literature.researchHelp'), action: t('literature.openResearchStep'), view: 'literature-research' as const }
+      default:
+        return { title: t('workbench.yourEngineeringPlanIsReady'), text: t('literature.continueHelp'), action: t('planning.openCandidateDesigns'), view: 'designs' as const }
+    }
+  }
+  const needsSelection = literature.status === 'needs-host' || (literature.status === 'needs-pathway' && campaign.status !== 'running')
+  const processedLiterature = literature.status === 'completed' || literature.status === 'deferred'
+  const readyForDesigns = processedLiterature && campaign.status !== 'running' && !pendingCount && !recorded.length
+  const planningFirst = shouldReviewLiterature(snapshot) ||
+    (!candidates.length && (needsSelection || campaign.status === 'draft' || readyForDesigns))
+  const next = planningFirst
+    ? initialStep()
+    : pendingCount
+      ? { title: t('workbench.shortlistedAwaitingResults', { count: pendingCount }), text: t('workbench.recordTheControlBatchConditionsAnd'), action: t('workbench.openExperiments'), view: 'experiments' as const }
+      : recorded.length
+        ? { title: t('workbench.useMeasuredResultsToRefineThe'), text: t('workbench.reviewSupportRefutationAndUnresolvedObservations'), action: t('workbench.reviewFeedback'), view: 'experiments' as const }
+        : candidates.length
+          ? { title: t('workbench.chooseTargetHypothesesToTest'), text: t('workbench.compareTheExpectedEffectReadoutAnd'), action: t('workbench.compareCandidateDesigns'), view: 'designs' as const }
+          : { title: campaign.status === 'running' ? t('workbench.targetAnalysisIsInProgress') : t('workbench.yourEngineeringPlanIsReady'), text: t('workbench.reviewTheExperimentalReferenceAndUse'), action: t('workbench.reviewThePlan'), view: 'pathways' as const }
   return (
     <div className="page workbench col gap-lg">
       <div className="page-heading">
@@ -92,6 +109,7 @@ export function Workbench(): JSX.Element {
         {([
           { label: t('common.hostSelection'), value: host.preset === 'agnostic' ? t('workbench.chooseAChassis') : hostLabel(t, host), view: 'hosts' },
           { label: t('common.synthesisPathways'), value: pathway?.title ?? t('workbench.compareCandidateRoutes'), view: 'pathways' },
+          { label: t('literature.step'), value: t(`literature.progress.${literature.status}`), view: 'literature-research' },
           { label: t('common.candidateDesigns'), value: t('workbench.targetsSummary', { designs: candidates.length, shortlisted: shortlist.length }), view: 'designs' },
           {
             label: t('workbench.targetFeedback'),

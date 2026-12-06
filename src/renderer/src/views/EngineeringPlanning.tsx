@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import type { HostContext } from '@shared/domain'
 import {
   availablePathways, effectiveHost, formatHost, hostKey, PATHWAY_EVIDENCE,
-  selectedHost, YIELD_KINDS,
+  selectedHost, selectedPathway, YIELD_KINDS,
   type EngineeringDecision, type PathwayDraft, type PlanningStage
 } from '@shared/engineering'
 import { HOST_PRESET_LIST } from '@shared/hosts'
@@ -31,7 +31,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
   const hostOption = selectedHost(campaign)
   const hosts = campaign.engineering?.hosts ?? []
   const pathways = availablePathways(campaign)
-  const pathwayId = campaign.engineering?.selectedPathwayId
+  const pathwayId = selectedPathway(campaign)?.id
   const requests = planningSuggestions[campaign.id]
   const otherStage = stage === 'hosts' ? 'pathways' : 'hosts'
   const activeStage = requests?.[stage]?.status === 'running' ? stage
@@ -70,8 +70,8 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
           <button className="btn" onClick={() => setView(stage === 'hosts' ? 'pathways' : 'hosts')}>
             {stage === 'hosts' ? t('planning.comparePathways') : t('planning.changeHost')}
           </button>
-          {stage === 'pathways' && pathwayId &&
-            <button className="btn btn-primary" onClick={() => setView('designs')}>{t('planning.openCandidateDesigns')}</button>}
+          {stage === 'pathways' && host.preset !== 'agnostic' && pathwayId &&
+            <button className="btn btn-primary" onClick={() => setView('literature-research')}>{t('literature.openResearchStep')}</button>}
         </div>
       </div>
 

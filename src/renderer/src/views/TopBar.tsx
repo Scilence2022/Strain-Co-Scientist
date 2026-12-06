@@ -6,6 +6,7 @@ import { ProjectPicker } from '../components/ProjectPicker'
 import { CampaignStatusPill } from '../components/ui'
 import { IconPause, IconPlay, IconStop } from '../components/Icons'
 import { getProvider } from '@shared/providers'
+import { shouldReviewLiterature } from '@shared/literature'
 
 export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): JSX.Element {
   const { t } = useI18n()
@@ -24,6 +25,12 @@ export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): J
   }
   const campaign = snapshot?.campaign
   const status = campaign?.status
+  const awaitingLiterature = snapshot && shouldReviewLiterature(snapshot)
+  const literatureAction = !['dashboard', 'pathways', 'literature-research'].includes(view) && (
+    <button className="btn btn-sm btn-primary" onClick={() => setView('literature-research')}>
+      {t('literature.openResearchStep')}
+    </button>
+  )
 
   const title = t(destinations.find((item) => item.key === view)?.label ?? 'common.settings')
 
@@ -75,12 +82,15 @@ export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): J
             </>
           ) : status === 'paused' ? (
             <>
-              <button
-                className="btn btn-sm btn-primary"
-                disabled={busy}
-                onClick={() => (hasApiKey ? void control(onResume) : setView('settings'))}
-              >
-                <IconPlay size={14} />{' '}{t('topBar.resume')}</button>
+              {awaitingLiterature ? literatureAction : (
+                <button
+                  className="btn btn-sm btn-primary"
+                  disabled={busy}
+                  onClick={() => (hasApiKey ? void control(onResume) : setView('settings'))}
+                >
+                  <IconPlay size={14} />{' '}{t('topBar.resume')}
+                </button>
+              )}
               <button
                 className="btn btn-sm btn-danger"
                 disabled={busy}
@@ -90,7 +100,7 @@ export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): J
                 <IconStop size={14} />
               </button>
             </>
-          ) : (
+          ) : awaitingLiterature ? literatureAction : (
             <button
               className="btn btn-sm btn-primary"
               disabled={busy}
