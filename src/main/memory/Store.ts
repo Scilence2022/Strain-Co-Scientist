@@ -33,7 +33,7 @@ import type {
   TaskRecord
 } from '@shared/domain'
 import { DEFAULT_SETTINGS, evidenceGradeFor } from '@shared/domain'
-import { settingsSchema } from '@shared/validation'
+import { modelPresetsSchema, settingsSchema } from '@shared/validation'
 
 const MAX_EVENTS = 2000
 
@@ -430,11 +430,14 @@ function migrateLlm(base: AppSettings['llm'], raw: Record<string, any>): AppSett
     if (ref) overrides[agent as keyof typeof overrides] = ref
   }
 
+  const presets = modelPresetsSchema.safeParse(raw.modelPresets)
+
   return {
     provider: legacyProvider,
     providers,
     tiers,
     overrides,
+    ...(presets.success ? { modelPresets: presets.data } : {}),
     temperature: raw.temperature ?? base.temperature,
     maxTokens: raw.maxTokens ?? base.maxTokens
   }

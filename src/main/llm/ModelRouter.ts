@@ -1,7 +1,4 @@
-import type { AgentRole, AppSettings, ModelRef } from '@shared/domain'
-
-/** Agents that use the quality-critical high tier; everything else uses fast. */
-const HIGH_TIER_AGENTS: AgentRole[] = ['generation', 'reflection', 'meta-review', 'supervisor']
+import { modelTierForAgent, type AgentRole, type AppSettings, type ModelRef } from '@shared/domain'
 
 /**
  * Resolves which model — and which provider serving it — a given agent should
@@ -14,7 +11,5 @@ export function resolveModelRef(agent: AgentRole, settings: AppSettings): ModelR
   const override = settings.llm.overrides[agent]
   if (override && override.model.trim()) return override
 
-  return HIGH_TIER_AGENTS.includes(agent)
-    ? settings.llm.tiers.highTier
-    : settings.llm.tiers.fastTier
+  return settings.llm.tiers[modelTierForAgent(agent)]
 }
