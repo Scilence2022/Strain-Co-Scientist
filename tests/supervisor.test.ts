@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { campaign, deferred, design } from './fixtures'
@@ -11,6 +11,10 @@ vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 import { Store } from '../src/main/memory/Store'
 import { Supervisor } from '../src/main/engine/Supervisor'
 import { EngineContext } from '../src/main/engine/context'
+import { KnowledgeEntries } from '../src/main/knowledge/KnowledgeEntries'
+import { KnowledgeRetrieval } from '../src/main/knowledge/KnowledgeRetrieval'
+import { LiteratureFullText } from '../src/main/reference/LiteratureFullText'
+import { LiteratureLibrary } from '../src/main/reference/LiteratureLibrary'
 
 const active: { store: Store; root: string }[] = []
 async function setup(complete: (request: LLMRequest) => Promise<LLMResponse>) {
@@ -21,8 +25,10 @@ async function setup(complete: (request: LLMRequest) => Promise<LLMResponse>) {
   c.status = 'running'
   c.researchPlan = { restatedGoal: c.goal, focusAreas: [], derivedConstraints: [], evaluationRubric: '', parsedAt: 1 }
   store.upsertCampaign(c)
-  const ctx = new EngineContext(store, { complete, ping: async () => '' }, { available: false } as never, { available: false } as never, structuredClone(DEFAULT_SETTINGS), vi.fn())
-  return { store, campaign: c, supervisor: new Supervisor(ctx, c.id) }
+  const entries = new KnowledgeEntries(store)
+  const knowledge = new KnowledgeRetrieval(store, entries, new LiteratureFullText(store), new LiteratureLibrary(store))
+  const ctx = new EngineContext(store, { complete, ping: async () => '' }, { available: false } as never, { available: false } as never, structuredClone(DEFAULT_SETTINGS), vi.fn(), undefined, knowledge)
+  return { store, campaign: c, entries, supervisor: new Supervisor(ctx, c.id) }
 }
 const response = (text: string): LLMResponse => ({ text, model: 'test', usage: { inputTokens: 1, outputTokens: 1 } })
 afterEach(async () => {
@@ -130,6 +136,63 @@ describe('supervisor orchestration', () => {
       expect(prompt).toContain('Named observation')
       expect(prompt).toContain('Matched batch')
     }
+  })
+
+  it('grounds generation, review and evolution prompts in the project knowledge relevant to them', async () => {
+    const complete = vi.fn(async (req: LLMRequest) => {
+      if (req.agent === 'generation') return response('[{"title":"Generated design"}]')
+      if (req.agent === 'evolution') return response('{"title":"Follow-up design"}')
+      return response('{"verdict":"pass","scores":{"safety":9}}')
+    })
+    const { supervisor, store, campaign: c, entries } = await setup(complete)
+    c.computeBudget.maxCycles = 1
+    await entries.save(c.id, {
+      statement: 'ldhA is essential for Test product formation', kind: 'constraint', status: 'active', scope: 'M9 minimal medium', sources: []
+    })
+    await entries.save(c.id, {
+      statement: 'Plasmid copy number is unstable', kind: 'constraint', status: 'active', sources: []
+    })
+    await entries.save(c.id, {
+      statement: 'The Test product assay is unreliable', kind: 'lesson', status: 'retired', refutation: 'Replaced by HPLC', sources: []
+    })
+    const d = design('targeted')
+    d.interventions = [{ type: 'knockout', targets: ['ldhA'], details: 'Delete ldhA' }]
+    store.upsertDesign(d)
+    store.addResult({ id: 'result1', campaignId: c.id, designId: d.id, createdAt: 2, outcome: 'refuted', status: 'recorded',
+      author: 'Scientist', observations: 'Growth defect', conditions: 'M9 batch' })
+    await supervisor.run()
+
+    const prompt = (agent: string) => complete.mock.calls.find(([req]) => req.agent === agent)![0].prompt
+    expect(prompt('reflection')).toContain('PROJECT KNOWLEDGE')
+    expect(prompt('reflection')).toContain('[constraint] ldhA is essential for Test product formation (scope: M9 minimal medium)')
+    expect(prompt('evolution')).toContain('[constraint] ldhA is essential for Test product formation')
+    for (const agent of ['reflection', 'evolution']) {
+      expect(prompt(agent)).not.toContain('Plasmid copy number')
+      expect(prompt(agent)).not.toContain('assay is unreliable')
+    }
+
+    const seeded = await setup(complete)
+    seeded.campaign.computeBudget.maxCycles = 1
+    await seeded.entries.save(seeded.campaign.id, {
+      statement: 'Test product overflows into acetate at high glucose', kind: 'finding', status: 'active', sources: []
+    })
+    await seeded.supervisor.run()
+    expect(prompt('generation')).toContain('[finding] Test product overflows into acetate at high glucose')
+  })
+
+  it('keeps researching when the knowledge entries cannot be read', async () => {
+    const complete = vi.fn(async (req: LLMRequest) => {
+      if (req.agent === 'generation') return response('[{"title":"Generated design"}]')
+      return response('{"verdict":"pass","scores":{"safety":9}}')
+    })
+    const { supervisor, store, campaign: c, entries } = await setup(complete)
+    c.computeBudget.maxCycles = 1
+    await entries.save(c.id, { statement: 'ldhA is essential', kind: 'constraint', status: 'active', sources: [] })
+    await writeFile(join(active.at(-1)!.root, 'campaigns', c.id, 'knowledge', 'entries.json'), '{not json')
+    store.upsertDesign(design('draft'))
+    await expect(supervisor.run()).resolves.toBe('completed')
+    expect(complete.mock.calls.find(([req]) => req.agent === 'reflection')![0].prompt).not.toContain('PROJECT KNOWLEDGE')
+    expect(store.getSnapshot(c.id)?.events.some(({ message }) => message.startsWith('Project knowledge could not be retrieved'))).toBe(true)
   })
 
 })

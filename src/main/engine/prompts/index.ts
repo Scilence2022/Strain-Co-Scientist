@@ -16,6 +16,7 @@ import {
 import { HOST_PRESETS } from '@shared/hosts'
 import { effectiveHost, engineeringScope, formatHost, hostKey, resultScopeLabel,
   METABOLIC_TARGET_CATEGORIES, METABOLIC_TARGET_LABELS, COFACTORS, PATHWAY_EVIDENCE_LABELS } from '@shared/engineering'
+import { hostDisplayName } from '@shared/hosts'
 import { labContextLines } from '@shared/workbench'
 
 /**
@@ -96,6 +97,26 @@ Desirable attributes / preferences:
 ${campaign.preferences || '(none specified)'}`
 }
 
+/**
+ * Queries for the project knowledge index, most specific first: each design
+ * target with the product, then titles and bare targets, then the product with
+ * its pathway and host. Every term of a query must match, so a recorded
+ * negative result about one gene is found even when the goal has many.
+ */
+export function knowledgeQueries(campaign: Campaign, targets: string[] = [], titles: string[] = []): string[] {
+  const host = effectiveHost(campaign)
+  const scope = [campaign.productTarget, engineeringScope(campaign)?.pathway?.title,
+    host.preset === 'agnostic' ? '' : hostDisplayName(host.preset, host.customName)]
+  return [...new Set([
+    ...targets.slice(0, 4).map((target) => [target, campaign.productTarget].join(' ')),
+    ...titles.slice(0, 2),
+    ...targets.slice(0, 4),
+    scope.filter(Boolean).join(' ')
+  ].map((query) => query.trim()).filter(Boolean))]
+}
+
+export const KNOWLEDGE_BLOCK = 'PROJECT KNOWLEDGE (what this project has already recorded: scientist-maintained conclusions and attached literature). Treat it as priors to build on or to challenge explicitly — never as measurements of the design at hand — and say so when a proposal contradicts a recorded result:'
+
 const DESIGN_JSON_SCHEMA = `Return STRICT JSON (no prose outside the JSON) shaped as:
 {
   "title": "short imperative title",
@@ -161,6 +182,7 @@ export function generationPrompt(
     metaFeedback?: string
     existingTitles?: string[]
     empiricalPriors?: string
+    knowledge?: string
   }
 ): string {
   const strategyInstructions: Record<GenerationStrategy, string> = {
@@ -173,6 +195,7 @@ export function generationPrompt(
   return `${goalContext(campaign)}
 
 ${strategyInstructions[strategy]}
+${opts.knowledge ? `\n${KNOWLEDGE_BLOCK}\n${opts.knowledge}\n` : ''}
 ${opts.literature ? `\nLITERATURE EVIDENCE:\n${opts.literature}\n` : ''}
 ${opts.metaFeedback ? `\nMETA-REVIEW FEEDBACK (apply selectively, do not overfit):\n${opts.metaFeedback}\n` : ''}
 ${opts.empiricalPriors ? `\nEMPIRICAL PRIORS FROM THIS CAMPAIGN'S WET-LAB RESULTS (compare controls and conditions before generalizing):\n${opts.empiricalPriors}\n` : ''}
@@ -195,7 +218,8 @@ export function reviewPrompt(
   type: ReviewType,
   literature?: string,
   geneEvidence?: string,
-  results?: ExperimentalResult[]
+  results?: ExperimentalResult[],
+  knowledge?: string
 ): string {
   const modeInstructions: Record<ReviewType, string> = {
     initial: `INITIAL REVIEW (no external tools). Quickly assess correctness, quality, novelty, and a preliminary safety check. Aim to discard flawed, trivial, or unsafe designs. Be decisive.`,
@@ -212,6 +236,7 @@ export function reviewPrompt(
 
 DESIGN UNDER REVIEW:
 ${designToText(design, results)}
+${knowledge ? `\n${KNOWLEDGE_BLOCK}\n${knowledge}\n` : ''}
 ${literature ? `\nLITERATURE EVIDENCE:\n${literature}\n` : ''}
 ${geneEvidence ? `\nGENOMIC EVIDENCE (CodeXomics):\n${geneEvidence}\n` : ''}
 
@@ -304,6 +329,7 @@ export function evolutionPrompt(
     metaFeedback?: string
     empiricalPriors?: string
     parentResults?: ExperimentalResult[]
+    knowledge?: string
   }
 ): string {
   const strategyInstructions: Record<EvolutionStrategy, string> = {
@@ -320,6 +346,7 @@ export function evolutionPrompt(
 
 You are the Evolution agent. ${EVOLUTION_STRATEGY_LABELS[strategy]}: ${strategyInstructions[strategy]}
 Produce a distinct design. Reassess the target hypotheses, their expected effects, and the readouts and limitations for the revised interventions.
+${opts.knowledge ? `\n${KNOWLEDGE_BLOCK}\n${opts.knowledge}\n` : ''}
 ${opts.literature ? `\nLITERATURE EVIDENCE:\n${opts.literature}\n` : ''}
 ${opts.metaFeedback ? `\nMETA-REVIEW FEEDBACK:\n${opts.metaFeedback}\n` : ''}
 ${opts.empiricalPriors ? `\nEMPIRICAL PRIORS FROM WET-LAB RESULTS (compare controls and conditions before generalizing):\n${opts.empiricalPriors}\n` : ''}
