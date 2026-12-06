@@ -1,6 +1,6 @@
-import type { AppSettings, LLMProvider } from '@shared/domain'
+import type { AppSettings, LLMProvider, ModelRef } from '@shared/domain'
 import { getProvider } from '@shared/providers'
-import type { ClientConfig, LLMClient, LLMRequest, LLMResponse } from './types'
+import type { ClientConfig, LLMClient, LLMRequest, LLMResponse, ModelRequest } from './types'
 import { AnthropicClient } from './AnthropicClient'
 import { OpenAICompatibleClient } from './OpenAICompatibleClient'
 import { resolveModelRef } from './ModelRouter'
@@ -24,7 +24,7 @@ export function clientConfig(settings: AppSettings, provider: LLMProvider): Clie
 }
 
 /** Build the concrete client for a provider account. */
-function buildClient(settings: AppSettings, provider: LLMProvider): LLMClient {
+function buildClient(settings: AppSettings, provider: LLMProvider) {
   const cfg = clientConfig(settings, provider)
   return provider === 'anthropic' ? new AnthropicClient(cfg) : new OpenAICompatibleClient(cfg)
 }
@@ -40,13 +40,13 @@ function buildClient(settings: AppSettings, provider: LLMProvider): LLMClient {
  */
 export class LlmRouter implements LLMClient {
   private settings: AppSettings
-  private cache = new Map<LLMProvider, LLMClient>()
+  private cache = new Map<LLMProvider, ReturnType<typeof buildClient>>()
 
   constructor(settings: AppSettings) {
     this.settings = settings
   }
 
-  private clientFor(provider: LLMProvider): LLMClient {
+  private clientFor(provider: LLMProvider) {
     const account = this.settings.llm.providers[provider]
     const definition = getProvider(provider)
     if (!account?.enabled) throw new Error(`${definition?.label ?? provider} is disabled. Enable it in Settings.`)
@@ -60,7 +60,10 @@ export class LlmRouter implements LLMClient {
   }
 
   async complete(req: LLMRequest): Promise<LLMResponse> {
-    const ref = resolveModelRef(req.agent, this.settings)
+    return this.completeWithModel(resolveModelRef(req.agent, this.settings), req)
+  }
+
+  async completeWithModel(ref: ModelRef, req: Omit<ModelRequest, 'model'>): Promise<LLMResponse> {
     return this.clientFor(ref.provider).complete({ ...req, model: ref.model })
   }
 

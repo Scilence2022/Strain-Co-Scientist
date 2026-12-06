@@ -167,6 +167,12 @@ activate, or select the tier default. **Model defaults** controls the high and
 fast tiers and shared request parameters. **Save changes** applies the settings.
 Connection tests and model discovery work with the draft.
 
+Open **Workspace → Citation review** to check a DOI and citation against its
+Crossref record. Add up to eight review workers and select a provider, model,
+and weight for each one. Results show the source metadata, the weighted votes
+for each field, and individual worker judgments for human review. Only
+bibliographic fields are shared with the selected model providers.
+
 For **Zhongkeyu (中科云)**, use a token from its dashboard. The preset uses
 `https://zhongkeyu.com/v1`. Select a chat model ID available to your token.
 See the [Zhongkeyu API documentation](https://zhongkeyu.com/docs).

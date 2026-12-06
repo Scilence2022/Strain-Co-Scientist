@@ -1482,6 +1482,15 @@ input, select, textarea { font-size: 14px; }
 /* ---------- Settings ---------- */
 .page.settings-page { max-width: 1220px; }
 .settings-page .tabs { flex-wrap: wrap; }
+.citation-review-form { min-width: 0; padding: 0; margin: 0; border: 0; }
+.citation-review-weight { max-width: 86px; }
+.citation-review-results .table th[scope='row'] {
+  position: static;
+  color: var(--text);
+  font-size: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+}
 .research-models, .model-defaults { container-type: inline-size; }
 .research-models p, .model-defaults p { margin: 0; }
 .research-model-workspace {

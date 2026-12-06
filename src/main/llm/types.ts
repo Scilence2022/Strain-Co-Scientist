@@ -2,12 +2,10 @@ import type { AgentRole, LLMProvider } from '@shared/domain'
 
 export type Effort = 'low' | 'medium' | 'high' | 'max'
 
-export interface LLMRequest {
+export interface ModelRequest {
   system: string
   /** The user turn. */
   prompt: string
-  /** Which agent is calling — used by the router to pick a model. */
-  agent: AgentRole
   /**
    * Resolved model id to call. Set by the router from the agent's tier/override
    * ModelRef; a client falls back to its config default if absent.
@@ -19,8 +17,13 @@ export interface LLMRequest {
   think?: boolean
   /** Upper bound on output tokens. */
   maxTokens?: number
-  /** Cancels a campaign's in-flight network request. */
+  /** Cancels the in-flight network request. */
   signal?: AbortSignal
+}
+
+export interface LLMRequest extends ModelRequest {
+  /** The campaign agent whose settings select the model. */
+  agent: AgentRole
 }
 
 /**

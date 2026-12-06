@@ -11,6 +11,7 @@ const api: PreloadBridge = {
   testMcp: (...args) => ipcRenderer.invoke('testMcp', ...args),
   pingLlm: (...args) => ipcRenderer.invoke('pingLlm', ...args),
   listProviderModels: (...args) => ipcRenderer.invoke('listProviderModels', ...args),
+  runCitationReview: (input) => ipcRenderer.invoke('runCitationReview', input),
 
   regenerateOverview: (id) => ipcRenderer.invoke('regenerateOverview', id),
 
