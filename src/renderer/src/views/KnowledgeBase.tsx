@@ -32,7 +32,7 @@ export function KnowledgeBase(): JSX.Element {
 function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Element {
   const { t, date } = useI18n()
   const openSource = useStore((state) => state.openKnowledgeSource)
-  const { campaign, designs, results, metaReviews } = snapshot
+  const { campaign, designs, results, reviews, metaReviews } = snapshot
   const [literature, setLiterature] = useState<LiteratureRecord[] | null>(null)
   const [literatureFailed, setLiteratureFailed] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -50,8 +50,8 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
   }, [campaign.id, retry])
 
   const search = useMemo(() => createKnowledgeSearch(knowledgeEntries(
-    { campaign, designs, results, metaReviews }, literature ?? [], t
-  )), [campaign, designs, results, metaReviews, literature, t])
+    { campaign, designs, results, reviews, metaReviews }, literature ?? [], t
+  )), [campaign, designs, results, reviews, metaReviews, literature, t])
   const matches = useMemo(() => search(query, kind), [search, query, kind])
 
   return (
@@ -97,6 +97,11 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
                     {entry.title}
                   </button>
                   {entry.details && <div className="muted">{entry.details}</div>}
+                  {entry.excerpt && <p className="knowledge-excerpt">
+                    {entry.excerpt.parts.map((part, index) => part.match
+                      ? <mark key={index}>{part.text}</mark>
+                      : part.text)}
+                  </p>}
                 </div>
                 <div className="row gap-sm wrap">
                   {entry.kind === 'design' && <>

@@ -66,7 +66,7 @@ export const zhCN = {
   'knowledge.title': '知识库',
   'knowledge.selectProject': '请选择一个研究项目，查看该项目的知识库。',
   'knowledge.search': '搜索项目记录',
-  'knowledge.searchPlaceholder': '标题、作者、DOI、批次名称或记录 ID',
+  'knowledge.searchPlaceholder': '标题、作者、DOI、记录 ID，或记录正文中的词句',
   'knowledge.recordType': '资料类型',
   'knowledge.allTypes': '全部类型',
   'knowledge.literature': '文献',
