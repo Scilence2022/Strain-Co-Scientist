@@ -12,6 +12,8 @@ const integer = (min: number, max: number) => finite.int().min(min).max(max)
 const strings = z.array(text).max(10_000)
 const provider = z.enum(PROVIDER_IDS as [string, ...string[]])
 const model = z.object({ provider, model: required })
+const agentRole = z.enum(Object.keys(AGENT_LABELS) as [string, ...string[]])
+export const modelPresetsSchema = z.record(agentRole, z.array(model).max(10_000))
 const scores = z.object(Object.fromEntries(CRITERIA_KEYS.map((key) => [key, finite.min(0).max(10).optional()])))
 const weights = z.object(Object.fromEntries(CRITERIA_KEYS.map((key) => [key, finite.min(0).max(10)])))
   .refine((value) => Object.values(value).some((weight) => weight > 0), 'At least one criterion weight must be positive')
@@ -42,7 +44,8 @@ export const settingsSchema = z.object({
     provider,
     providers: z.record(provider, z.object({ enabled: z.boolean(), apiKey: text, baseUrl: optionalUrl, fetchedModels: strings.optional(), selectedModels: strings.optional() })),
     tiers: z.object({ highTier: model, fastTier: model }),
-    overrides: z.record(z.enum(Object.keys(AGENT_LABELS) as [string, ...string[]]), model),
+    overrides: z.record(agentRole, model),
+    modelPresets: modelPresetsSchema.optional(),
     temperature: finite.min(0).max(2),
     maxTokens: integer(0, 1_000_000)
   }),

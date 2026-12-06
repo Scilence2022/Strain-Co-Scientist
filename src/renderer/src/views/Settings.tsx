@@ -1,64 +1,28 @@
 import { isLocale, LOCALES, useI18n, type MessageKey } from '../i18n'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useStore } from '../store/useStore'
 import { IconCheck, IconRefresh } from '../components/Icons'
+import { ModelDefaultsTab, ResearchStepsTab } from './ModelSettings'
 import { ProviderSettings, type ModelDiscovery } from './ProviderSettings'
-import {
-  type AgentRole,
-  type AppSettings,
-  type LLMProvider,
-  type ModelRef,
-  type ProviderAccountConfig,
-  type UiTheme
-} from '@shared/domain'
-import { modelCapabilities } from '@shared/models'
+import type { AgentRole, AppSettings, LLMProvider, ProviderAccountConfig, UiTheme } from '@shared/domain'
 import type { LlmPingResult, McpTestResult, McpTool, ProviderCredentials, ProviderModelProbe } from '@shared/ipc'
-import {
-  PROVIDERS,
-  PROVIDERS_ORDERED,
-  defaultFastTierModel,
-  defaultHighTierModel,
-  defaultSelectedModels,
-  effectiveModelIds,
-  getProvider,
-  modelLabelFor,
-  resolveBaseUrl,
-  type ProviderDefinition
-} from '@shared/providers'
-
-const OVERRIDABLE: AgentRole[] = ['generation', 'reflection', 'ranking', 'proximity', 'evolution', 'meta-review']
+import { defaultSelectedModels, getProvider, resolveBaseUrl } from '@shared/providers'
 
 const THEME_OPTIONS: { value: UiTheme; label: MessageKey }[] = [
   { value: 'dark', label: 'settings.dark' },
   { value: 'light', label: 'settings.light' }
 ]
 
-type TabKey = 'providers' | 'models' | 'appearance' | 'engine' | 'grounding'
+type TabKey = 'steps' | 'providers' | 'models' | 'appearance' | 'engine' | 'grounding'
 
 const TABS: { key: TabKey; label: MessageKey }[] = [
+  { key: 'steps', label: 'settings.researchSteps' },
+  { key: 'models', label: 'settings.modelDefaults' },
   { key: 'providers', label: 'common.providers' },
-  { key: 'models', label: 'common.modelSelection' },
   { key: 'appearance', label: 'settings.appearance' },
   { key: 'engine', label: 'settings.engine' },
   { key: 'grounding', label: 'settings.mcpServers' }
 ]
-
-/** Human-readable token count, e.g. 128000 → "128K", 1000000 → "1M". */
-function fmtTokens(n: number): string {
-  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M`
-  if (n >= 1_000) return `${Math.round(n / 1_000)}K`
-  return String(n)
-}
-
-function ModelLimitsHint({ model }: { model: string }): JSX.Element {
-  const { t } = useI18n()
-  const caps = modelCapabilities(model)
-  return (
-    <span className="hint">
-      {t('settings.detectedModelLimits', { context: fmtTokens(caps.contextWindow), output: fmtTokens(caps.maxOutput) })}
-    </span>
-  )
-}
 
 function credentials(account?: ProviderAccountConfig): ProviderCredentials {
   return { apiKey: account?.apiKey.trim() ?? '', baseUrl: account?.baseUrl?.trim() || undefined }
@@ -71,7 +35,8 @@ export function Settings(): JSX.Element {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState<string>()
-  const [tab, setTab] = useState<TabKey>('providers')
+  const [tab, setTab] = useState<TabKey>('steps')
+  const [step, setStep] = useState<AgentRole>('generation')
   const [providerId, setProviderId] = useState<LLMProvider>(settings?.llm.tiers.fastTier.provider ?? 'anthropic')
   const [tests, setTests] = useState<Record<string, McpTestResult | 'loading'>>({})
   const [llmTest, setLlmTest] = useState<{ probe: ProviderModelProbe; result: LlmPingResult | 'loading' }>()
@@ -184,6 +149,11 @@ export function Settings(): JSX.Element {
     })
   }
 
+  const switchTab = (next: TabKey) => {
+    setTab(next)
+    document.getElementById(`settings-tab-${next}`)?.focus()
+  }
+
   return (
     <div className="page settings-page col gap-lg">
       <div className="row wrap gap-sm">
@@ -199,274 +169,47 @@ export function Settings(): JSX.Element {
 
       {saveError && <p className="form-error" role="alert">{saveError}</p>}
 
-      <div className="tabs" role="tablist" aria-label={t('settings.settingsSections')}>
+      <div className="tabs" role="tablist" aria-label={t('settings.settingsSections')} onKeyDown={(event) => {
+        const index = TABS.findIndex(({ key }) => key === tab)
+        const offsets = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: TABS.length - 1 }
+        const nextIndex = offsets[event.key as keyof typeof offsets]
+        if (nextIndex === undefined) return
+        event.preventDefault()
+        switchTab(TABS[(nextIndex + TABS.length) % TABS.length].key)
+      }}>
         {TABS.map(({ key, label }) => (
-          <button key={key} role="tab" aria-selected={tab === key}
+          <button key={key} type="button" id={`settings-tab-${key}`} role="tab" aria-selected={tab === key}
+            aria-controls={`settings-panel-${key}`} tabIndex={tab === key ? 0 : -1}
             className={`tab${tab === key ? ' active' : ''}`} onClick={() => setTab(key)}>
             {t(label)}
           </button>
         ))}
       </div>
 
-      {tab === 'providers' && (
-        <ProviderSettings llm={draft.llm} activeId={providerId} onSelect={setProviderId} discovery={modelFetch}
-          onConnection={changeConnection}
-          onToggle={(id, enabled) => mutateAccount(id, (account) => { account.enabled = enabled })}
-          onRefresh={refreshModels}
-          onShortlist={(id, models) => mutateAccount(id, (account) => { account.selectedModels = models })}
-          onAssign={(provider, model, tier) => patch((d) => { d.llm.tiers[tier] = { provider, model } })}
-          onOpenModels={() => setTab('models')} />
-      )}
-      {tab === 'models' && (
-        <ModelsTab draft={draft} patch={patch} llmTest={testResult} onTest={testLlm} />
-      )}
-      {tab === 'appearance' && <AppearanceTab draft={draft} patch={patch} />}
-      {tab === 'engine' && <EngineTab draft={draft} patch={patch} />}
-      {tab === 'grounding' && <GroundingTab draft={draft} patch={patch} tests={tests} onTestMcp={testMcp} />}
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Model Selection tab — assign tier defaults & per-agent overrides
-// ---------------------------------------------------------------------------
-
-function ModelsTab({
-  draft,
-  patch,
-  llmTest,
-  onTest
-}: {
-  draft: AppSettings
-  patch: (fn: (d: AppSettings) => void) => void
-  llmTest: LlmPingResult | 'loading' | null
-  onTest: () => void
-}): JSX.Element {
-  const { t } = useI18n()
-  // Providers offered in the selectors: all enabled ones, plus any already
-  // referenced by a tier/override (so an existing selection never disappears).
-  const selectable = useMemo<ProviderDefinition[]>(() => {
-    const ids = new Set<LLMProvider>()
-    for (const p of PROVIDERS) if (draft.llm.providers[p.id]?.enabled) ids.add(p.id)
-    ids.add(draft.llm.tiers.highTier.provider)
-    ids.add(draft.llm.tiers.fastTier.provider)
-    for (const a of OVERRIDABLE) {
-      const r = draft.llm.overrides[a]
-      if (r) ids.add(r.provider)
-    }
-    return PROVIDERS_ORDERED.filter((p) => ids.has(p.id))
-  }, [draft])
-
-  const noneEnabled = !PROVIDERS.some((p) => draft.llm.providers[p.id]?.enabled)
-
-  return (
-    <div className="col gap-lg">
-      <div className="card pad-lg">
-        <div className="row" style={{ marginBottom: 14 }}>
-          <div className="card-title">{t('settings.tierModels')}</div>
-          <span className="spacer" />
-          <button className="btn btn-sm" onClick={onTest} disabled={llmTest === 'loading' ||
-            !draft.llm.providers[draft.llm.tiers.fastTier.provider]?.enabled || !draft.llm.tiers.fastTier.model.trim()}>
-            <IconRefresh size={13} /> {llmTest === 'loading' ? t('settings.testing') : t('settings.testFastTierModel')}
-          </button>
-        </div>
-        {noneEnabled && (
-          <div className="badge warn" style={{ display: 'inline-flex', marginBottom: 14 }}>{t('settings.noProvidersEnabledEnableOneOn')}</div>
-        )}
-        {llmTest && llmTest !== 'loading' && (
-          <div className={`badge ${llmTest.ok ? 'ok' : 'err'}`} style={{ marginBottom: 14, display: 'inline-flex' }}>
-            {llmTest.ok
-              ? t('settings.connected', { reply: llmTest.message, timing: llmTest.model ? ` · ${llmTest.model}` : '' })
-              : t('settings.failed', { error: llmTest.message })}
-          </div>
-        )}
-
-        <div className="grid grid-2">
-          <ModelRefField
-            label={t('settings.highTierModelGenerationReflectionMeta')}
-            value={draft.llm.tiers.highTier}
-            selectable={selectable}
-            accounts={draft.llm.providers}
-            defaultTier="high"
-            onChange={(ref) => patch((d) => (d.llm.tiers.highTier = ref))}
-          />
-          <ModelRefField
-            label={t('settings.fastTierModelRankingProximityEvolution')}
-            value={draft.llm.tiers.fastTier}
-            selectable={selectable}
-            accounts={draft.llm.providers}
-            defaultTier="fast"
-            onChange={(ref) => patch((d) => (d.llm.tiers.fastTier = ref))}
-          />
-        </div>
-
-        <div className="grid grid-2">
-          <div className="field">
-            <label>{t('settings.maxOutputTokens')}</label>
-            <label className="checkbox-row" style={{ marginBottom: draft.llm.maxTokens > 0 ? 8 : 0 }}>
-              <input
-                type="checkbox"
-                checked={draft.llm.maxTokens <= 0}
-                onChange={(e) => patch((d) => (d.llm.maxTokens = e.target.checked ? 0 : 8192))}
-              />{t('settings.autoUseEachModelSDetected')}</label>
-            {draft.llm.maxTokens > 0 && (
-              <input
-                type="number"
-                min={512}
-                max={384000}
-                value={draft.llm.maxTokens}
-                onChange={(e) => patch((d) => (d.llm.maxTokens = +e.target.value))}
-              />
+      {TABS.map(({ key }) => (
+        <div key={key} id={`settings-panel-${key}`} role="tabpanel" aria-labelledby={`settings-tab-${key}`} hidden={tab !== key}>
+          {tab === key && <>
+            {tab === 'providers' && (
+              <ProviderSettings llm={draft.llm} activeId={providerId} onSelect={setProviderId} discovery={modelFetch}
+                onConnection={changeConnection}
+                onToggle={(id, enabled) => mutateAccount(id, (account) => { account.enabled = enabled })}
+                onRefresh={refreshModels}
+                onShortlist={(id, models) => mutateAccount(id, (account) => { account.selectedModels = models })}
+                onAssign={(provider, model, tier) => patch((d) => { d.llm.tiers[tier] = { provider, model } })}
+                onOpenSteps={() => switchTab('steps')} />
             )}
-            <span className="hint">
-              {draft.llm.maxTokens > 0
-                ? t('settings.capsTheOutputBudgetWhenAn')
-                : t('settings.eachRequestUsesTheModelS')}
-            </span>
-          </div>
-          <div className="field">
-            <label>{t('settings.temperatureOpenaiCompatibleOnly')}</label>
-            <input
-              type="number"
-              min={0}
-              max={2}
-              step={0.1}
-              value={draft.llm.temperature}
-              onChange={(e) => patch((d) => (d.llm.temperature = +e.target.value))}
-            />
-            <span className="hint">{t('settings.honouredByOpenaiCompatibleProvidersIgnored')}</span>
-          </div>
+            {tab === 'steps' && (
+              <ResearchStepsTab draft={draft} patch={patch} step={step} onSelectStep={setStep} onOpenProviders={() => switchTab('providers')} />
+            )}
+            {tab === 'models' && (
+              <ModelDefaultsTab draft={draft} patch={patch} llmTest={testResult} onTest={testLlm} />
+            )}
+            {tab === 'appearance' && <AppearanceTab draft={draft} patch={patch} />}
+            {tab === 'engine' && <EngineTab draft={draft} patch={patch} />}
+            {tab === 'grounding' && <GroundingTab draft={draft} patch={patch} tests={tests} onTestMcp={testMcp} />}
+          </>}
         </div>
-      </div>
-
-      <div className="card pad-lg">
-        <div className="card-title" style={{ marginBottom: 6 }}>{t('settings.perAgentModelOverrides')}</div>
-        <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0, marginBottom: 14 }}>{t('settings.optionallyRouteAnIndividualAgentTo')}</p>
-        <div className="grid grid-2">
-          {OVERRIDABLE.map((a) => {
-            const ref = draft.llm.overrides[a]
-            return (
-              <ModelRefField
-                key={a}
-                label={t(`agent.${a}`)}
-                value={ref ?? { provider: draft.llm.tiers.highTier.provider, model: '' }}
-                selectable={selectable}
-                accounts={draft.llm.providers}
-                defaultTier="high"
-                placeholder={t('settings.useTierDefault')}
-                onChange={(next) =>
-                  patch((d) => {
-                    if (next.model.trim()) d.llm.overrides[a] = next
-                    else delete d.llm.overrides[a]
-                  })
-                }
-                onClear={ref ? () => patch((d) => delete d.llm.overrides[a]) : undefined}
-              />
-            )
-          })}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function ModelRefField({
-  label,
-  value,
-  selectable,
-  accounts,
-  defaultTier,
-  placeholder,
-  onChange,
-  onClear
-}: {
-  label: string
-  value: ModelRef
-  selectable: ProviderDefinition[]
-  accounts: AppSettings['llm']['providers']
-  defaultTier: 'high' | 'fast'
-  placeholder?: string
-  onChange: (ref: ModelRef) => void
-  onClear?: () => void
-}): JSX.Element {
-  const { t } = useI18n()
-  const isOverride = placeholder !== undefined
-  // For overrides with no committed model, the provider is held locally so the
-  // dropdown doesn't snap back to the tier default before a model is picked.
-  const [prov, setProv] = useState<LLMProvider>(value.provider)
-  const [custom, setCustom] = useState(false)
-  useEffect(() => {
-    if (value.model) setProv(value.provider)
-  }, [value.provider, value.model])
-
-  const activeProvider = value.model ? value.provider : prov
-  const activeDef = getProvider(activeProvider)
-  const ids = effectiveModelIds(activeDef, accounts[activeProvider])
-  const curModel = value.provider === activeProvider ? value.model : ''
-  // Keep a committed-but-unlisted model (e.g. a custom id) visible in the list.
-  const listedIds = curModel && !ids.includes(curModel) ? [curModel, ...ids] : ids
-  const allowCustom = activeDef?.customModels ?? true
-
-  const changeProvider = (id: LLMProvider) => {
-    setCustom(false)
-    setProv(id)
-    const def = getProvider(id)
-    if (isOverride) {
-      onChange({ provider: id, model: '' })
-      return
-    }
-    const next = effectiveModelIds(def, accounts[id])
-    const preferred = def ? (defaultTier === 'high' ? defaultHighTierModel(def) : defaultFastTierModel(def)) : ''
-    const model = next.includes(preferred) ? preferred : next[0] ?? ''
-    if (!model && def?.customModels) setCustom(true)
-    onChange({ provider: id, model })
-  }
-
-  const changeModel = (v: string) => {
-    if (v === '__custom__') {
-      setCustom(true)
-      return
-    }
-    setCustom(false)
-    onChange({ provider: activeProvider, model: v })
-  }
-
-  return (
-    <div className="field">
-      <label>{label}</label>
-      <div className="row" style={{ gap: 6 }}>
-        <select value={activeProvider} onChange={(e) => changeProvider(e.target.value as LLMProvider)} style={{ flex: '0 0 36%' }}>
-          {selectable.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-        <select value={custom ? '__custom__' : curModel} onChange={(e) => changeModel(e.target.value)} style={{ flex: 1 }}>
-          {isOverride && <option value="">{placeholder ?? t('settings.useTierDefault')}</option>}
-          {listedIds.length === 0 && !isOverride && (
-            <option value="" disabled>{t('settings.noModelsRefreshOnProvidersTab')}</option>
-          )}
-          {listedIds.map((id) => (
-            <option key={id} value={id}>
-              {modelLabelFor(activeDef, id)}
-            </option>
-          ))}
-          {allowCustom && <option value="__custom__">{t('settings.customModelId')}</option>}
-        </select>
-        {onClear && (
-          <button type="button" className="btn btn-sm" title={t('settings.clearOverrideUseTierDefault')} onClick={onClear}>{t('settings.default')}</button>
-        )}
-      </div>
-      {custom && (
-        <input
-          value={curModel}
-          autoFocus
-          placeholder={t('settings.customModelIdEGGpt')}
-          onChange={(e) => onChange({ provider: activeProvider, model: e.target.value })}
-        />
-      )}
-      {curModel.trim() ? <ModelLimitsHint model={curModel} /> : null}
+      ))}
     </div>
   )
 }

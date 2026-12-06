@@ -432,7 +432,7 @@ export function defaultSelectedModels(provider: ProviderDefinition | undefined, 
 }
 
 /**
- * Models offered on the Model Selection tab for a provider:
+ * Models offered in the settings model pickers for a provider:
  *   - the curated subset chosen on the Providers tab, when present;
  *   - otherwise the full discovered list;
  *   - otherwise the catalogue preset ids (provider never refreshed).

@@ -777,12 +777,18 @@ export interface ModelTierConfig {
   fastTier: ModelRef
 }
 
+const HIGH_TIER_AGENTS: ReadonlySet<AgentRole> = new Set(['generation', 'reflection', 'meta-review', 'supervisor'])
+
+export function modelTierForAgent(agent: AgentRole): keyof ModelTierConfig {
+  return HIGH_TIER_AGENTS.has(agent) ? 'highTier' : 'fastTier'
+}
+
 /** Optional per-agent model override; absent agents fall back to tier defaults. */
 export type AgentModelOverrides = Partial<Record<AgentRole, ModelRef>>
 
 /**
  * Per-provider credentials and discovered models, configured on the Providers
- * tab. The Model Selection tab assigns {@link ModelRef}s that point at these
+ * tab. Research Steps and Model Defaults assign {@link ModelRef}s that point at these
  * accounts.
  */
 export interface ProviderAccountConfig {
@@ -796,8 +802,8 @@ export interface ProviderAccountConfig {
   fetchedModels?: string[]
   /**
    * Curated subset of {@link fetchedModels} the user enabled for selection on
-   * the Providers tab. Only these models are offered on the Model Selection
-   * tab. An undefined selection uses the discovered list or catalogue presets.
+   * the Providers tab. These models are offered in the settings model pickers.
+   * An undefined selection uses the discovered list or catalogue presets.
    * An empty array means the shortlist was explicitly cleared.
    */
   selectedModels?: string[]
@@ -818,6 +824,8 @@ export interface AppSettings {
     providers: Partial<Record<LLMProvider, ProviderAccountConfig>>
     tiers: ModelTierConfig
     overrides: AgentModelOverrides
+    /** Saved provider/model pairs. Only overrides and tier defaults drive routing. */
+    modelPresets?: Partial<Record<AgentRole, ModelRef[]>>
     /** Temperature for generation/evolution (exploration). */
     temperature: number
     maxTokens: number

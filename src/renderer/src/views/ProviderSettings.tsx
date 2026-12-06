@@ -29,7 +29,7 @@ interface ProviderSettingsProps {
   onRefresh: (id: LLMProvider) => void
   onShortlist: (id: LLMProvider, models: string[]) => void
   onAssign: (id: LLMProvider, model: string, tier: Tier) => void
-  onOpenModels: () => void
+  onOpenSteps: () => void
 }
 
 const TIERS: { key: Tier; label: MessageKey }[] = [
@@ -122,7 +122,7 @@ export function ProviderSettings(props: ProviderSettingsProps): JSX.Element {
 }
 
 function ProviderDetail({
-  provider, llm, discovery, onConnection, onToggle, onRefresh, onShortlist, onAssign, onOpenModels
+  provider, llm, discovery, onConnection, onToggle, onRefresh, onShortlist, onAssign, onOpenSteps
 }: ProviderSettingsProps & { provider: ProviderDefinition }): JSX.Element {
   const { t, list } = useI18n()
   const id = useId()
@@ -209,7 +209,7 @@ function ProviderDetail({
         <header className="row wrap gap-sm">
           <h2>{t('providers.modelRouting')}</h2>
           <span className="spacer" />
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenModels}>{t('providers.openModelSelection')}</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenSteps}>{t('providers.openResearchSteps')}</button>
         </header>
         <div className="provider-tiers">
           {TIERS.map(({ key, label }) => {

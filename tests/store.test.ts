@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promises as fs } from 'node:fs'
 import { campaign, snapshot, deferred } from './fixtures'
+import { settingsSchema } from '../src/shared/validation'
+import { resolveModelRef } from '../src/main/llm/ModelRouter'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 import { Store } from '../src/main/memory/Store'
@@ -91,6 +93,31 @@ describe('persistent memory', () => {
     vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(new Error('Read-only disk'))
     await expect(store.saveSettings(settings)).rejects.toThrow()
     expect(store.getSettings().run.concurrency).toBe(3)
+  })
+
+  it('restores saved model options and routes only through the selected model', async () => {
+    const { store, root } = await create()
+    const oldSettings = store.getSettings()
+    const active = { provider: 'local', model: 'active-model' } as const
+    oldSettings.llm.overrides.reflection = active
+    await writeFile(join(root, 'settings.json'), JSON.stringify(oldSettings))
+    const migrated = new Store(root)
+    stores.push(migrated)
+    const next = migrated.getSettings()
+    expect(resolveModelRef('reflection', next)).toEqual(active)
+    next.llm.modelPresets = {
+      reflection: [active, { provider: 'anthropic', model: 'other-model' }],
+      ranking: [{ provider: 'local', model: 'saved-ranking-model' }]
+    }
+    expect(settingsSchema.safeParse(next).success).toBe(true)
+    await migrated.saveSettings(next)
+
+    const reopened = new Store(root)
+    stores.push(reopened)
+    const saved = reopened.getSettings()
+    expect(saved.llm.modelPresets).toEqual(next.llm.modelPresets)
+    expect(resolveModelRef('reflection', saved)).toEqual(active)
+    expect(resolveModelRef('ranking', saved)).toEqual(next.llm.tiers.fastTier)
   })
 
   it('recovers interrupted campaigns and old snapshots', async () => {
