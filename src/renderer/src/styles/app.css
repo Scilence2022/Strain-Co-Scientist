@@ -870,6 +870,7 @@ textarea {
 .feed-msg.warning {
   color: var(--warn);
 }
+.feed-grounding { flex: none; font-size: 10px; }
 .bar-mini {
   height: 5px;
   border-radius: 3px;

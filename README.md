@@ -218,8 +218,8 @@ host), so a recorded negative result about one gene is found even in a large
 goal. Matches are added to the prompt as priors with their scope and sources,
 with instructions to build on or explicitly challenge them and never to treat
 them as measurements of the design at hand; refuted and retired entries are not
-injected. The Activity log records how many entries and passages grounded each
-generation, review, and evolution task.
+injected. The Activity log shows, beside each generation, review, and evolution
+event, how many entries and passages grounded the task.
 
 ### 1. Define a research project
 
