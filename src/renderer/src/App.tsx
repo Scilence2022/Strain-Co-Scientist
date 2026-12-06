@@ -5,6 +5,7 @@ import { Sidebar } from './views/Sidebar'
 import { TopBar } from './views/TopBar'
 import { Dashboard } from './views/Dashboard'
 import { Campaigns } from './views/Campaigns'
+import { CitationReview } from './views/CitationReview'
 import { EngineeringPlanning } from './views/EngineeringPlanning'
 import { Workbench } from './views/Workbench'
 import { DesignsExplorer, DesignDrawer } from './views/DesignsExplorer'
@@ -101,11 +102,12 @@ export default function App(): JSX.Element {
             <button className="btn btn-sm btn-ghost" onClick={clearError}>{t('common.dismiss')}</button>
           </div>
         )}
-        {loadingSnapshot ? (
+        <div hidden={view !== 'citation-review'}><CitationReview /></div>
+        {view !== 'citation-review' && (loadingSnapshot ? (
           <div className="empty" role="status">{t('navigation.loadingProject')}</div>
         ) : (
           <div key={selectedId}>{renderView(view)}</div>
-        )}
+        ))}
       </main>
       {selected && !loadingSnapshot && (
         <DesignDrawer key={selected.id} design={selected} onClose={() => openDesign(null)} />
@@ -149,7 +151,7 @@ export default function App(): JSX.Element {
   )
 }
 
-function renderView(view: ViewKey): JSX.Element {
+function renderView(view: Exclude<ViewKey, 'citation-review'>): JSX.Element {
   switch (view) {
     case 'dashboard':
       return <Workbench />

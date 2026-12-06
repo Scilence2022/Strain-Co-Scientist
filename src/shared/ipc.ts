@@ -1,5 +1,6 @@
 import type { EngineeringDecision, MetabolicTargetDraft, PlanningStage } from './engineering'
 import type { MetabolicReference } from './metabolicReference'
+import type { CitationReviewInput, CitationReviewResult } from './citationReview'
 /**
  * IPC contract shared between the Electron main process and the renderer.
  *
@@ -147,6 +148,7 @@ export interface IpcApi {
   pingLlm(draft?: ProviderModelProbe): Promise<LlmPingResult>
   /** Discover models for the supplied credentials, falling back to saved credentials. */
   listProviderModels(provider: LLMProvider, draft?: ProviderCredentials): Promise<ModelListResult>
+  runCitationReview(input: CitationReviewInput): Promise<CitationReviewResult>
 
   // Research overview
   regenerateOverview(campaignId: string): Promise<OverviewGenResult>

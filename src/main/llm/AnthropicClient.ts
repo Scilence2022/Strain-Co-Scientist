@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { resolveMaxOutputTokens } from '@shared/models'
-import type { ClientConfig, LLMClient, LLMRequest, LLMResponse } from './types'
+import type { ClientConfig, LLMClient, LLMResponse, ModelRequest } from './types'
 
 /**
  * Anthropic-backed LLM client.
@@ -26,7 +26,7 @@ export class AnthropicClient implements LLMClient {
     })
   }
 
-  async complete(req: LLMRequest): Promise<LLMResponse> {
+  async complete(req: ModelRequest): Promise<LLMResponse> {
     const model = req.model ?? ''
     // Adaptive output budget: honour the per-agent request but never exceed
     // what this specific model can actually emit in one response.

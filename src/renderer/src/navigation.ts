@@ -16,7 +16,8 @@ export const navigation: { label: MessageKey; items: Destination[] }[] = [
     label: 'navigation.workspace',
     items: [
       { key: 'dashboard', label: 'common.researchWorkbench', icon: IconDashboard },
-      { key: 'campaigns', label: 'common.researchProjects', icon: IconCampaigns }
+      { key: 'campaigns', label: 'common.researchProjects', icon: IconCampaigns },
+      { key: 'citation-review', label: 'citationReview.title', icon: IconOverview }
     ]
   },
   {

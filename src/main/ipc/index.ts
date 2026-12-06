@@ -1,10 +1,12 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import type { ExportFileInput, ExportFileResult, IpcApiChannel } from '@shared/ipc'
+import type { CitationReviewInput } from '@shared/citationReview'
 import type { Engine } from '../engine/Engine'
 import { ipcArguments } from '@shared/validation'
 import type { IpcMainInvokeEvent } from 'electron'
 import { lookupMetabolicReference } from '../reference/metabolicReference'
+import { runCitationReview } from '../reference/citationReview'
 
 /** Show a native save dialog and write the supplied contents to disk. */
 async function exportFile(input: ExportFileInput): Promise<ExportFileResult> {
@@ -31,12 +33,22 @@ async function exportFile(input: ExportFileInput): Promise<ExportFileResult> {
  * with the renderer's typed surface.
  */
 export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEvent) => boolean): void {
+  let reviewingCitation = false
   const handlers: Record<IpcApiChannel, (...args: any[]) => unknown> = {
     getSettings: () => engine.getSettings(),
     saveSettings: (settings) => engine.saveSettings(settings),
     testMcp: (server, draft) => engine.testMcp(server, draft),
     pingLlm: (draft) => engine.pingLlm(draft),
     listProviderModels: (provider, draft) => engine.listProviderModels(provider, draft),
+    runCitationReview: async (input: CitationReviewInput) => {
+      if (reviewingCitation) throw new Error('A citation review is already running')
+      reviewingCitation = true
+      try {
+        return await runCitationReview(input, engine.getSettings())
+      } finally {
+        reviewingCitation = false
+      }
+    },
 
     regenerateOverview: (id) => engine.regenerateOverview(id),
 

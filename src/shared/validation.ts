@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { CRITERIA_KEYS, OBJECTIVE_LABELS, INTERVENTION_LABELS, RESULT_OUTCOME_LABELS, AGENT_LABELS } from './domain'
 import type { IpcApiChannel } from './ipc'
 import { PROVIDER_IDS } from './providers'
+import { citationReviewInputSchema } from './citationReview'
 import { COFACTORS, MAX_PATHWAY_REACTIONS, METABOLIC_TARGET_CATEGORIES, PATHWAY_EVIDENCE, YIELD_KINDS } from './engineering'
 
 const text = z.string().max(100_000)
@@ -138,6 +139,7 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   testMcp: z.union([z.tuple([mcpServer]), z.tuple([mcpServer, server])]),
   pingLlm: z.union([z.tuple([]), z.tuple([providerModelProbe])]),
   listProviderModels: z.union([z.tuple([provider]), z.tuple([provider, providerCredentialsSchema])]),
+  runCitationReview: z.tuple([citationReviewInputSchema]),
   listCampaigns: z.tuple([]), createCampaign: z.tuple([campaignInputSchema]), deleteCampaign: z.tuple([id]), getSnapshot: z.tuple([id]),
   updateTournamentConfig: z.tuple([id, tournamentConfigSchema]),
   suggestEngineeringOptions: z.tuple([id, z.enum(['hosts', 'pathways'])]),

@@ -13,6 +13,7 @@ export type ViewKey =
   | 'dashboard'
   | 'monitor'
   | 'campaigns'
+  | 'citation-review'
   | 'hosts'
   | 'pathways'
   | 'designs'

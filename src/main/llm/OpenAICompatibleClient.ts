@@ -1,5 +1,5 @@
 import { resolveMaxOutputTokens } from '@shared/models'
-import type { ClientConfig, LLMClient, LLMRequest, LLMResponse } from './types'
+import type { ClientConfig, LLMClient, LLMResponse, ModelRequest } from './types'
 import { getProvider, resolveBaseUrl, type ProviderDefinition } from '@shared/providers'
 
 /**
@@ -34,7 +34,7 @@ export class OpenAICompatibleClient implements LLMClient {
     return headers
   }
 
-  async complete(req: LLMRequest): Promise<LLMResponse> {
+  async complete(req: ModelRequest): Promise<LLMResponse> {
     const model = req.model ?? ''
     // Adaptive output budget: clamp to the model's real max-output ceiling
     // (e.g. DeepSeek V4 emits up to 384K tokens, far above Claude's 128K).
@@ -104,7 +104,6 @@ export class OpenAICompatibleClient implements LLMClient {
 
   async ping(model = ''): Promise<string> {
     const res = await this.complete({
-      agent: 'supervisor',
       model,
       system: 'You are a connectivity probe.',
       prompt: 'Reply with the single word: ready',
