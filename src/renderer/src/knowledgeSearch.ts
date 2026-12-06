@@ -1,7 +1,11 @@
 import MiniSearch from 'minisearch'
 import type { CampaignSnapshot, ExperimentalResult, Review, StrainDesign } from '@shared/domain'
-import type { LiteratureRecord } from '@shared/literature'
+import type { LiteratureFullTextResult, LiteraturePassageMatch, LiteratureRecord } from '@shared/literature'
+import { excerptOf, prefixSearch, tokenize, type KnowledgeExcerpt } from '@shared/knowledgeText'
 import type { Translate } from './i18n/locale'
+
+export { excerptOf, tokenize }
+export type { KnowledgeExcerpt }
 
 export const knowledgeKinds = ['literature', 'design', 'result', 'roadmap'] as const
 export type KnowledgeKind = (typeof knowledgeKinds)[number]
@@ -19,8 +23,9 @@ export type KnowledgeEntry = {
   { kind: 'result'; outcome: ExperimentalResult['outcome']; status: ExperimentalResult['status'] }
 )
 
-export type KnowledgeExcerpt = { parts: { text: string; match: boolean }[] }
-export type KnowledgeMatch = KnowledgeEntry & { excerpt?: KnowledgeExcerpt }
+/** A passage of an attached full text that matched, with its source file. */
+export type KnowledgePassage = { fileId: string; fileName: string; excerpt: KnowledgeExcerpt }
+export type KnowledgeMatch = KnowledgeEntry & { excerpt?: KnowledgeExcerpt; passages?: KnowledgePassage[] }
 
 function lines(parts: (string | undefined)[]): string {
   return parts.filter((part): part is string => !!part?.trim()).join('\n')
@@ -100,80 +105,6 @@ export function knowledgeEntries(
   return entries
 }
 
-function tokenize(text: string): string[] {
-  const words = text.normalize('NFKC').match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}\p{M}])+/gu) ?? []
-  return words.flatMap((word) => {
-    if (!/^\p{Script=Han}/u.test(word)) return [word]
-    const characters = Array.from(word)
-    // Keep single-character queries and use adjacent pairs for longer matches.
-    const pairs = characters.slice(1).map((character, index) => characters[index] + character)
-    return [...characters, ...pairs]
-  })
-}
-
-const EXCERPT_BEFORE = 60
-const EXCERPT_AFTER = 120
-const EXCERPT_TRIM = 20
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-/**
- * The passage of `text` around the densest cluster of matched terms, kept within
- * the line (record field) that contains it, with every matched term marked.
- */
-function excerptOf(text: string, terms: string[]): KnowledgeExcerpt | undefined {
-  const body = text.normalize('NFKC')
-  const pattern = [...new Set(terms)].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|')
-  if (!body || !pattern) return
-  const matches = [...body.matchAll(new RegExp(pattern, 'giu'))]
-    .map(({ 0: value, index }) => ({ value, index, term: value.toLowerCase() }))
-  if (!matches.length) return
-
-  const window = (match: typeof matches[number]) => [match.index - EXCERPT_BEFORE, match.index + match.value.length + EXCERPT_AFTER] as const
-  const depth = (match: typeof matches[number]) =>
-    new Set(matches.filter((other) => {
-      const [from, to] = window(match)
-      return other.index >= from && other.index + other.value.length <= to
-    }).map(({ term }) => term)).size
-  let anchor = matches[0]
-  for (const match of matches) {
-    const ranking = depth(match) - depth(anchor) || match.value.length - anchor.value.length
-    if (ranking > 0) anchor = match
-  }
-
-  const lineStart = body.lastIndexOf('\n', anchor.index - 1) + 1
-  const lineEnd = body.indexOf('\n', anchor.index)
-  const lineLimit = lineEnd === -1 ? body.length : lineEnd
-  let start = Math.max(lineStart, anchor.index - EXCERPT_BEFORE)
-  let end = Math.min(lineLimit, anchor.index + anchor.value.length + EXCERPT_AFTER)
-  if (start > lineStart) {
-    const space = body.indexOf(' ', start)
-    if (space !== -1 && space - start <= EXCERPT_TRIM) start = space + 1
-  }
-  if (end < lineLimit) {
-    const space = body.lastIndexOf(' ', end)
-    if (space >= anchor.index + anchor.value.length && end - space <= EXCERPT_TRIM) end = space
-  }
-
-  const parts: KnowledgeExcerpt['parts'] = []
-  if (start > lineStart) parts.push({ text: '…', match: false })
-  let cursor = start
-  for (const match of matches) {
-    if (match.index < start || match.index + match.value.length > end) continue
-    if (match.index > cursor) parts.push({ text: body.slice(cursor, match.index), match: false })
-    parts.push({ text: match.value, match: true })
-    cursor = match.index + match.value.length
-  }
-  if (cursor < end) parts.push({ text: body.slice(cursor, end), match: false })
-  if (end < lineLimit) parts.push({ text: '…', match: false })
-  return {
-    parts: parts.map((part) => part.match ? part : { ...part, text: part.text.replace(/\s+/g, ' ') })
-      .filter((part) => part.text)
-  }
-}
-
 export function createKnowledgeSearch(entries: KnowledgeEntry[]) {
   const sorted = [...entries].sort((a, b) => b.date - a.date || a.title.localeCompare(b.title))
   const byId = new Map(sorted.map((entry) => [`${entry.kind}:${entry.sourceId}`, entry]))
@@ -181,11 +112,7 @@ export function createKnowledgeSearch(entries: KnowledgeEntry[]) {
     fields: ['title', 'details', 'text', 'sourceId'],
     storeFields: ['kind'],
     tokenize,
-    searchOptions: {
-      boost: { title: 3, sourceId: 2 },
-      combineWith: 'AND',
-      prefix: (term, index, terms) => index === terms.length - 1 && term.length >= 2 && !/^\p{Script=Han}/u.test(term)
-    }
+    searchOptions: { boost: { title: 3, sourceId: 2 }, combineWith: 'AND', prefix: prefixSearch }
   })
   index.addAll(Array.from(byId, ([id, entry]) => ({ ...entry, id })))
 
@@ -197,4 +124,41 @@ export function createKnowledgeSearch(entries: KnowledgeEntry[]) {
         return { ...entry, excerpt: excerptOf(entry.text, terms) }
       })
   }
+}
+
+const passagesOf = (match: LiteraturePassageMatch): KnowledgePassage[] => match.hits.flatMap(({ fileId, name, passage, terms }) => {
+  const excerpt = excerptOf(passage, terms)
+  return excerpt ? [{ fileId, fileName: name, excerpt }] : []
+})
+
+/**
+ * Attach full-text hits from the main-process index to the record matches:
+ * literature already matched by metadata gains its passages, records that only
+ * match inside an attachment follow the record matches in relevance order.
+ */
+export function withFullText(
+  matches: KnowledgeMatch[],
+  literature: readonly LiteratureRecord[],
+  fullText: LiteratureFullTextResult | null,
+  query: string,
+  kind: KnowledgeKind | ''
+): KnowledgeMatch[] {
+  if (!fullText || !query.trim() || (kind && kind !== 'literature')) return matches
+  const hits = new Map(fullText.matches.map((match) => [match.recordId, match]))
+  const attached = matches.map((entry) => {
+    const match = entry.kind === 'literature' ? hits.get(entry.sourceId) : undefined
+    return match ? { ...entry, passages: passagesOf(match) } : entry
+  })
+  const listed = new Set(attached.filter((entry) => entry.kind === 'literature').map((entry) => entry.sourceId))
+  const added = fullText.matches.flatMap(({ recordId, ...match }) => {
+    if (listed.has(recordId)) return []
+    const record = literature.find(({ id }) => id === recordId)
+    if (!record) return []
+    return [{
+      kind: 'literature' as const, sourceId: record.id, title: record.title, date: record.addedAt, text: '',
+      details: [record.firstAuthor, record.year, record.doi].filter(Boolean).join(' · '),
+      passages: passagesOf({ recordId, ...match })
+    }]
+  })
+  return [...attached, ...added]
 }

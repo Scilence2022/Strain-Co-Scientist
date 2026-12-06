@@ -18,12 +18,12 @@ type LibraryEntry = { metadata: LiteratureMetadata; attachment?: PendingAttachme
 
 const normalizedTitle = (title: string) => title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
-const attachmentFile = (directory: string, attachment: LiteratureAttachment) => {
+export const attachmentFile = (directory: string, attachment: LiteratureAttachment) => {
   if (!/^[a-f0-9]{64}$/.test(attachment.id) || !literatureFormats.includes(attachment.format)) throw new Error('Invalid literature attachment')
   return join(directory, `${attachment.id}.${attachment.format}`)
 }
 
-async function readIndex(directory: string): Promise<LiteratureRecord[]> {
+export async function readIndex(directory: string): Promise<LiteratureRecord[]> {
   try {
     return JSON.parse(await readFile(join(directory, 'index.json'), 'utf8')) as LiteratureRecord[]
   } catch (error) {
@@ -64,7 +64,11 @@ async function readLocalAttachment(path: string): Promise<PendingAttachment> {
 }
 
 export class LiteratureLibrary {
-  constructor(private readonly store: Store) {}
+  constructor(
+    private readonly store: Store,
+    /** Called after a project's set of attachments changes, so full text gets indexed. */
+    private readonly onAttachmentsChanged?: (projectId: string) => void
+  ) {}
 
   list(projectId: string): Promise<LiteratureRecord[]> {
     return this.store.withLiteratureDirectory(projectId, readIndex)
@@ -144,6 +148,7 @@ export class LiteratureLibrary {
       if (!removed) return records
       const remaining = records.filter((record) => record.id !== recordId)
       await writeIndex(remaining)
+      if (removed.attachments.length) this.onAttachmentsChanged?.(projectId)
       for (const file of removed.attachments) {
         if (!remaining.some((record) => record.attachments.some(({ id, format }) => id === file.id && format === file.format))) {
           await rm(attachmentFile(directory, file), { force: true }).catch(() => {})
@@ -244,6 +249,7 @@ export class LiteratureLibrary {
           }
         }
         if (added || updated) await writeIndex(records)
+        if (createdPaths.length) this.onAttachmentsChanged?.(projectId)
         return { records, added, updated }
       } catch (error) {
         await Promise.all(createdPaths.map((path) => rm(path, { force: true }).catch(() => {})))

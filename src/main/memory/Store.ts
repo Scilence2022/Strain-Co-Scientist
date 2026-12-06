@@ -194,12 +194,18 @@ export class Store {
     this.assertId(id)
     return this.enqueue(async () => {
       if (!this.cache.has(id)) throw new Error('Research project not found')
-      const directory = join(this.campaignsDir, id, 'literature')
+      const directory = this.literatureDirectory(id)
       return operation(directory, async (value) => {
         await fs.mkdir(directory, { recursive: true, mode: 0o700 })
         await this.atomicWrite(join(directory, 'index.json'), value)
       })
     })
+  }
+
+  /** The literature folder of a campaign, for readers that must not queue behind its writes. */
+  literatureDirectory(id: string): string {
+    this.assertId(id)
+    return join(this.campaignsDir, id, 'literature')
   }
 
   // -- Designs --------------------------------------------------------------

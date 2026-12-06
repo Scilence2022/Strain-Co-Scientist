@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { CampaignSnapshot } from '@shared/domain'
-import type { LiteratureRecord } from '@shared/literature'
+import type { LiteratureFullTextResult, LiteratureRecord } from '@shared/literature'
 import { DesignStatusBadge, Empty, EvidenceBadge, OutcomeBadge } from '../components/ui'
 import { useI18n } from '../i18n'
-import { createKnowledgeSearch, knowledgeEntries, knowledgeKinds, type KnowledgeKind } from '../knowledgeSearch'
+import {
+  createKnowledgeSearch, knowledgeEntries, knowledgeKinds, withFullText, type KnowledgeKind, type KnowledgeMatch
+} from '../knowledgeSearch'
 import { useStore } from '../store/useStore'
 
 const PAGE_SIZE = 25
@@ -39,6 +41,8 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<KnowledgeKind | ''>('')
   const [limit, setLimit] = useState(PAGE_SIZE)
+  const [fullText, setFullText] = useState<{ query: string; result: LiteratureFullTextResult } | null>(null)
+  const [fullTextFailed, setFullTextFailed] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -49,10 +53,25 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
     return () => { cancelled = true }
   }, [campaign.id, retry])
 
+  // The main process indexes attachments on first use, so an empty query still
+  // warms the full-text index when the page opens.
+  useEffect(() => {
+    let cancelled = false
+    setFullTextFailed(false)
+    void window.api.searchLiteratureFullText(campaign.id, query).then(
+      (result) => { if (!cancelled) setFullText({ query, result }) },
+      () => { if (!cancelled) setFullTextFailed(true) }
+    )
+    return () => { cancelled = true }
+  }, [campaign.id, query, retry])
+
   const search = useMemo(() => createKnowledgeSearch(knowledgeEntries(
     { campaign, designs, results, reviews, metaReviews }, literature ?? [], t
   )), [campaign, designs, results, reviews, metaReviews, literature, t])
-  const matches = useMemo(() => search(query, kind), [search, query, kind])
+  const fullTextResult = fullText?.query === query ? fullText.result : null
+  const searchingFullText = !!query.trim() && !fullTextResult && !fullTextFailed
+  const matches = useMemo(() => withFullText(search(query, kind), literature ?? [], fullTextResult, query, kind),
+    [search, query, kind, literature, fullTextResult])
 
   return (
     <>
@@ -81,49 +100,75 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
           setRetry((count) => count + 1)
         }}>{t('common.retry')}</button>
       </div>}
+      {fullTextFailed && <div className="card row gap-sm wrap" role="alert">
+        <span>{t('knowledge.fullTextError')}</span>
+        <button className="btn btn-sm" onClick={() => {
+          setFullTextFailed(false)
+          setRetry((count) => count + 1)
+        }}>{t('common.retry')}</button>
+      </div>}
       {!literature && !literatureFailed && <p role="status" className="hint">{t('literature.loading')}</p>}
+      {searchingFullText && <p role="status" className="hint">{t('knowledge.fullTextSearching')}</p>}
+      {fullTextResult && fullTextResult.status.unreadable > 0 && <p className="hint">
+        {t('knowledge.fullTextUnreadable', { count: fullTextResult.status.unreadable })}
+      </p>}
       {matches.length > 0 ? (
         <section className="col gap-sm" aria-label={t('knowledge.results')}>
           <div className="hint" role="status">{t('knowledge.matchCount', { count: matches.length })}</div>
           <ul className="knowledge-list col gap-sm">
             {matches.slice(0, limit).map((entry) => (
-              <li key={`${entry.kind}:${entry.sourceId}`} className="card knowledge-item">
-                <div className="col gap-sm">
-                  <div className="row gap-sm wrap">
-                    <span className="badge accent">{t(`knowledge.${entry.kind}`)}</span>
-                    <span className="hint">{date(entry.date)}</span>
-                  </div>
-                  <button className="text-button knowledge-source" onClick={() => openSource(entry.kind, entry.sourceId)}>
-                    {entry.title}
-                  </button>
-                  {entry.details && <div className="muted">{entry.details}</div>}
-                  {entry.excerpt && <p className="knowledge-excerpt">
-                    {entry.excerpt.parts.map((part, index) => part.match
-                      ? <mark key={index}>{part.text}</mark>
-                      : part.text)}
-                  </p>}
-                </div>
-                <div className="row gap-sm wrap">
-                  {entry.kind === 'design' && <>
-                    <DesignStatusBadge status={entry.status} />
-                    <EvidenceBadge grade={entry.evidence} showPredicted />
-                  </>}
-                  {entry.kind === 'result' && <>
-                    <OutcomeBadge outcome={entry.outcome} />
-                    {entry.status !== 'recorded' && <span className="badge warn">{t(`results.${entry.status}`)}</span>}
-                  </>}
-                  {entry.kind === 'roadmap' && <span className="badge">{t('knowledge.synthesis')}</span>}
-                </div>
-              </li>
+              <KnowledgeItem key={`${entry.kind}:${entry.sourceId}`} entry={entry} date={date}
+                onOpen={() => openSource(entry.kind, entry.sourceId)} />
             ))}
           </ul>
           {matches.length > limit && <div>
             <button className="btn" onClick={() => setLimit((value) => value + PAGE_SIZE)}>{t('knowledge.showMore')}</button>
           </div>}
         </section>
-      ) : (literature || literatureFailed) && (
+      ) : (literature || literatureFailed) && !searchingFullText && (
         <Empty title={t(query.trim() || kind || literatureFailed ? 'knowledge.noMatches' : 'knowledge.empty')} />
       )}
     </>
+  )
+}
+
+function Excerpt({ parts }: { parts: { text: string; match: boolean }[] }): JSX.Element {
+  return <p className="knowledge-excerpt">
+    {parts.map((part, index) => part.match ? <mark key={index}>{part.text}</mark> : part.text)}
+  </p>
+}
+
+function KnowledgeItem({ entry, date, onOpen }: { entry: KnowledgeMatch; date: (value: number) => string; onOpen: () => void }): JSX.Element {
+  const { t } = useI18n()
+  return (
+    <li className="card knowledge-item">
+      <div className="col gap-sm">
+        <div className="row gap-sm wrap">
+          <span className="badge accent">{t(`knowledge.${entry.kind}`)}</span>
+          {entry.passages && <span className="badge">{t('knowledge.fullText')}</span>}
+          <span className="hint">{date(entry.date)}</span>
+        </div>
+        <button className="text-button knowledge-source" onClick={onOpen}>{entry.title}</button>
+        {entry.details && <div className="muted">{entry.details}</div>}
+        {entry.excerpt && <Excerpt parts={entry.excerpt.parts} />}
+        {entry.passages?.map((passage) => (
+          <div className="knowledge-passage" key={passage.fileId}>
+            <span className="hint">{passage.fileName}</span>
+            <Excerpt parts={passage.excerpt.parts} />
+          </div>
+        ))}
+      </div>
+      <div className="row gap-sm wrap">
+        {entry.kind === 'design' && <>
+          <DesignStatusBadge status={entry.status} />
+          <EvidenceBadge grade={entry.evidence} showPredicted />
+        </>}
+        {entry.kind === 'result' && <>
+          <OutcomeBadge outcome={entry.outcome} />
+          {entry.status !== 'recorded' && <span className="badge warn">{t(`results.${entry.status}`)}</span>}
+        </>}
+        {entry.kind === 'roadmap' && <span className="badge">{t('knowledge.synthesis')}</span>}
+      </div>
+    </li>
   )
 }

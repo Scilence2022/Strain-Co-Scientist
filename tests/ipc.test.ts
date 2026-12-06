@@ -15,10 +15,16 @@ describe('privileged IPC boundary', () => {
 
   it('rejects invalid inputs before mutating campaign data', async () => {
     const deleteCampaign = vi.fn()
-    registerIpc({ deleteCampaign } as unknown as Engine, () => true)
+    const searchLiteratureFullText = vi.fn()
+    registerIpc({ deleteCampaign, fullText: { search: searchLiteratureFullText } } as unknown as Engine, () => true)
     await expect(state.handlers.get('deleteCampaign')!({}, '../escape')).rejects.toThrow('Invalid deleteCampaign request')
     expect(deleteCampaign).not.toHaveBeenCalled()
     await state.handlers.get('deleteCampaign')!({}, 'campaign1')
     expect(deleteCampaign).toHaveBeenCalledWith('campaign1')
+    await expect(state.handlers.get('searchLiteratureFullText')!({}, 'campaign1', ` ${'x'.repeat(301)} `))
+      .rejects.toThrow('Invalid searchLiteratureFullText request')
+    expect(searchLiteratureFullText).not.toHaveBeenCalled()
+    await state.handlers.get('searchLiteratureFullText')!({}, 'campaign1', ' ldhA ')
+    expect(searchLiteratureFullText).toHaveBeenCalledWith('campaign1', 'ldhA')
   })
 })
