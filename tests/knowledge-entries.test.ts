@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { knowledgeEntryInputSchema } from '@shared/knowledge'
 import { Store } from '@main/memory/Store'
 import { KnowledgeEntries } from '@main/knowledge/KnowledgeEntries'
+import { KnowledgeProposals } from '@main/knowledge/KnowledgeProposals'
 import { campaign } from './fixtures'
 
 vi.mock('electron', () => ({ app: {} }))
@@ -75,5 +76,34 @@ describe('knowledge entries', () => {
     expect(valid({ statement: '   ' })).toBe(false)
     expect(valid({ sources: [{ kind: 'review', id: 'design1' }] })).toBe(false)
     expect(valid({ sources: [{ kind: 'design', id: '../escape' }] })).toBe(false)
+  })
+
+  it('keeps agent proposals apart from entries and skips ones the project already records', async () => {
+    const proposals = new KnowledgeProposals(store, entries)
+    const sources = [{ kind: 'design' as const, id: 'design1' }, { kind: 'result' as const, id: 'result1' }]
+    await entries.save('one', { ...input, statement: 'ldhA is essential in M9' })
+
+    const first = await proposals.add('one', 'design1', 'review1', sources, [
+      { statement: 'ldhA knockout lowers lactate', kind: 'negative-result', scope: 'M9', notes: 'Batch A' },
+      { statement: 'ldhA is essential in M9', kind: 'constraint' },
+      { statement: '  ', kind: 'lesson' }
+    ])
+    expect(first).toHaveLength(1)
+    expect(first[0]).toMatchObject({
+      reviewId: 'review1', designId: 'design1', statement: 'ldhA knockout lowers lactate', kind: 'negative-result',
+      scope: 'M9', notes: 'Batch A', sources
+    })
+    expect(await proposals.list('two')).toEqual([])
+    expect(await entries.list('one')).toHaveLength(1)
+
+    // A repeated calibration review of the same results adds only what is new.
+    expect(await proposals.add('one', 'design1', 'review2', sources, [
+      { statement: 'LDHA knockout lowers lactate.', kind: 'finding' },
+      { statement: 'Acetate accumulates', kind: 'finding' }
+    ])).toMatchObject([{ statement: 'Acetate accumulates', reviewId: 'review2' }])
+    expect(await proposals.list('one')).toMatchObject([{ statement: 'Acetate accumulates' }, { statement: 'ldhA knockout lowers lactate' }])
+    expect(await proposals.remove('one', first[0].id)).toMatchObject([{ statement: 'Acetate accumulates' }])
+    await store.deleteCampaign('one')
+    await expect(proposals.list('one')).rejects.toThrow('project not found')
   })
 })

@@ -2,7 +2,7 @@ import type { Campaign, EvolutionStrategy, StrainDesign } from '@shared/domain'
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
 import { evolutionPrompt, knowledgeQueries, SYSTEM_PREAMBLE } from '../prompts'
-import { coerceDesign } from './util'
+import { coerceDesign, groundingMeta } from './util'
 
 /**
  * Evolution agent. Refines top designs by producing NEW designs (it never
@@ -59,6 +59,7 @@ export class EvolutionAgent {
     } else {
       failureMeta = {
         strategy,
+        ...groundingMeta(knowledge),
         stopReason: res.stopReason,
         outputTokens: res.usage.outputTokens,
         rawSnippet: res.text.slice(0, 400)
@@ -85,7 +86,7 @@ export class EvolutionAgent {
       'evolution',
       'success',
       `Evolved "${child.title}" from ${parents.length} parent(s) via ${strategy}`,
-      { designId: child.id, strategy }
+      { designId: child.id, strategy, ...groundingMeta(knowledge) }
     )
     return child
   }

@@ -197,10 +197,9 @@ export class Store {
 
   withKnowledgeDirectory<T>(
     id: string,
-    operation: (directory: string, writeEntries: (value: unknown) => Promise<void>) => Promise<T>
+    operation: (directory: string, write: (name: string, value: unknown) => Promise<void>) => Promise<T>
   ): Promise<T> {
-    return this.withProjectDirectory(id, 'knowledge',
-      (directory, write) => operation(directory, (value) => write('entries.json', value)))
+    return this.withProjectDirectory(id, 'knowledge', operation)
   }
 
   /** The literature folder of a campaign, for readers that must not queue behind its writes. */

@@ -221,6 +221,15 @@ them as measurements of the design at hand; refuted and retired entries are not
 injected. The Activity log records how many entries and passages grounded each
 generation, review, and evolution task.
 
+Calibration reviews also propose entries themselves. After interpreting a
+design's recorded results, the review may distil up to three conclusions, which
+appear under **Proposed by agents** in the Knowledge entries tab and as a count on
+that tab. Choose **Review and save** to open the editor prefilled with the
+statement, type, scope, notes, and the design and results it cites — edit it if
+needed, then save it as an entry — or dismiss it. A proposal is neither searched
+nor injected into prompts until it is confirmed, and a statement that an entry or
+a pending proposal already carries is not proposed again.
+
 ### 1. Define a research project
 
 Open **Research projects → New project**. The three-step brief asks for:

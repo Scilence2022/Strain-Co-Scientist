@@ -1,15 +1,20 @@
 import type { Campaign, Review, ReviewType, StrainDesign, CriterionKey } from '@shared/domain'
 import { CRITERIA_KEYS } from '@shared/domain'
+import { knowledgeProposalSchema, type KnowledgeProposalInput } from '@shared/knowledge'
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
 import { knowledgeQueries, reviewPrompt, SYSTEM_PREAMBLE } from '../prompts'
-import { clampScore } from './util'
+import { clampScore, groundingMeta, type Grounding } from './util'
 import { resultFingerprint } from '../learn/Calibration'
+
+const PROPOSAL_LIMIT = 3
 
 /**
  * Reflection agent — the scientific peer reviewer. Implements the paper's
  * review modes (initial / full / deep-verification / observation / simulation /
  * tournament). Full reviews use literature + genomic grounding when available.
+ * A calibration review also proposes knowledge entries from the results, which
+ * the scientist confirms before they join the knowledge base.
  */
 export class ReflectionAgent {
   constructor(private ctx: EngineContext) {}
@@ -20,7 +25,7 @@ export class ReflectionAgent {
     type: ReviewType,
     metaFeedback?: string
   ): Promise<Review> {
-    const review = await this.llmReview(campaign, design, type, metaFeedback)
+    const { review, proposals, knowledge } = await this.llmReview(campaign, design, type, metaFeedback)
 
     // Persist review + bump the design's review count.
     this.ctx.addReview(review)
@@ -35,8 +40,22 @@ export class ReflectionAgent {
       'reflection',
       review.verdict === 'reject' ? 'warning' : 'info',
       `${type} review of "${design.title}" → ${review.verdict}`,
-      { designId: design.id, type }
+      { designId: design.id, type, ...groundingMeta(knowledge) }
     )
+    if (proposals.length) {
+      const sources = [
+        { kind: 'design' as const, id: design.id },
+        ...this.ctx.store.getResultsForDesign(campaign.id, design.id)
+          .filter(({ status }) => status === 'recorded')
+          .map(({ id }) => ({ kind: 'result' as const, id }))
+      ].slice(0, 20)
+      const added = await this.ctx.proposals?.add(campaign.id, design.id, review.id, sources, proposals)
+      if (added?.length) {
+        this.ctx.log(campaign.id, 'reflection', 'info',
+          `Calibration review of "${design.title}" proposed ${added.length} knowledge ${added.length === 1 ? 'entry' : 'entries'} for confirmation`,
+          { designId: design.id, reviewId: review.id, proposals: added.map(({ statement }) => statement) })
+      }
+    }
     return review
   }
 
@@ -45,8 +64,7 @@ export class ReflectionAgent {
     design: StrainDesign,
     type: ReviewType,
     metaFeedback?: string
-  ): Promise<Review> {
-    let literature: string | undefined
+  ): Promise<{ review: Review; proposals: KnowledgeProposalInput[]; knowledge: Grounding | undefined }> {    let literature: string | undefined
     let geneEvidence: string | undefined
 
     if (type === 'full' || type === 'deep-verification') {
@@ -89,7 +107,7 @@ export class ReflectionAgent {
       prompt,
       effort: type === 'initial' ? 'medium' : 'high',
       think: type !== 'initial',
-      maxTokens: 3000
+      maxTokens: type === 'calibration' ? 4000 : 3000
     })
 
     const parsed = parseJsonLoose<any>(res.text)
@@ -103,25 +121,9 @@ export class ReflectionAgent {
     const verdict: Review['verdict'] = ['pass', 'revise', 'reject'].includes(parsed.verdict)
       ? parsed.verdict
       : 'revise'
-
-    // Enforce biosafety gate.
-    if (this.ctx.settings.safety.enforceBiosafety && (scores.safety ?? 10) <= 3) {
-      return {
-        id: this.ctx.newId(),
-        createdAt: Date.now(),
-        designId: design.id,
-        campaignId: campaign.id,
-        type,
-        resultFingerprint: fingerprint,
-        scores,
-        verdict: 'reject',
-        narrative: `Rejected on safety grounds. ${String(parsed.narrative ?? '')}`,
-        evidence: Array.isArray(parsed.evidence) ? parsed.evidence.map(String) : [],
-        author: 'Reflection'
-      }
-    }
-
-    return {
+    const evidence = Array.isArray(parsed.evidence) ? parsed.evidence.map(String) : []
+    const proposals = type === 'calibration' ? proposalsFrom(parsed.knowledgeProposals) : []
+    const base = {
       id: this.ctx.newId(),
       createdAt: Date.now(),
       designId: design.id,
@@ -129,11 +131,44 @@ export class ReflectionAgent {
       type,
       resultFingerprint: fingerprint,
       scores,
-      verdict: type === 'calibration' && verdict === 'reject' &&
-        !results.some((r) => r.status === 'recorded' && !r.targetId) ? 'revise' : verdict,
-      narrative: String(parsed.narrative ?? ''),
-      evidence: Array.isArray(parsed.evidence) ? parsed.evidence.map(String) : [],
+      evidence,
       author: 'Reflection'
     }
+
+    // Enforce biosafety gate.
+    if (this.ctx.settings.safety.enforceBiosafety && (scores.safety ?? 10) <= 3) {
+      return {
+        proposals,
+        knowledge,
+        review: { ...base, verdict: 'reject', narrative: `Rejected on safety grounds. ${String(parsed.narrative ?? '')}` }
+      }
+    }
+
+    return {
+      proposals,
+      knowledge,
+      review: {
+        ...base,
+        verdict: type === 'calibration' && verdict === 'reject' &&
+          !results.some((r) => r.status === 'recorded' && !r.targetId) ? 'revise' : verdict,
+        narrative: String(parsed.narrative ?? '')
+      }
+    }
   }
+}
+
+function proposalsFrom(output: unknown): KnowledgeProposalInput[] {
+  if (!Array.isArray(output)) return []
+  const seen = new Set<string>()
+  const distinct: KnowledgeProposalInput[] = []
+  for (const item of output) {
+    const parsed = knowledgeProposalSchema.safeParse(item)
+    if (!parsed.success) continue
+    const key = parsed.data.statement.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    distinct.push(parsed.data)
+    if (distinct.length === PROPOSAL_LIMIT) break
+  }
+  return distinct
 }

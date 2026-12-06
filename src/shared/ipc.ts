@@ -1,7 +1,7 @@
 import type { EngineeringDecision, MetabolicTargetDraft, PlanningStage } from './engineering'
 import type { MetabolicReference } from './metabolicReference'
 import type { CitationReviewInput, CitationReviewResult } from './citationReview'
-import type { KnowledgeEntry, KnowledgeEntryInput } from './knowledge'
+import type { KnowledgeEntry, KnowledgeEntryInput, KnowledgeProposal } from './knowledge'
 import type {
   LiteratureCandidate, LiteratureCollection, LiteratureEdit, LiteratureFullTextResult, LiteratureImport,
   LiteraturePreview, LiteratureRecord, LiteratureResearchStatus
@@ -174,6 +174,9 @@ export interface IpcApi {
   /** Create an entry, or replace the one with `entryId`; returns the updated list. */
   saveKnowledgeEntry(projectId: string, input: KnowledgeEntryInput, entryId: string | null): Promise<KnowledgeEntry[]>
   removeKnowledgeEntry(projectId: string, entryId: string): Promise<KnowledgeEntry[]>
+  /** Entries proposed by calibration reviews, awaiting confirmation. */
+  listKnowledgeProposals(projectId: string): Promise<KnowledgeProposal[]>
+  removeKnowledgeProposal(projectId: string, proposalId: string): Promise<KnowledgeProposal[]>
 
   // Research overview
   regenerateOverview(campaignId: string): Promise<OverviewGenResult>

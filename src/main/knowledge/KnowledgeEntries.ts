@@ -4,17 +4,6 @@ import type { KnowledgeEntry, KnowledgeEntryInput } from '@shared/knowledge'
 import type { Store } from '../memory/Store'
 import { genId } from '../util/id'
 
-const isMissing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
-
-async function readEntries(directory: string): Promise<KnowledgeEntry[]> {
-  try {
-    return JSON.parse(await readFile(join(directory, 'entries.json'), 'utf8')) as KnowledgeEntry[]
-  } catch (error) {
-    if (isMissing(error)) return []
-    throw error
-  }
-}
-
 /**
  * The scientist-maintained knowledge entries of each project, stored beside the
  * campaign so they are removed with it. Entries cite project records by id; a
@@ -25,7 +14,7 @@ export class KnowledgeEntries {
   constructor(private readonly store: Store) {}
 
   list(projectId: string): Promise<KnowledgeEntry[]> {
-    return this.store.withKnowledgeDirectory(projectId, readEntries)
+    return this.store.withKnowledgeDirectory(projectId, (directory) => readJson<KnowledgeEntry>(directory, 'entries.json'))
   }
 
   /** Create an entry, or replace the one with `entryId` keeping its creation time. */
@@ -44,23 +33,35 @@ export class KnowledgeEntries {
       refutation: input.refutation?.trim() || undefined
     }
     return this.store.withKnowledgeDirectory(projectId, async (directory, write) => {
-      const entries = await readEntries(directory)
+      const entries = await readJson<KnowledgeEntry>(directory, 'entries.json')
       const index = entries.findIndex(({ id }) => id === entryId)
       if (entryId && index < 0) throw new Error('Knowledge entry not found')
       const next = { ...entry, createdAt: entries[index]?.createdAt ?? entry.createdAt }
       if (index >= 0) entries[index] = next
       else entries.unshift(next)
-      await write(entries)
+      await write('entries.json', entries)
       return entries
     })
   }
 
   async remove(projectId: string, entryId: string): Promise<KnowledgeEntry[]> {
     return this.store.withKnowledgeDirectory(projectId, async (directory, write) => {
-      const entries = await readEntries(directory)
+      const entries = await readJson<KnowledgeEntry>(directory, 'entries.json')
       const remaining = entries.filter(({ id }) => id !== entryId)
-      if (remaining.length !== entries.length) await write(remaining)
+      if (remaining.length !== entries.length) await write('entries.json', remaining)
       return remaining
     })
+  }
+}
+
+const isMissing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
+
+/** Parse a JSON file in a project folder; a missing file is an empty list. */
+export async function readJson<T>(directory: string, name: string): Promise<T[]> {
+  try {
+    return JSON.parse(await readFile(join(directory, name), 'utf8')) as T[]
+  } catch (error) {
+    if (isMissing(error)) return []
+    throw error
   }
 }

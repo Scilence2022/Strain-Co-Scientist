@@ -19,6 +19,7 @@ import type { LLMClient } from '../llm'
 import type { DeepResearchClient } from '../mcp/DeepResearchClient'
 import type { CodexomicsClient } from '../mcp/CodexomicsClient'
 import type { KnowledgeContext, KnowledgeRetrieval } from '../knowledge/KnowledgeRetrieval'
+import type { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
 
 /**
  * Shared services and persistence/emit helpers handed to every agent. Centralises
@@ -34,7 +35,9 @@ export class EngineContext {
     private emitter: (event: EngineEvent) => void,
     public readonly signal?: AbortSignal,
     /** Project knowledge retrieval; absent in tests that do not exercise it. */
-    public readonly knowledge?: KnowledgeRetrieval
+    public readonly knowledge?: KnowledgeRetrieval,
+    /** Proposals for knowledge entries, recorded by calibration reviews. */
+    public readonly proposals?: KnowledgeProposals
   ) {}
 
   /** Give each campaign its own cancellation scope while sharing services. */
@@ -48,7 +51,7 @@ export class EngineContext {
       },
       ping: (model) => this.llm.ping(model)
     }
-    return new EngineContext(this.store, llm, this.deepResearch, this.codexomics, this.settings, this.emitter, signal, this.knowledge)
+    return new EngineContext(this.store, llm, this.deepResearch, this.codexomics, this.settings, this.emitter, signal, this.knowledge, this.proposals)
   }
 
   emit(event: EngineEvent): void {

@@ -77,6 +77,8 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     listKnowledgeEntries: (id) => engine.knowledge.list(id),
     saveKnowledgeEntry: (id, input, entryId) => engine.knowledge.save(id, input, entryId ?? undefined),
     removeKnowledgeEntry: (id, entryId) => engine.knowledge.remove(id, entryId),
+    listKnowledgeProposals: (id) => engine.knowledgeProposals.list(id),
+    removeKnowledgeProposal: (id, proposalId) => engine.knowledgeProposals.remove(id, proposalId),
 
     regenerateOverview: (id) => engine.regenerateOverview(id),
 

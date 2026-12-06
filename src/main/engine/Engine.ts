@@ -43,6 +43,7 @@ import { LiteratureLibrary } from '../reference/LiteratureLibrary'
 import { LiteratureFullText } from '../reference/LiteratureFullText'
 import { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
 import { KnowledgeRetrieval } from '../knowledge/KnowledgeRetrieval'
+import { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
 import { literatureResearch, type LiteratureResearchStatus } from '@shared/literature'
 
 /**
@@ -54,6 +55,7 @@ export class Engine {
   readonly literature: LiteratureLibrary
   readonly fullText: LiteratureFullText
   readonly knowledge: KnowledgeEntries
+  readonly knowledgeProposals: KnowledgeProposals
   private knowledgeRetrieval: KnowledgeRetrieval
   private store: Store
   private mcp: McpManager
@@ -75,6 +77,7 @@ export class Engine {
       void this.fullText.index(id).catch((error) => console.error('Could not index literature full text', error))
     })
     this.knowledge = new KnowledgeEntries(this.store)
+    this.knowledgeProposals = new KnowledgeProposals(this.store, this.knowledge)
     this.knowledgeRetrieval = new KnowledgeRetrieval(this.store, this.knowledge, this.fullText, this.literature)
     this.literature = new LiteratureLibrary(this.store, (id) => {
       void this.fullText.index(id).catch((error) => console.error('Could not index literature full text', error))
@@ -94,7 +97,8 @@ export class Engine {
       settings,
       this.emit,
       undefined,
-      this.knowledgeRetrieval
+      this.knowledgeRetrieval,
+      this.knowledgeProposals
     )
   }
 
