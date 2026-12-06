@@ -179,6 +179,17 @@ The default workspace follows a wet-lab decision process: **define the problem �
 compare strategies → choose an experimental batch → record results → refine**.
 Engine telemetry remains available under **Research details**.
 
+Open **Workspace → Knowledge base** to search the selected project's saved
+literature, candidate designs, experimental results, and research roadmaps.
+Search by record title, author, DOI, batch label, or record ID and filter by
+record type. Each result opens the corresponding source record, including older
+roadmaps. The list displays design evidence grades, excluded experiment results,
+and AI-generated syntheses.
+
+[MiniSearch](https://github.com/lucaong/minisearch) indexes metadata and roadmap
+topic titles locally. Existing project records are searchable offline without a
+separate service. Open the original record for attachments and full content.
+
 ### 1. Define a research project
 
 Open **Research projects → New project**. The three-step brief asks for:

@@ -12,6 +12,7 @@ export function LiteratureWorkspace({ active }: { active: boolean }): JSX.Elemen
   const { t } = useI18n()
   const project = useStore((state) => state.campaigns.find(({ id }) => id === state.selectedId))
   const setView = useStore((state) => state.setView)
+  const sourceRecordId = useStore((state) => active ? state.sourceRecordId : null)
   const [checking, setChecking] = useState(false)
   useEffect(() => { if (!active) setChecking(false) }, [active])
   return (
@@ -33,7 +34,8 @@ export function LiteratureWorkspace({ active }: { active: boolean }): JSX.Elemen
                 <p className="muted">{project.title}</p>
               </div>
             </header>
-            <ProjectLiterature key={project.id} projectId={project.id} initialQuery={project.productTarget} active={active && !checking} />
+            <ProjectLiterature key={project.id} projectId={project.id} initialQuery={project.productTarget}
+              active={active && !checking} sourceRecordId={sourceRecordId} onClearSource={() => setView('literature')} />
           </div>
         ) : (
           <div className="page col gap-md">
@@ -48,10 +50,12 @@ export function LiteratureWorkspace({ active }: { active: boolean }): JSX.Elemen
   )
 }
 
-export function ProjectLiterature({ projectId, initialQuery, active = true }: {
+export function ProjectLiterature({ projectId, initialQuery, active = true, sourceRecordId, onClearSource }: {
   projectId: string
   initialQuery: string
   active?: boolean
+  sourceRecordId?: string | null
+  onClearSource?: () => void
 }): JSX.Element {
   const { t } = useI18n()
   const [records, setRecords] = useState<LiteratureRecord[] | null>(null)
@@ -146,13 +150,15 @@ export function ProjectLiterature({ projectId, initialQuery, active = true }: {
     }
   })
 
-  const visible = (records ?? []).filter((record) => (!filesOnly || record.attachments.length > 0) &&
-    [record.title, record.doi, record.firstAuthor, record.year].some((value) =>
-      value?.toString().toLowerCase().includes(filter.trim().toLowerCase())))
+  const visible = (records ?? []).filter((record) => sourceRecordId
+    ? record.id === sourceRecordId
+    : (!filesOnly || record.attachments.length > 0) &&
+      [record.title, record.doi, record.firstAuthor, record.year].some((value) =>
+        value?.toString().toLowerCase().includes(filter.trim().toLowerCase())))
 
   return (
     <div className="col gap-lg">
-      <section className="card pad-lg col gap-sm">
+      {!sourceRecordId && <section className="card pad-lg col gap-sm">
         <h2 className="card-title">{t('literature.searchHeading')}</h2>
         <form className="literature-search" onSubmit={search}>
           <label className="field">
@@ -185,7 +191,7 @@ export function ProjectLiterature({ projectId, initialQuery, active = true }: {
             </div>
           })}
         </div>}
-      </section>
+      </section>}
 
       <div className="literature-feedback col gap-sm" aria-live="polite">
         {busy && <p role="status">{t('literature.working')}</p>}
@@ -195,15 +201,17 @@ export function ProjectLiterature({ projectId, initialQuery, active = true }: {
 
       <section className="card pad-lg col gap-md">
         <div className="card-head">
-          <h2 className="card-title">{t('literature.savedHeading', { count: records?.length ?? 0 })}</h2>
-          <div className="row gap-sm wrap">
-            <button className="btn" disabled={busy || !records} onClick={() => setEditor('new')}>{t('literature.manualAdd')}</button>
-            <button className="btn btn-primary" disabled={busy || !records} onClick={() => importFiles(null)}>{t('literature.importFiles')}</button>
-          </div>
+          <h2 className="card-title">{sourceRecordId ? t('knowledge.literature') : t('literature.savedHeading', { count: records?.length ?? 0 })}</h2>
+          {sourceRecordId ? <button className="btn btn-sm" onClick={onClearSource}>{t('knowledge.showAllLiterature')}</button> : (
+            <div className="row gap-sm wrap">
+              <button className="btn" disabled={busy || !records} onClick={() => setEditor('new')}>{t('literature.manualAdd')}</button>
+              <button className="btn btn-primary" disabled={busy || !records} onClick={() => importFiles(null)}>{t('literature.importFiles')}</button>
+            </div>
+          )}
         </div>
-        {editor && <LiteratureEditor key={editor === 'new' ? editor : editor.id} record={editor === 'new' ? undefined : editor}
+        {editor && (!sourceRecordId || (editor !== 'new' && editor.id === sourceRecordId)) && <LiteratureEditor key={editor === 'new' ? editor : editor.id} record={editor === 'new' ? undefined : editor}
           disabled={busy} onSave={save} onClose={() => setEditor(null)} />}
-        {records?.length ? <div className="literature-filters row gap-md wrap">
+        {!sourceRecordId && records?.length ? <div className="literature-filters row gap-md wrap">
           <input aria-label={t('literature.filter')} placeholder={t('literature.filter')} value={filter} onChange={(event) => setFilter(event.target.value)} />
           <label className="checkbox-row">
             <input type="checkbox" checked={filesOnly} onChange={(event) => setFilesOnly(event.target.checked)} />
@@ -213,8 +221,8 @@ export function ProjectLiterature({ projectId, initialQuery, active = true }: {
         {!records && (error
           ? <div><button className="btn btn-sm" onClick={() => { setError(''); setRetry((value) => value + 1) }}>{t('common.retry')}</button></div>
           : <p role="status">{t('literature.loading')}</p>)}
-        {records && !records.length && <p className="muted">{t('literature.empty')}</p>}
-        {!!records?.length && !visible.length && <p className="muted">{t('literature.noMatches')}</p>}
+        {records && !visible.length && <p className="muted">{t(sourceRecordId ? 'knowledge.sourceUnavailable'
+          : records.length ? 'literature.noMatches' : 'literature.empty')}</p>}
         {visible.map((record) => (
           <article className="literature-record col gap-sm" key={record.id}>
             <div className="literature-result">
@@ -238,7 +246,7 @@ export function ProjectLiterature({ projectId, initialQuery, active = true }: {
         ))}
       </section>
 
-      {active && preview && <Drawer title={preview.name} onClose={() => setPreview(null)} actions={
+      {active && preview && (!sourceRecordId || preview.recordId === sourceRecordId) && <Drawer title={preview.name} onClose={() => setPreview(null)} actions={
         <button className="btn btn-sm" disabled={busy} onClick={() => void run(() =>
           window.api.openLiteratureFile(projectId, preview.recordId, preview.fileId))}>{t('literature.openOriginal')}</button>
       }>
