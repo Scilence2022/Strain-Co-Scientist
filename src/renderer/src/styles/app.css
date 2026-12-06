@@ -1510,7 +1510,7 @@ input, select, textarea { font-size: 14px; }
 .research-step-provider { font-size: var(--fs-xs); }
 .research-step-model { font: var(--fs-xs) var(--font-mono); }
 .research-step-detail { min-width: 0; padding: 20px; }
-.research-step-detail h2, .model-defaults h2 { font-size: var(--fs-lg); }
+.research-step-detail h3, .model-defaults h2 { font-size: var(--fs-lg); }
 .research-model-options { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .research-model-option {
   display: flex;

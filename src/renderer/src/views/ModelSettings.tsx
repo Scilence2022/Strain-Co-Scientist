@@ -27,7 +27,7 @@ function modelChoices(llm: AppSettings['llm'], step: AgentRole): ModelRef[] {
   return override && !presets.some((ref) => sameModel(ref, override)) ? [...presets, override] : presets
 }
 
-export function ResearchStepsTab({ draft, patch, step, onSelectStep, onOpenProviders }: SettingsEditor & {
+export function ResearchStepsSection({ draft, patch, step, onSelectStep, onOpenProviders }: SettingsEditor & {
   step: AgentRole
   onSelectStep: (role: AgentRole) => void
   onOpenProviders: () => void
@@ -36,11 +36,14 @@ export function ResearchStepsTab({ draft, patch, step, onSelectStep, onOpenProvi
   const { llm } = draft
 
   return (
-    <section className="research-models col gap-md" aria-label={t('settings.researchSteps')}>
-      <header className="row wrap gap-sm">
+    <section className="research-models col gap-md" aria-labelledby="settings-research-steps-title">
+      <header className="col gap-sm">
+        <div className="row wrap gap-sm">
+          <h2 id="settings-research-steps-title" className="card-title">{t('settings.researchSteps')}</h2>
+          <span className="spacer" />
+          <button type="button" className="btn btn-sm" onClick={onOpenProviders}>{t('settings.manageProviders')}</button>
+        </div>
         <p className="hint">{t('settings.chooseOneModelPerStep')}</p>
-        <span className="spacer" />
-        <button type="button" className="btn btn-sm" onClick={onOpenProviders}>{t('settings.manageProviders')}</button>
       </header>
       <div className="research-model-workspace">
         <nav className="card research-step-list" aria-label={t('settings.researchSteps')}>
@@ -104,7 +107,7 @@ function StepModels({ step, draft, patch }: SettingsEditor & { step: AgentRole }
   return (
     <section className="card research-step-detail col gap-md" aria-labelledby={`${groupId}-step`}>
       <header className="row wrap gap-sm">
-        <h2 id={`${groupId}-step`}>{t(`agent.${step}`)}</h2>
+        <h3 id={`${groupId}-step`}>{t(`agent.${step}`)}</h3>
         <span className="spacer" />
         {!candidate && defaultProvider && (
           <button type="button" className="btn btn-sm" onClick={() => setCandidate({ provider: defaultProvider.id, model: '' })}>

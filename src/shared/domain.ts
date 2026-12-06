@@ -788,8 +788,8 @@ export type AgentModelOverrides = Partial<Record<AgentRole, ModelRef>>
 
 /**
  * Per-provider credentials and discovered models, configured on the Providers
- * tab. Research Steps and Model Defaults assign {@link ModelRef}s that point at these
- * accounts.
+ * tab. Research steps in the Research engine tab and the Model defaults tab assign
+ * {@link ModelRef}s that point at these accounts.
  */
 export interface ProviderAccountConfig {
   /** Whether this provider is available for model selection. */
