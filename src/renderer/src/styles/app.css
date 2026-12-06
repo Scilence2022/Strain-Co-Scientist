@@ -1520,6 +1520,10 @@ input, select, textarea { font-size: 14px; }
 .research-step-model { font: var(--fs-xs) var(--font-mono); }
 .research-step-detail { min-width: 0; padding: 20px; }
 .research-step-detail h3, .model-defaults h2 { font-size: var(--fs-lg); }
+.research-worker-draft-fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.research-worker-draft-fields .model-ref { min-width: 0; flex: 1 1 290px; }
+.research-worker-draft-fields .research-worker-draft-weight { flex: 0 1 110px; margin: 0; }
+.research-worker-draft-remove { align-self: flex-start; margin-top: 24px; }
 .research-model-options { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .research-model-option {
   display: flex;
