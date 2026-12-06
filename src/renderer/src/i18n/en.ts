@@ -63,7 +63,7 @@ export const en = {
   'knowledge.title': 'Knowledge base',
   'knowledge.selectProject': 'Select a research project to browse its knowledge base.',
   'knowledge.search': 'Search project records',
-  'knowledge.searchPlaceholder': 'Title, author, DOI, batch label, or record ID',
+  'knowledge.searchPlaceholder': 'Title, author, DOI, record ID, or words inside a record',
   'knowledge.recordType': 'Record type',
   'knowledge.allTypes': 'All types',
   'knowledge.literature': 'Literature',

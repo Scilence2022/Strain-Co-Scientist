@@ -180,15 +180,18 @@ compare strategies → choose an experimental batch → record results → refin
 Engine telemetry remains available under **Research details**.
 
 Open **Workspace → Knowledge base** to search the selected project's saved
-literature, candidate designs, experimental results, and research roadmaps.
-Search by record title, author, DOI, batch label, or record ID and filter by
-record type. Each result opens the corresponding source record, including older
-roadmaps. The list displays design evidence grades, excluded experiment results,
-and AI-generated syntheses.
+literature, candidate designs with their reviews, experimental results, and
+research roadmaps. Search by title, author, DOI, record ID, or words inside a
+record — design mechanisms, risks and cited sources, experimental observations,
+review narratives, roadmap summaries and critique patterns — and filter by
+record type. Each result shows the passage that matched and opens the
+corresponding source record, including older roadmaps. The list displays design
+evidence grades, excluded experiment results, and AI-generated syntheses.
 
-[MiniSearch](https://github.com/lucaong/minisearch) indexes metadata and roadmap
-topic titles locally. Existing project records are searchable offline without a
-separate service. Open the original record for attachments and full content.
+[MiniSearch](https://github.com/lucaong/minisearch) builds the index locally from
+the project's records. Existing project records are searchable offline without a
+separate service. Literature is indexed by title, author, year, and DOI; open the
+original record for attachments and full text.
 
 ### 1. Define a research project
 
