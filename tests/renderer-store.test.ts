@@ -22,6 +22,24 @@ function setup() {
 }
 
 describe('renderer synchronization', () => {
+  it('opens the original knowledge record and clears its selection when switching projects', async () => {
+    const { store } = setup()
+    store.getState().openKnowledgeSource('design', 'candidate')
+    expect(store.getState()).toMatchObject({ view: 'designs', selectedDesignId: 'candidate', sourceRecordId: null })
+    store.getState().openKnowledgeSource('literature', 'paper')
+    expect(store.getState()).toMatchObject({ view: 'literature', selectedDesignId: null, sourceRecordId: 'paper' })
+    store.getState().setView('literature')
+    expect(store.getState().sourceRecordId).toBeNull()
+    store.getState().openKnowledgeSource('result', 'run')
+    expect(store.getState()).toMatchObject({ view: 'experiments', experimentSection: 'notebook', sourceRecordId: 'run' })
+    store.getState().openExperiments('notebook')
+    expect(store.getState().sourceRecordId).toBeNull()
+    store.getState().openKnowledgeSource('roadmap', 'past-overview')
+    expect(store.getState()).toMatchObject({ view: 'overview', sourceRecordId: 'past-overview' })
+    await store.getState().selectCampaign('campaign1')
+    expect(store.getState().sourceRecordId).toBeNull()
+  })
+
   it('initializes once and has one subscription under StrictMode', async () => {
     const { store, api, unsubscribe } = setup()
     await Promise.all([store.getState().init(), store.getState().init()])

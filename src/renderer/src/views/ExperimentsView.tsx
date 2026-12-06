@@ -12,7 +12,7 @@ import { currentBatch } from '@shared/resultNotebook'
 import { experimentBrief, exportName } from '@shared/workbench'
 import { useStore, type ExperimentSection } from '../store/useStore'
 import { Empty, EvidenceBadge } from '../components/ui'
-import { RecordResultForm } from '../components/Results'
+import { RecordResultForm, ResultsList } from '../components/Results'
 import { ExportButton } from '../components/ExportButton'
 import { IconExperiment } from '../components/Icons'
 import { CalibrationScatter, BiasTrend } from '../components/Charts'
@@ -20,7 +20,7 @@ import { ResultNotebook } from './ResultNotebook'
 
 export function ExperimentsView(): JSX.Element {
   const { t } = useI18n()
-  const { snapshot, refreshSnapshot, openDesign, setView, experimentSection, openExperiments } =
+  const { snapshot, refreshSnapshot, openDesign, setView, experimentSection, openExperiments, sourceRecordId } =
     useStore()
   const [recordingId, setRecordingId] = useState('')
   if (!snapshot)
@@ -40,6 +40,8 @@ export function ExperimentsView(): JSX.Element {
   const currentIds = new Set(currentDesigns.map((design) => design.id))
   const terminal = ['completed', 'stopped', 'error'].includes(snapshot.campaign.status)
   const pathway = engineeringScope(snapshot.campaign)?.pathway
+  const sourceResult = sourceRecordId ? snapshot.results.find(({ id }) => id === sourceRecordId) : undefined
+  const sourceDesign = sourceResult ? snapshot.designs.find(({ id }) => id === sourceResult.designId) : undefined
   const record = (id?: string): void => {
     if (id) setRecordingId(id)
     openExperiments('record')
@@ -155,14 +157,27 @@ export function ExperimentsView(): JSX.Element {
           )}
         </section>
       )}
-      {experimentSection === 'notebook' && (
+      {experimentSection === 'notebook' && (sourceRecordId ? (
+        <section className="card pad-lg col gap-md">
+          <div className="card-head row wrap">
+            <h2 className="card-title">{sourceResult?.runLabel || t('notebook.record', { id: sourceRecordId })}</h2>
+            <button className="btn btn-sm" onClick={() => openExperiments('notebook')}>{t('knowledge.showAllResults')}</button>
+          </div>
+          {sourceResult ? <>
+            {sourceDesign && <button className="text-button knowledge-source" onClick={() => openDesign(sourceDesign.id)}>
+              {sourceDesign.title}
+            </button>}
+            <ResultsList results={[sourceResult]} design={sourceDesign} readOnly />
+          </> : <p className="muted">{t('knowledge.sourceUnavailable')}</p>}
+        </section>
+      ) : (
         <ResultNotebook
           snapshot={snapshot}
           onRecord={() => record()}
           openDesign={openDesign}
           onChanged={refreshSnapshot}
         />
-      )}
+      ))}
       {experimentSection === 'calibration' && <Calibration snapshot={snapshot} />}
     </div>
   )

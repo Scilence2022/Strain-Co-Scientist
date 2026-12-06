@@ -6,6 +6,7 @@ import { TopBar } from './views/TopBar'
 import { Dashboard } from './views/Dashboard'
 import { Campaigns } from './views/Campaigns'
 import { LiteratureWorkspace } from './views/LiteratureWorkspace'
+import { KnowledgeBase } from './views/KnowledgeBase'
 import { LiteratureResearch } from './views/LiteratureResearch'
 import { EngineeringPlanning } from './views/EngineeringPlanning'
 import { Workbench } from './views/Workbench'
@@ -160,6 +161,8 @@ function renderView(view: Exclude<ViewKey, 'literature'>): JSX.Element {
       return <Dashboard />
     case 'campaigns':
       return <Campaigns />
+    case 'knowledge':
+      return <KnowledgeBase />
     case 'hosts':
       return <EngineeringPlanning key="hosts" stage="hosts" />
     case 'pathways':

@@ -8,12 +8,14 @@ import type {
 import type { PlanningStage } from '@shared/engineering'
 import type { EngineEvent, PreloadBridge } from '@shared/ipc'
 import type { MetabolicReference } from '@shared/metabolicReference'
+import type { KnowledgeKind } from '../knowledgeSearch'
 
 export type ViewKey =
   | 'dashboard'
   | 'monitor'
   | 'campaigns'
   | 'literature'
+  | 'knowledge'
   | 'literature-research'
   | 'hosts'
   | 'pathways'
@@ -27,6 +29,10 @@ export type ViewKey =
   | 'settings'
 
 export type ExperimentSection = 'queue' | 'record' | 'notebook' | 'calibration'
+
+const knowledgeSourceViews = {
+  literature: 'literature', design: 'designs', result: 'experiments', roadmap: 'overview'
+} as const satisfies Record<KnowledgeKind, ViewKey>
 
 type WorkspaceTask = {
   view: ViewKey
@@ -46,6 +52,8 @@ export type PlanningSuggestion =
 interface State {
   experimentSection: ExperimentSection
   openExperiments: (section: ExperimentSection) => void
+  sourceRecordId: string | null
+  openKnowledgeSource: (kind: KnowledgeKind, id: string) => void
   ready: boolean
   error: string | null
   loadingSnapshot: boolean
@@ -95,7 +103,9 @@ export function createAppStore(bridge: () => PreloadBridge) {
     const loadSnapshot = async (id: string | null, clear: boolean): Promise<void> => {
       const version = ++requestVersion
       pending = id ? { id, events: [] } : null
-      set({ selectedId: id, loadingSnapshot: !!id && (clear || !get().snapshot), error: null, ...(clear ? { snapshot: null, selectedDesignId: null, experimentSection: 'queue' as const } : {}) })
+      set({ selectedId: id, loadingSnapshot: !!id && (clear || !get().snapshot), error: null, ...(clear ? {
+        snapshot: null, selectedDesignId: null, sourceRecordId: null, experimentSection: 'queue' as const
+      } : {}) })
       if (!id) {
         set({ snapshot: null })
         return
@@ -124,7 +134,14 @@ export function createAppStore(bridge: () => PreloadBridge) {
       snapshot: null,
       view: 'dashboard',
       experimentSection: 'queue',
-      openExperiments: (experimentSection) => set({ view: 'experiments', experimentSection }),
+      openExperiments: (experimentSection) => set({ view: 'experiments', experimentSection, sourceRecordId: null }),
+      sourceRecordId: null,
+      openKnowledgeSource: (kind, id) => set({
+        view: knowledgeSourceViews[kind],
+        sourceRecordId: kind === 'design' ? null : id,
+        selectedDesignId: kind === 'design' ? id : null,
+        ...(kind === 'result' ? { experimentSection: 'notebook' as const } : {})
+      }),
       selectedDesignId: null,
       workspaceTasks: new Map(),
       referenceLookup: { query: '' },
@@ -200,7 +217,7 @@ export function createAppStore(bridge: () => PreloadBridge) {
       },
       clearError: () => set({ error: null }),
       reportError: (error) => set({ error: messageOf(error) }),
-      setView: (view) => set({ view }),
+      setView: (view) => set({ view, sourceRecordId: null }),
       selectCampaign: (id) => loadSnapshot(id, true),
       refreshSnapshot: () => loadSnapshot(get().selectedId, false),
       refreshCampaigns: async () => {

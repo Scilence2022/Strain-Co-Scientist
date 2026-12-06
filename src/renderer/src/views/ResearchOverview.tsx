@@ -82,8 +82,8 @@ function buildMarkdown(snapshot: CampaignSnapshot, meta: MetaReview): string {
 }
 
 export function ResearchOverview(): JSX.Element {
-  const { t } = useI18n()
-  const { snapshot, openDesign, setView, workspaceTasks, runWorkspaceTask } = useStore()
+  const { t, dateTime } = useI18n()
+  const { snapshot, openDesign, setView, workspaceTasks, runWorkspaceTask, sourceRecordId } = useStore()
   const [exportError, setExportError] = useState<string | null>(null)
   const [exported, setExported] = useState(false)
 
@@ -95,10 +95,12 @@ export function ResearchOverview(): JSX.Element {
   const busy = task?.status === 'running'
   const error = exportError ?? (task?.status === 'failed' ? task.message : null)
   const latest = snapshot.metaReviews.filter((meta) => meta.engineeringScopeId === engineeringScopeId(snapshot.campaign)).at(-1)
+  const source = sourceRecordId ? snapshot.metaReviews.find(({ id }) => id === sourceRecordId) : latest
+  const historical = !!sourceRecordId && sourceRecordId !== latest?.id
   // A meta-review record can exist with an empty overview (e.g. an LLM parse
   // failure at end-of-run). Treat that as "not generated" so the scientist can
   // retry, rather than showing a blank card.
-  const meta = latest && (latest.overview.summary.trim() || latest.overview.areas.length > 0) ? latest : undefined
+  const meta = source && (source.overview.summary.trim() || source.overview.areas.length > 0) ? source : undefined
   const designTitle = (id: string) => snapshot.designs.find((d) => d.id === id)?.title
 
   const generate = () => {
@@ -127,6 +129,11 @@ export function ResearchOverview(): JSX.Element {
   }
 
   if (!meta) {
+    if (sourceRecordId) return <div className="page">
+      <Empty title={t('knowledge.sourceUnavailable')} action={
+        <button className="btn" onClick={() => setView('overview')}>{t('knowledge.currentRoadmap')}</button>
+      } />
+    </div>
     return (
       <div className="page">
         <Empty
@@ -151,17 +158,20 @@ export function ResearchOverview(): JSX.Element {
       <div className="row">
         <div>
           <h2 style={{ fontSize: 'var(--fs-xl)', marginBottom: 6 }}>{t('common.engineeringRoadmap')}</h2>
-          <div className="faint" style={{ fontSize: 'var(--fs-sm)' }}>{t('overview.synthesisedByTheMetaReviewAgent', { cycle: meta.cycle })}</div>
+          <div className="faint" style={{ fontSize: 'var(--fs-sm)' }}>
+            {t('overview.synthesisedByTheMetaReviewAgent', { cycle: meta.cycle })}
+            {historical && ` · ${dateTime(meta.createdAt)}`}
+          </div>
         </div>
         <span className="spacer" />
-        <div className="row gap-sm">
+        {historical ? <button className="btn btn-sm" onClick={() => setView('overview')}>{t('knowledge.currentRoadmap')}</button> : <div className="row gap-sm">
           <button className="btn btn-sm" onClick={exportOverview} title={t('overview.exportTheCompleteResearchOverviewAs')}>
             <IconDownload size={13} /> {exported ? t('overview.exported') : t('overview.export')}
           </button>
           <button className="btn btn-sm" onClick={generate} disabled={busy} title={t('overview.reSynthesiseFromTheCurrentCampaign')}>
             <IconRefresh size={13} /> {busy ? t('overview.regenerating') : t('overview.regenerate')}
           </button>
-        </div>
+        </div>}
       </div>
       {error && <div className="badge err" style={{ alignSelf: 'flex-start' }}>{error}</div>}
 

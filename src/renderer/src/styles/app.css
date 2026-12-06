@@ -1103,6 +1103,20 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
 .page-heading h1, .workbench h1 { font-size: 28px; font-weight: 600; letter-spacing: -.65px; line-height: 1.25; }
 .page-heading p { margin: 10px 0 0; line-height: 1.6; }
+.knowledge-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.knowledge-filters .field { margin: 0; }
+.knowledge-list { list-style: none; margin: 0; padding: 0; }
+.knowledge-item { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+.knowledge-item > .col { min-width: 0; overflow-wrap: anywhere; }
+.text-button.knowledge-source { align-self: flex-start; font-weight: 600; }
+
+@media (max-width: 720px) {
+  .knowledge-filters { grid-template-columns: 1fr; }
+}
 .welcome { padding: 32px 16px; max-width: 800px; }
 .welcome h1 { font-size: 42px; line-height: 1.2; letter-spacing: -1.1px; }
 .welcome p { font-size: 16px; line-height: 1.8; color: var(--text-muted); max-width: 650px; margin: 24px 0; }
