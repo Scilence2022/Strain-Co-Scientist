@@ -2,7 +2,7 @@ import type { Campaign, Review, ReviewType, StrainDesign, CriterionKey } from '@
 import { CRITERIA_KEYS } from '@shared/domain'
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
-import { reviewPrompt, SYSTEM_PREAMBLE } from '../prompts'
+import { knowledgeQueries, reviewPrompt, SYSTEM_PREAMBLE } from '../prompts'
 import { clampScore } from './util'
 import { resultFingerprint } from '../learn/Calibration'
 
@@ -70,13 +70,17 @@ export class ReflectionAgent {
     // calibration review, and useful context for every other mode.
     const results = this.ctx.store.getResultsForDesign(campaign.id, design.id)
     const fingerprint = type === 'calibration' ? resultFingerprint(results) : undefined
+    // What the project has recorded about this design's targets.
+    const targets = design.interventions.flatMap(({ targets: genes }) => genes)
+    const knowledge = await this.ctx.knowledgeContext(campaign.id, knowledgeQueries(campaign, targets, [design.title]))
     const prompt = `${reviewPrompt(
       campaign,
       design,
       type,
       literature,
       geneEvidence,
-      results.length ? results : undefined
+      results.length ? results : undefined,
+      knowledge?.text
     )}${metaFeedback ? `\n\nMETA-REVIEW FEEDBACK TO HONOUR:\n${metaFeedback}` : ''}`
 
     const res = await this.ctx.llm.complete({

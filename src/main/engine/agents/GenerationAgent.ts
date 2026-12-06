@@ -2,7 +2,7 @@ import type { Campaign, StrainDesign } from '@shared/domain'
 import { effectiveHost, formatHost, inEngineeringScope } from '@shared/engineering'
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
-import { generationPrompt, SYSTEM_PREAMBLE, type GenerationStrategy } from '../prompts'
+import { generationPrompt, knowledgeQueries, SYSTEM_PREAMBLE, type GenerationStrategy } from '../prompts'
 import { coerceDesign, toDesignObjects } from './util'
 
 /**
@@ -34,10 +34,13 @@ export class GenerationAgent {
       ])
       if (finding) literature = finding.summary
     }
+    // What the project has already recorded about this goal.
+    const knowledge = await this.ctx.knowledgeContext(campaign.id, knowledgeQueries(campaign))
 
     const prompt = generationPrompt(campaign, strategy, {
       count,
       literature,
+      knowledge: knowledge?.text,
       metaFeedback,
       empiricalPriors,
       existingTitles: existingTitles.slice(-20)
@@ -62,6 +65,8 @@ export class GenerationAgent {
       .filter((d): d is StrainDesign => !!d)
 
     designs.forEach((d) => this.ctx.upsertDesign(d))
+    const grounded = literature ? ' (literature-grounded)' : ''
+    const grounding = knowledge ? { knowledgeEntries: knowledge.entries, literaturePassages: knowledge.passages } : {}
     if (designs.length === 0) {
       // Make the failure diagnosable instead of a bland "0 designs": record the
       // stop reason, output-token count, and a snippet of the raw model output.
@@ -70,15 +75,10 @@ export class GenerationAgent {
         campaign.id,
         'generation',
         'warning',
-        `Generated 0 designs via ${strategy} strategy${literature ? ' (literature-grounded)' : ''} — ` +
+        `Generated 0 designs via ${strategy} strategy${grounded} — ` +
           `no parseable design in model output (stop: ${res.stopReason ?? 'unknown'}, ` +
           `${res.usage.outputTokens} output tokens)${truncated ? '; output was truncated — raise the model max output tokens' : ''}.`,
-        {
-          strategy,
-          stopReason: res.stopReason,
-          outputTokens: res.usage.outputTokens,
-          rawSnippet: res.text.slice(0, 400)
-        }
+        { strategy, ...grounding, stopReason: res.stopReason, outputTokens: res.usage.outputTokens, rawSnippet: res.text.slice(0, 400) }
       )
       throw new Error(`Generation returned no usable designs (stop reason: ${res.stopReason ?? 'unknown'})`)
     } else {
@@ -86,8 +86,8 @@ export class GenerationAgent {
         campaign.id,
         'generation',
         'success',
-        `Generated ${designs.length} designs via ${strategy} strategy${literature ? ' (literature-grounded)' : ''}`,
-        { strategy }
+        `Generated ${designs.length} designs via ${strategy} strategy${grounded}`,
+        { strategy, ...grounding }
       )
     }
     return designs

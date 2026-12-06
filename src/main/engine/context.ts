@@ -18,6 +18,7 @@ import type { Store } from '../memory/Store'
 import type { LLMClient } from '../llm'
 import type { DeepResearchClient } from '../mcp/DeepResearchClient'
 import type { CodexomicsClient } from '../mcp/CodexomicsClient'
+import type { KnowledgeContext, KnowledgeRetrieval } from '../knowledge/KnowledgeRetrieval'
 
 /**
  * Shared services and persistence/emit helpers handed to every agent. Centralises
@@ -31,7 +32,9 @@ export class EngineContext {
     public codexomics: CodexomicsClient,
     public settings: AppSettings,
     private emitter: (event: EngineEvent) => void,
-    public readonly signal?: AbortSignal
+    public readonly signal?: AbortSignal,
+    /** Project knowledge retrieval; absent in tests that do not exercise it. */
+    public readonly knowledge?: KnowledgeRetrieval
   ) {}
 
   /** Give each campaign its own cancellation scope while sharing services. */
@@ -45,11 +48,29 @@ export class EngineContext {
       },
       ping: (model) => this.llm.ping(model)
     }
-    return new EngineContext(this.store, llm, this.deepResearch, this.codexomics, this.settings, this.emitter, signal)
+    return new EngineContext(this.store, llm, this.deepResearch, this.codexomics, this.settings, this.emitter, signal, this.knowledge)
   }
 
   emit(event: EngineEvent): void {
     this.emitter(event)
+  }
+
+  /**
+   * Project knowledge for a prompt. A storage failure is logged rather than
+   * failing the agent task, so a damaged entries file never halts the loop.
+   */
+  async knowledgeContext(campaignId: string, queries: string[]): Promise<KnowledgeContext | undefined> {
+    if (!this.knowledge) return undefined
+    try {
+      const context = await this.knowledge.context(campaignId, queries)
+      this.signal?.throwIfAborted()
+      return context
+    } catch (error) {
+      this.signal?.throwIfAborted()
+      this.log(campaignId, 'system', 'warning',
+        `Project knowledge could not be retrieved: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
   }
 
   log(

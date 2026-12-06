@@ -11,7 +11,8 @@ function setup(text: string) {
     store: { getResultsForDesign: () => [] },
     deepResearch: { available: false }, codexomics: { available: false },
     settings: { safety: { enforceBiosafety: true } },
-    upsertDesign: vi.fn(), addMatch: vi.fn(), addReview: vi.fn(), log: vi.fn(), newId: () => 'match1'
+    upsertDesign: vi.fn(), addMatch: vi.fn(), addReview: vi.fn(), log: vi.fn(), newId: () => 'match1',
+    knowledgeContext: vi.fn().mockResolvedValue(undefined)
   }
   return { ctx, context: ctx as unknown as EngineContext }
 }

@@ -1,7 +1,7 @@
 import type { Campaign, EvolutionStrategy, StrainDesign } from '@shared/domain'
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
-import { evolutionPrompt, SYSTEM_PREAMBLE } from '../prompts'
+import { evolutionPrompt, knowledgeQueries, SYSTEM_PREAMBLE } from '../prompts'
 import { coerceDesign } from './util'
 
 /**
@@ -36,6 +36,9 @@ export class EvolutionAgent {
     const parentResults = parents.flatMap((p) =>
       this.ctx.store.getResultsForDesign(campaign.id, p.id)
     )
+    // What the project has recorded about the parents' targets.
+    const knowledge = await this.ctx.knowledgeContext(campaign.id, knowledgeQueries(campaign,
+      parents.flatMap((parent) => parent.interventions.flatMap(({ targets }) => targets)), parents.map((parent) => parent.title)))
     const res = await this.ctx.llm.complete({
       agent: 'evolution',
       system: SYSTEM_PREAMBLE,
@@ -43,7 +46,8 @@ export class EvolutionAgent {
         literature,
         metaFeedback,
         empiricalPriors,
-        parentResults
+        parentResults,
+        knowledge: knowledge?.text
       }),
       effort: 'medium',
       think: true,

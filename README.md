@@ -209,6 +209,18 @@ deleting it. Entries are searched with the other records in the **Search** tab
 and open in the entries list. They are stored with the project and removed with
 it.
 
+The research loop uses this knowledge rather than only storing it. Before
+generating, reviewing, or refining a design, the engine retrieves the active
+entries and attached-literature passages that match the design's gene targets
+and the research goal — every term of a query must match, and queries run from
+the most specific (a target with the product) to the broadest (product, pathway,
+host), so a recorded negative result about one gene is found even in a large
+goal. Matches are added to the prompt as priors with their scope and sources,
+with instructions to build on or explicitly challenge them and never to treat
+them as measurements of the design at hand; refuted and retired entries are not
+injected. The Activity log records how many entries and passages grounded each
+generation, review, and evolution task.
+
 ### 1. Define a research project
 
 Open **Research projects → New project**. The three-step brief asks for:
