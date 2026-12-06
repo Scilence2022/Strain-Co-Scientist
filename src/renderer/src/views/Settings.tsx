@@ -2,7 +2,7 @@ import { isLocale, LOCALES, useI18n, type MessageKey } from '../i18n'
 import { useRef, useState } from 'react'
 import { useStore } from '../store/useStore'
 import { IconCheck, IconRefresh } from '../components/Icons'
-import { ModelDefaultsTab, ResearchStepsTab } from './ModelSettings'
+import { ModelDefaultsTab, ResearchStepsSection } from './ModelSettings'
 import { ProviderSettings, type ModelDiscovery } from './ProviderSettings'
 import type { AgentRole, AppSettings, LLMProvider, ProviderAccountConfig, UiTheme } from '@shared/domain'
 import type { LlmPingResult, McpTestResult, McpTool, ProviderCredentials, ProviderModelProbe } from '@shared/ipc'
@@ -13,14 +13,13 @@ const THEME_OPTIONS: { value: UiTheme; label: MessageKey }[] = [
   { value: 'light', label: 'settings.light' }
 ]
 
-type TabKey = 'steps' | 'providers' | 'models' | 'appearance' | 'engine' | 'grounding'
+type TabKey = 'engine' | 'models' | 'providers' | 'appearance' | 'grounding'
 
 const TABS: { key: TabKey; label: MessageKey }[] = [
-  { key: 'steps', label: 'settings.researchSteps' },
+  { key: 'engine', label: 'settings.engine' },
   { key: 'models', label: 'settings.modelDefaults' },
   { key: 'providers', label: 'common.providers' },
   { key: 'appearance', label: 'settings.appearance' },
-  { key: 'engine', label: 'settings.engine' },
   { key: 'grounding', label: 'settings.mcpServers' }
 ]
 
@@ -35,7 +34,7 @@ export function Settings(): JSX.Element {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState<string>()
-  const [tab, setTab] = useState<TabKey>('steps')
+  const [tab, setTab] = useState<TabKey>('engine')
   const [step, setStep] = useState<AgentRole>('generation')
   const [providerId, setProviderId] = useState<LLMProvider>(settings?.llm.tiers.fastTier.provider ?? 'anthropic')
   const [tests, setTests] = useState<Record<string, McpTestResult | 'loading'>>({})
@@ -196,16 +195,19 @@ export function Settings(): JSX.Element {
                 onRefresh={refreshModels}
                 onShortlist={(id, models) => mutateAccount(id, (account) => { account.selectedModels = models })}
                 onAssign={(provider, model, tier) => patch((d) => { d.llm.tiers[tier] = { provider, model } })}
-                onOpenSteps={() => switchTab('steps')} />
+                onOpenSteps={() => switchTab('engine')} />
             )}
-            {tab === 'steps' && (
-              <ResearchStepsTab draft={draft} patch={patch} step={step} onSelectStep={setStep} onOpenProviders={() => switchTab('providers')} />
+            {tab === 'engine' && (
+              <div className="col gap-lg">
+                <ResearchStepsSection draft={draft} patch={patch} step={step} onSelectStep={setStep}
+                  onOpenProviders={() => switchTab('providers')} />
+                <EngineRunSettings draft={draft} patch={patch} />
+              </div>
             )}
             {tab === 'models' && (
               <ModelDefaultsTab draft={draft} patch={patch} llmTest={testResult} onTest={testLlm} />
             )}
             {tab === 'appearance' && <AppearanceTab draft={draft} patch={patch} />}
-            {tab === 'engine' && <EngineTab draft={draft} patch={patch} />}
             {tab === 'grounding' && <GroundingTab draft={draft} patch={patch} tests={tests} onTestMcp={testMcp} />}
           </>}
         </div>
@@ -268,10 +270,10 @@ function AppearanceTab({
 }
 
 // ---------------------------------------------------------------------------
-// Engine tab
+// Engine run settings
 // ---------------------------------------------------------------------------
 
-function EngineTab({
+function EngineRunSettings({
   draft,
   patch
 }: {
@@ -280,11 +282,12 @@ function EngineTab({
 }): JSX.Element {
   const { t } = useI18n()
   return (
-    <div className="card pad-lg">
-      <div className="card-title" style={{ marginBottom: 14 }}>{t('settings.engine')}</div>
+    <section className="card pad-lg" aria-labelledby="settings-engine-run-title">
+      <h2 id="settings-engine-run-title" className="card-title" style={{ marginBottom: 14 }}>{t('settings.runSettings')}</h2>
       <div className="field">
-        <label>{t('settings.workerConcurrency')}</label>
+        <label htmlFor="settings-worker-concurrency">{t('settings.workerConcurrency')}</label>
         <input
+          id="settings-worker-concurrency"
           type="number"
           min={1}
           max={8}
@@ -299,7 +302,7 @@ function EngineTab({
           checked={draft.safety.enforceBiosafety}
           onChange={(e) => patch((d) => (d.safety.enforceBiosafety = e.target.checked))}
         />{t('settings.enforceBiosafetyGateAutoRejectLow')}</label>
-    </div>
+    </section>
   )
 }
 

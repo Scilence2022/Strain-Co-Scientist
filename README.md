@@ -161,11 +161,11 @@ enter its credentials and enable it. **Refresh models** reads the account's
 catalog using the current key and Base URL. Shortlist catalog IDs for the model
 pickers, or enter a model ID directly.
 
-In **Settings → Research steps**, check the active provider and model for each
-step. Save provider/model options for a step, choose one to activate, or select
-the tier default. **Model defaults** controls the high and fast tiers and shared
-request parameters. **Save changes** applies the settings. Connection tests and
-model discovery work with the draft.
+In **Settings → Research engine → Research steps**, check the active provider and
+model for each step. Save provider/model options for a step, choose one to
+activate, or select the tier default. **Model defaults** controls the high and
+fast tiers and shared request parameters. **Save changes** applies the settings.
+Connection tests and model discovery work with the draft.
 
 For **Zhongkeyu (中科云)**, use a token from its dashboard. The preset uses
 `https://zhongkeyu.com/v1`. Select a chat model ID available to your token.

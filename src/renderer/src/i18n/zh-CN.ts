@@ -959,6 +959,7 @@ export const zhCN = {
   'settings.removeNamedModelOption': '移除 {provider} 的 {model}',
   'settings.requestDefaults': '请求参数',
   'settings.researchSteps': '研究步骤',
+  'settings.runSettings': '运行设置',
   'settings.saved': '已保存',
   'settings.serverUrl': '服务器 URL',
   'settings.settingsSections': '设置分类',
