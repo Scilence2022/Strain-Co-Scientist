@@ -1,6 +1,7 @@
 import type { EngineeringDecision, MetabolicTargetDraft, PlanningStage } from './engineering'
 import type { MetabolicReference } from './metabolicReference'
 import type { CitationReviewInput, CitationReviewResult } from './citationReview'
+import type { KnowledgeEntry, KnowledgeEntryInput } from './knowledge'
 import type {
   LiteratureCandidate, LiteratureCollection, LiteratureEdit, LiteratureFullTextResult, LiteratureImport,
   LiteraturePreview, LiteratureRecord, LiteratureResearchStatus
@@ -167,6 +168,12 @@ export interface IpcApi {
   previewLiteratureFile(projectId: string, recordId: string, fileId: string): Promise<LiteraturePreview>
   /** Passages of the project's attached full texts matching the query; indexes attachments first. */
   searchLiteratureFullText(projectId: string, query: string): Promise<LiteratureFullTextResult>
+
+  // Knowledge entries
+  listKnowledgeEntries(projectId: string): Promise<KnowledgeEntry[]>
+  /** Create an entry, or replace the one with `entryId`; returns the updated list. */
+  saveKnowledgeEntry(projectId: string, input: KnowledgeEntryInput, entryId: string | null): Promise<KnowledgeEntry[]>
+  removeKnowledgeEntry(projectId: string, entryId: string): Promise<KnowledgeEntry[]>
 
   // Research overview
   regenerateOverview(campaignId: string): Promise<OverviewGenResult>

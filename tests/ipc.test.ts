@@ -26,5 +26,17 @@ describe('privileged IPC boundary', () => {
     expect(searchLiteratureFullText).not.toHaveBeenCalled()
     await state.handlers.get('searchLiteratureFullText')!({}, 'campaign1', ' ldhA ')
     expect(searchLiteratureFullText).toHaveBeenCalledWith('campaign1', 'ldhA')
+
+    const save = vi.fn()
+    registerIpc({ knowledge: { save } } as unknown as Engine, () => true)
+    const entry = { statement: 'Promoter X is silent in chassis Y', kind: 'negative-result', status: 'active', sources: [] }
+    await expect(state.handlers.get('saveKnowledgeEntry')!({}, 'campaign1', { ...entry, status: 'refuted' }, null))
+      .rejects.toThrow('Invalid saveKnowledgeEntry request')
+    await expect(state.handlers.get('saveKnowledgeEntry')!({}, '../escape', entry, null)).rejects.toThrow('Invalid saveKnowledgeEntry request')
+    expect(save).not.toHaveBeenCalled()
+    await state.handlers.get('saveKnowledgeEntry')!({}, 'campaign1', entry, null)
+    expect(save).toHaveBeenCalledWith('campaign1', entry, undefined)
+    await state.handlers.get('saveKnowledgeEntry')!({}, 'campaign1', entry, 'entry1')
+    expect(save).toHaveBeenLastCalledWith('campaign1', entry, 'entry1')
   })
 })

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ExperimentalResult, MetaReview, Review } from '../src/shared/domain'
+import type { KnowledgeEntry } from '../src/shared/knowledge'
 import type { LiteratureFullTextResult, LiteraturePassageMatch, LiteratureRecord } from '../src/shared/literature'
 import { createI18n } from '../src/renderer/src/i18n/locale'
-import { createKnowledgeSearch, knowledgeEntries, withFullText } from '../src/renderer/src/knowledgeSearch'
+import { createKnowledgeSearch, knowledgeRecords, withFullText } from '../src/renderer/src/knowledgeSearch'
 import { design, snapshot } from './fixtures'
 
 function review(id: string, designId: string, campaignId: string, narrative: string): Review {
@@ -44,7 +45,7 @@ describe('project knowledge search', () => {
         title: '质量审查', justification: '', exampleExperiments: [], relatedDesignIds: []
       }] }
     }), roadmap('empty', snap.campaign.id, { overview: { summary: ' ', areas: [] } })]
-    const search = createKnowledgeSearch(knowledgeEntries(snap, [paper], createI18n('zh-CN').t))
+    const search = createKnowledgeSearch(knowledgeRecords(snap, [paper], [], createI18n('zh-CN').t))
 
     expect(search('', '').map(({ kind }) => kind)).toEqual(['roadmap', 'result', 'design', 'literature'])
     expect(search('shared', '')).toHaveLength(4)
@@ -80,7 +81,7 @@ describe('project knowledge search', () => {
     snap.metaReviews = [roadmap('cycle', snap.campaign.id, {
       critiquePatterns: ['Side products accumulate'], overview: { summary: 'Flux control was overlooked', areas: [] }
     })]
-    const search = createKnowledgeSearch(knowledgeEntries(snap, [], createI18n('en').t))
+    const search = createKnowledgeSearch(knowledgeRecords(snap, [], [], createI18n('en').t))
 
     expect(search('pntAB', 'design')).toMatchObject([{
       sourceId: 'focused', excerpt: { parts: [
@@ -114,6 +115,24 @@ describe('project knowledge search', () => {
     expect(flat(search('accumulate', 'roadmap')[0].excerpt!)).toBe('Side products accumulate')
     expect(search('Cofactor recycling', 'design')[0].excerpt).toBeUndefined()
   })
+
+  it('indexes knowledge entries by statement, scope, notes and source notes, keeping their status', () => {
+    const entries: KnowledgeEntry[] = [{
+      id: 'entry1', createdAt: 1, updatedAt: 2, author: 'Scientist', kind: 'negative-result', status: 'refuted',
+      statement: 'Promoter X does not express in chassis Y', scope: 'E. coli BL21, M9',
+      sources: [{ kind: 'result', id: 'r1', note: 'No fluorescence detected' }],
+      notes: 'Tested twice', refutation: 'A later batch expressed'
+    }]
+    const search = createKnowledgeSearch(knowledgeRecords(snapshot(), [], entries, createI18n('en').t))
+    expect(search('promoter', 'entry')).toMatchObject([{
+      kind: 'entry', sourceId: 'entry1', title: 'Promoter X does not express in chassis Y',
+      entryKind: 'negative-result', status: 'refuted', details: 'Negative result · E. coli BL21, M9 · Scientist'
+    }])
+    expect(search('fluorescence', 'entry')[0].excerpt?.parts).toEqual([
+      { text: 'No ', match: false }, { text: 'fluorescence', match: true }, { text: ' detected', match: false }
+    ])
+    expect(search('promoter', 'design')).toEqual([])
+  })
 })
 
 describe('full-text matches in the knowledge list', () => {
@@ -129,7 +148,7 @@ describe('full-text matches in the knowledge list', () => {
     const snap = snapshot()
     snap.designs = [{ ...design('d1'), title: 'ldhA knockout' }]
     const other: LiteratureRecord = { ...paper, id: 'other', title: 'Acetate overflow', firstAuthor: 'Chen', year: 2021 }
-    const search = createKnowledgeSearch(knowledgeEntries(snap, [paper, other], createI18n('en').t))
+    const search = createKnowledgeSearch(knowledgeRecords(snap, [paper, other], [], createI18n('en').t))
 
     const merged = withFullText(search('ldhA', ''), [paper, other],
       fullText([{ recordId: 'other', hits: [hit] }, { recordId: 'gone', hits: [hit] }]), 'ldhA', '')
@@ -141,7 +160,7 @@ describe('full-text matches in the knowledge list', () => {
   it('adds passages to literature matched by metadata, and only for an unfiltered or literature search', () => {
     const snap = snapshot()
     const titled = { ...paper, title: 'ldhA promoter tuning' }
-    const search = createKnowledgeSearch(knowledgeEntries(snap, [titled], createI18n('en').t))
+    const search = createKnowledgeSearch(knowledgeRecords(snap, [titled], [], createI18n('en').t))
     const result = fullText([{ recordId: 'paper', hits: [hit, { ...hit, fileId: 'f2', name: 'x.pdf', passage: 'Second ldhA passage.' }] }])
 
     const merged = withFullText(search('ldhA', ''), [titled], result, 'ldhA', '')

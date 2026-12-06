@@ -1,0 +1,280 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import type { CampaignSnapshot } from '@shared/domain'
+import {
+  knowledgeEntryInputSchema, knowledgeEntryKinds, knowledgeEntryStatuses, knowledgeSourceKinds,
+  type KnowledgeEntry, type KnowledgeEntryInput, type KnowledgeEntryKind, type KnowledgeEntryStatus,
+  type KnowledgeSource, type KnowledgeSourceKind
+} from '@shared/knowledge'
+import type { LiteratureRecord } from '@shared/literature'
+import { Drawer } from '../components/Drawer'
+import { IconClose, IconPlus } from '../components/Icons'
+import { useI18n } from '../i18n'
+import { useStore } from '../store/useStore'
+
+const STATUS_ORDER: Record<KnowledgeEntryStatus, number> = { active: 0, refuted: 1, retired: 1 }
+
+export function EntryStatusBadge({ status }: { status: KnowledgeEntryStatus }): JSX.Element {
+  const { t } = useI18n()
+  return <span className={`badge ${status === 'active' ? 'ok' : status === 'refuted' ? 'err' : ''}`}>
+    {t(`knowledge.entryStatus.${status}`)}
+  </span>
+}
+
+export function KnowledgeEntriesView({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Element {
+  const { t, date } = useI18n()
+  const { campaign, designs, results, metaReviews } = snapshot
+  const sourceRecordId = useStore((state) => state.sourceRecordId)
+  const setView = useStore((state) => state.setView)
+  const openSource = useStore((state) => state.openKnowledgeSource)
+  const [entries, setEntries] = useState<KnowledgeEntry[] | null>(null)
+  const [literature, setLiterature] = useState<LiteratureRecord[]>([])
+  const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const [status, setStatus] = useState<KnowledgeEntryStatus | ''>('')
+  const [filter, setFilter] = useState('')
+  const [editor, setEditor] = useState<{ entry?: KnowledgeEntry; status?: KnowledgeEntryStatus } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    setFailed(false)
+    void Promise.all([window.api.listKnowledgeEntries(campaign.id), window.api.listLiterature(campaign.id)]).then(
+      ([list, papers]) => { if (!cancelled) { setEntries(list); setLiterature(papers) } },
+      () => { if (!cancelled) setFailed(true) }
+    )
+    return () => { cancelled = true }
+  }, [campaign.id, retry])
+
+  const options = useMemo(() => ({
+    design: designs.map(({ id, title }) => ({ id, label: title })),
+    result: results.map((result) => ({
+      id: result.id,
+      label: [result.runLabel || designs.find(({ id }) => id === result.designId)?.title, result.observations.slice(0, 60)]
+        .filter(Boolean).join(' — ') || t('notebook.record', { id: result.id })
+    })),
+    literature: literature.map(({ id, title }) => ({ id, label: title })),
+    roadmap: metaReviews.map((meta) => ({ id: meta.id, label: t('knowledge.roadmapCycle', { cycle: meta.cycle }) }))
+  }), [designs, results, literature, metaReviews, t])
+  const sourceLabel = (source: KnowledgeSource) => options[source.kind].find(({ id }) => id === source.id)?.label
+
+  const visible = useMemo(() => (entries ?? [])
+    .filter((entry) => (!status || entry.status === status) && (!sourceRecordId || entry.id === sourceRecordId))
+    .filter((entry) => {
+      const words = filter.trim().toLowerCase()
+      return !words || [entry.statement, entry.scope, entry.notes, entry.refutation, ...entry.sources.map(({ note }) => note)]
+        .some((value) => value?.toLowerCase().includes(words))
+    })
+    .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.updatedAt - a.updatedAt),
+  [entries, status, filter, sourceRecordId])
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true)
+    setError('')
+    try {
+      await action()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = (entry: KnowledgeEntry) => {
+    if (!window.confirm(t('knowledge.confirmDeleteEntry'))) return
+    void run(async () => {
+      setEntries(await window.api.removeKnowledgeEntry(campaign.id, entry.id))
+      if (sourceRecordId === entry.id) setView('knowledge')
+    })
+  }
+
+  return (
+    <div className="col gap-lg">
+      <section className="card pad-lg col gap-md">
+        <div className="card-head">
+          <h2 className="card-title">{t('knowledge.entriesHeading', { count: entries?.length ?? 0 })}</h2>
+          {sourceRecordId ? <button className="btn btn-sm" onClick={() => setView('knowledge')}>{t('knowledge.showAllEntries')}</button> : (
+            <button className="btn btn-primary" disabled={busy || !entries} onClick={() => setEditor({})}>
+              <IconPlus size={14} /> {t('knowledge.newEntry')}
+            </button>
+          )}
+        </div>
+        <p className="hint">{t('knowledge.entriesHelp')}</p>
+        <div className="knowledge-filters">
+          <label className="field">
+            <span>{t('knowledge.filterEntries')}</span>
+            <input type="search" value={filter} maxLength={300} onChange={(event) => setFilter(event.target.value)} />
+          </label>
+          <label className="field">
+            <span>{t('knowledge.status')}</span>
+            <select value={status} onChange={(event) => setStatus(knowledgeEntryStatuses.find((value) => value === event.target.value) ?? '')}>
+              <option value="">{t('knowledge.allStatuses')}</option>
+              {knowledgeEntryStatuses.map((value) => <option key={value} value={value}>{t(`knowledge.entryStatus.${value}`)}</option>)}
+            </select>
+          </label>
+        </div>
+        {failed && <div className="row gap-sm wrap" role="alert">
+          <span>{t('knowledge.entriesError')}</span>
+          <button className="btn btn-sm" onClick={() => { setFailed(false); setRetry((count) => count + 1) }}>{t('common.retry')}</button>
+        </div>}
+        {error && <p role="alert" className="form-error">{error}</p>}
+        {!entries && !failed && <p role="status" className="hint">{t('knowledge.entriesLoading')}</p>}
+        {entries && !visible.length && <p className="muted">{t(entries.length ? 'knowledge.entriesNoMatches' : 'knowledge.entriesEmpty')}</p>}
+        {visible.map((entry) => (
+          <article className="card knowledge-entry col gap-sm" key={entry.id}>
+            <div className="row gap-sm wrap">
+              <span className="badge accent">{t(`knowledge.entryKind.${entry.kind}`)}</span>
+              <EntryStatusBadge status={entry.status} />
+              {entry.scope && <span className="hint">{t('knowledge.scopeLabel', { scope: entry.scope })}</span>}
+            </div>
+            <p className="knowledge-entry-statement">{entry.statement}</p>
+            {entry.sources.length > 0 && <div className="row gap-sm wrap">
+              {entry.sources.map((source) => {
+                const label = sourceLabel(source)
+                return <button className="btn btn-sm" key={`${source.kind}:${source.id}`} title={source.note}
+                  onClick={() => openSource(source.kind, source.id)}>
+                  {t(`knowledge.${source.kind}`)}: {label ?? t('knowledge.sourceUnavailable')}
+                  {source.note ? ` — ${source.note}` : ''}
+                </button>
+              })}
+            </div>}
+            {entry.notes && <p className="muted knowledge-entry-notes">{entry.notes}</p>}
+            {entry.refutation && <div className="knowledge-refutation">
+              <strong>{t(`knowledge.entryStatus.${entry.status}`)}</strong> {entry.refutation}
+            </div>}
+            <div className="row gap-sm wrap">
+              <span className="hint">{entry.author} · {t('knowledge.updatedAt', { date: date(entry.updatedAt) })}</span>
+              <span className="spacer" />
+              {entry.status === 'active' && <button className="btn btn-sm" disabled={busy}
+                onClick={() => setEditor({ entry, status: 'refuted' })}>{t('knowledge.refuteEntry')}</button>}
+              <button className="btn btn-sm" disabled={busy} onClick={() => setEditor({ entry })}>{t('workbench.edit')}</button>
+              <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => remove(entry)}>{t('projects.delete')}</button>
+            </div>
+          </article>
+        ))}
+      </section>
+      {editor && <EntryEditor key={editor.entry?.id ?? 'new'} entry={editor.entry} status={editor.status}
+        sourceOptions={options} disabled={busy}
+        onSave={(input, id) => void run(async () => {
+          setEntries(await window.api.saveKnowledgeEntry(campaign.id, input, id))
+          setEditor(null)
+        })}
+        onClose={() => setEditor(null)} />}
+    </div>
+  )
+}
+
+function EntryEditor({ entry, status, sourceOptions, onSave, onClose, disabled }: {
+  entry?: KnowledgeEntry
+  status?: KnowledgeEntryStatus
+  sourceOptions: Record<KnowledgeSourceKind, { id: string; label: string }[]>
+  onSave: (input: KnowledgeEntryInput, id: string | null) => void
+  onClose: () => void
+  disabled: boolean
+}): JSX.Element {
+  const { t } = useI18n()
+  const [statement, setStatement] = useState(entry?.statement ?? '')
+  const [kind, setKind] = useState<KnowledgeEntryKind>(entry?.kind ?? 'finding')
+  const [scope, setScope] = useState(entry?.scope ?? '')
+  const [sources, setSources] = useState<KnowledgeSource[]>(entry?.sources ?? [])
+  const [notes, setNotes] = useState(entry?.notes ?? '')
+  const [entryStatus, setEntryStatus] = useState<KnowledgeEntryStatus>(status ?? entry?.status ?? 'active')
+  const [refutation, setRefutation] = useState(entry?.refutation ?? '')
+  const [author, setAuthor] = useState(entry?.author ?? 'Scientist')
+  const [error, setError] = useState('')
+  const update = (index: number, change: Partial<KnowledgeSource>) =>
+    setSources(sources.map((source, at) => at === index ? { ...source, ...change } : source))
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const parsed = knowledgeEntryInputSchema.safeParse({
+      statement, kind, status: entryStatus, scope: scope.trim() || undefined,
+      sources: sources.filter(({ id }) => id).map(({ kind: sourceKind, id, note }) => ({ kind: sourceKind, id, note: note?.trim() || undefined })),
+      notes: notes.trim() || undefined, refutation: refutation.trim() || undefined, author: author.trim() || undefined
+    })
+    if (!parsed.success) {
+      setError(t('knowledge.invalidEntry'))
+      return
+    }
+    onSave(parsed.data, entry?.id ?? null)
+  }
+
+  return (
+    <Drawer title={t(entry ? 'knowledge.editEntry' : 'knowledge.newEntry')} onClose={onClose}>
+      <form className="drawer-body col gap-sm" onSubmit={submit}>
+        <fieldset disabled={disabled} className="citation-review-form col gap-sm">
+          <label className="field">
+            <span>{t('knowledge.statement')}</span>
+            <textarea rows={3} value={statement} maxLength={2000} required autoFocus placeholder={t('knowledge.statementPlaceholder')}
+              onChange={(event) => setStatement(event.target.value)} />
+          </label>
+          <div className="literature-fields">
+            <label className="field">
+              <span>{t('knowledge.kind')}</span>
+              <select value={kind} onChange={(event) => setKind(event.target.value as KnowledgeEntryKind)}>
+                {knowledgeEntryKinds.map((value) => <option key={value} value={value}>{t(`knowledge.entryKind.${value}`)}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span>{t('knowledge.author')}</span>
+              <input value={author} maxLength={300} onChange={(event) => setAuthor(event.target.value)} />
+            </label>
+          </div>
+          <label className="field">
+            <span>{t('knowledge.scope')}</span>
+            <input value={scope} maxLength={500} placeholder={t('knowledge.scopePlaceholder')} onChange={(event) => setScope(event.target.value)} />
+          </label>
+
+          <div className="field">
+            <span>{t('knowledge.sources')}</span>
+            <div className="col gap-sm">
+              {sources.map((source, index) => (
+                <div className="knowledge-source-row" key={index}>
+                  <select aria-label={t('knowledge.recordType')} value={source.kind}
+                    onChange={(event) => update(index, { kind: event.target.value as KnowledgeSourceKind, id: '' })}>
+                    {knowledgeSourceKinds.map((value) => <option key={value} value={value}>{t(`knowledge.${value}`)}</option>)}
+                  </select>
+                  <select aria-label={t('knowledge.chooseRecord')} value={source.id} onChange={(event) => update(index, { id: event.target.value })}>
+                    <option value="">{t('knowledge.chooseRecord')}</option>
+                    {source.id && !sourceOptions[source.kind].some(({ id }) => id === source.id) &&
+                      <option value={source.id}>{t('knowledge.sourceUnavailable')}</option>}
+                    {sourceOptions[source.kind].map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                  </select>
+                  <input placeholder={t('knowledge.sourceNote')} value={source.note ?? ''} maxLength={1000}
+                    onChange={(event) => update(index, { note: event.target.value })} />
+                  <button type="button" className="btn btn-icon btn-ghost" aria-label={t('literature.remove')} onClick={() =>
+                    setSources(sources.filter((_, at) => at !== index))}><IconClose size={14} /></button>
+                </div>
+              ))}
+              <button type="button" className="btn btn-sm btn-ghost" style={{ alignSelf: 'flex-start' }}
+                onClick={() => setSources([...sources, { kind: 'design', id: '' }])}>
+                <IconPlus size={13} /> {t('knowledge.addSource')}
+              </button>
+            </div>
+          </div>
+
+          <label className="field">
+            <span>{t('knowledge.notes')}</span>
+            <textarea rows={3} value={notes} maxLength={4000} placeholder={t('knowledge.notesPlaceholder')}
+              onChange={(event) => setNotes(event.target.value)} />
+          </label>
+          <label className="field">
+            <span>{t('knowledge.status')}</span>
+            <select value={entryStatus} onChange={(event) => setEntryStatus(event.target.value as KnowledgeEntryStatus)}>
+              {knowledgeEntryStatuses.map((value) => <option key={value} value={value}>{t(`knowledge.entryStatus.${value}`)}</option>)}
+            </select>
+          </label>
+          {entryStatus !== 'active' && <label className="field">
+            <span>{t('knowledge.refutation')} <span className="hint">{t('knowledge.refutationHint')}</span></span>
+            <textarea rows={2} value={refutation} maxLength={2000} required onChange={(event) => setRefutation(event.target.value)} />
+          </label>}
+          {error && <p role="alert" className="form-error">{error}</p>}
+          <div className="row gap-sm">
+            <button className="btn btn-primary" type="submit">{t('common.saveChanges')}</button>
+            <button className="btn" type="button" onClick={onClose}>{t('common.cancel')}</button>
+          </div>
+        </fieldset>
+      </form>
+    </Drawer>
+  )
+}
