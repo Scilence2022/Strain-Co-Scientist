@@ -1,18 +1,25 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { CampaignSnapshot } from '@shared/domain'
+import type { KnowledgeEntry } from '@shared/knowledge'
 import type { LiteratureFullTextResult, LiteratureRecord } from '@shared/literature'
 import { DesignStatusBadge, Empty, EvidenceBadge, OutcomeBadge } from '../components/ui'
 import { useI18n } from '../i18n'
 import {
-  createKnowledgeSearch, knowledgeEntries, knowledgeKinds, withFullText, type KnowledgeKind, type KnowledgeMatch
+  createKnowledgeSearch, knowledgeRecords, knowledgeKinds, withFullText, type KnowledgeKind, type KnowledgeMatch
 } from '../knowledgeSearch'
 import { useStore } from '../store/useStore'
+import { EntryStatusBadge, KnowledgeEntriesView } from './KnowledgeEntries'
 
 const PAGE_SIZE = 25
 
 export function KnowledgeBase(): JSX.Element {
   const { t } = useI18n()
   const { snapshot, setView } = useStore()
+  const sourceRecordId = useStore((state) => state.sourceRecordId)
+  const [tab, setTab] = useState<'search' | 'entries'>(sourceRecordId ? 'entries' : 'search')
+
+  // Opening an entry from the search list switches to the entries tab focused on it.
+  useEffect(() => { if (sourceRecordId) setTab('entries') }, [sourceRecordId])
 
   return (
     <div className="page col gap-lg">
@@ -22,7 +29,17 @@ export function KnowledgeBase(): JSX.Element {
           <h1>{t('knowledge.title')}</h1>
         </div>
       </header>
-      {snapshot ? <ProjectKnowledge snapshot={snapshot} /> : (
+      {snapshot ? (
+        <>
+          <div className="page literature-nav row gap-sm wrap" role="group" aria-label={t('knowledge.title')}>
+            <button className={tab === 'search' ? 'btn btn-primary' : 'btn'} aria-pressed={tab === 'search'}
+              onClick={() => { setView('knowledge'); setTab('search') }}>{t('knowledge.tabs.search')}</button>
+            <button className={tab === 'entries' ? 'btn btn-primary' : 'btn'} aria-pressed={tab === 'entries'}
+              onClick={() => { setView('knowledge'); setTab('entries') }}>{t('knowledge.tabs.entries')}</button>
+          </div>
+          {tab === 'search' ? <ProjectKnowledge snapshot={snapshot} /> : <KnowledgeEntriesView snapshot={snapshot} />}
+        </>
+      ) : (
         <Empty title={t('knowledge.selectProject')} action={
           <button className="btn" onClick={() => setView('campaigns')}>{t('common.researchProjects')}</button>
         } />
@@ -36,6 +53,7 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
   const openSource = useStore((state) => state.openKnowledgeSource)
   const { campaign, designs, results, reviews, metaReviews } = snapshot
   const [literature, setLiterature] = useState<LiteratureRecord[] | null>(null)
+  const [entries, setEntries] = useState<KnowledgeEntry[]>([])
   const [literatureFailed, setLiteratureFailed] = useState(false)
   const [retry, setRetry] = useState(0)
   const [query, setQuery] = useState('')
@@ -46,8 +64,8 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
 
   useEffect(() => {
     let cancelled = false
-    void window.api.listLiterature(campaign.id).then(
-      (records) => { if (!cancelled) setLiterature(records) },
+    void Promise.all([window.api.listLiterature(campaign.id), window.api.listKnowledgeEntries(campaign.id)]).then(
+      ([records, list]) => { if (!cancelled) { setLiterature(records); setEntries(list) } },
       () => { if (!cancelled) setLiteratureFailed(true) }
     )
     return () => { cancelled = true }
@@ -65,9 +83,9 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
     return () => { cancelled = true }
   }, [campaign.id, query, retry])
 
-  const search = useMemo(() => createKnowledgeSearch(knowledgeEntries(
-    { campaign, designs, results, reviews, metaReviews }, literature ?? [], t
-  )), [campaign, designs, results, reviews, metaReviews, literature, t])
+  const search = useMemo(() => createKnowledgeSearch(knowledgeRecords(
+    { campaign, designs, results, reviews, metaReviews }, literature ?? [], entries, t
+  )), [campaign, designs, results, reviews, metaReviews, literature, entries, t])
   const fullTextResult = fullText?.query === query ? fullText.result : null
   const searchingFullText = !!query.trim() && !fullTextResult && !fullTextFailed
   const matches = useMemo(() => withFullText(search(query, kind), literature ?? [], fullTextResult, query, kind),
@@ -168,6 +186,10 @@ function KnowledgeItem({ entry, date, onOpen }: { entry: KnowledgeMatch; date: (
           {entry.status !== 'recorded' && <span className="badge warn">{t(`results.${entry.status}`)}</span>}
         </>}
         {entry.kind === 'roadmap' && <span className="badge">{t('knowledge.synthesis')}</span>}
+        {entry.kind === 'entry' && <>
+          <span className="badge">{t(`knowledge.entryKind.${entry.entryKind}`)}</span>
+          <EntryStatusBadge status={entry.status} />
+        </>}
       </div>
     </li>
   )

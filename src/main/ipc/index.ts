@@ -74,6 +74,10 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     previewLiteratureFile: (id, recordId, fileId) => engine.literature.preview(id, recordId, fileId),
     searchLiteratureFullText: (id, query) => engine.fullText.search(id, query),
 
+    listKnowledgeEntries: (id) => engine.knowledge.list(id),
+    saveKnowledgeEntry: (id, input, entryId) => engine.knowledge.save(id, input, entryId ?? undefined),
+    removeKnowledgeEntry: (id, entryId) => engine.knowledge.remove(id, entryId),
+
     regenerateOverview: (id) => engine.regenerateOverview(id),
 
     exportFile: (input) => exportFile(input),

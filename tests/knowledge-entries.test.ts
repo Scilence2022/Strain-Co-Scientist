@@ -1,0 +1,79 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { knowledgeEntryInputSchema } from '@shared/knowledge'
+import { Store } from '@main/memory/Store'
+import { KnowledgeEntries } from '@main/knowledge/KnowledgeEntries'
+import { campaign } from './fixtures'
+
+vi.mock('electron', () => ({ app: {} }))
+
+const input = {
+  statement: 'Promoter X does not express in chassis Y',
+  kind: 'negative-result' as const,
+  status: 'active' as const,
+  scope: 'E. coli BL21',
+  sources: [{ kind: 'result' as const, id: 'result1', note: ' No fluorescence ' }],
+  notes: 'Tested twice'
+}
+
+describe('knowledge entries', () => {
+  let root: string
+  let store: Store
+  let entries: KnowledgeEntries
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'strain-knowledge-'))
+    store = new Store(root)
+    for (const project of ['one', 'two']) store.upsertCampaign(campaign(project))
+    await store.flush()
+    entries = new KnowledgeEntries(store)
+  })
+
+  afterEach(async () => {
+    await store.flush()
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('stores entries per project beside the campaign and keeps creation time on edit', async () => {
+    const list = await entries.save('one', input)
+    const [entry] = list
+    expect(list).toHaveLength(1)
+    expect(entry).toMatchObject({
+      statement: input.statement, kind: 'negative-result', status: 'active', scope: 'E. coli BL21', author: 'Scientist',
+      sources: [{ kind: 'result', id: 'result1', note: 'No fluorescence' }], notes: 'Tested twice'
+    })
+    expect(entry.refutation).toBeUndefined()
+    expect(await entries.list('two')).toEqual([])
+    expect(JSON.parse(await readFile(join(root, 'campaigns', 'one', 'knowledge', 'entries.json'), 'utf8'))).toEqual(list)
+
+    const updated = await entries.save('one', { ...input, status: 'refuted', refutation: 'A later batch expressed', author: 'Chen' }, entry.id)
+    expect(updated[0]).toMatchObject({
+      id: entry.id, createdAt: entry.createdAt, status: 'refuted', refutation: 'A later batch expressed', author: 'Chen'
+    })
+    expect(updated[0].updatedAt).toBeGreaterThanOrEqual(entry.updatedAt)
+    expect(await new KnowledgeEntries(new Store(root)).list('one')).toEqual(updated)
+
+    await expect(entries.save('one', input, 'missing')).rejects.toThrow('Knowledge entry not found')
+    expect(await entries.remove('one', entry.id)).toEqual([])
+    expect(await entries.list('one')).toEqual([])
+    await expect(entries.save('two', { ...input, scope: ' ', notes: '' })).resolves.toMatchObject([
+      { scope: undefined, notes: undefined }
+    ])
+    await store.deleteCampaign('one')
+    await expect(entries.list('one')).rejects.toThrow('project not found')
+  })
+
+  it('requires a reason before an entry can be refuted or retired', () => {
+    const base = { statement: 'Claim', kind: 'finding' as const, sources: [] }
+    const valid = (value: object) => knowledgeEntryInputSchema.safeParse({ ...base, ...value }).success
+    expect(valid({ status: 'active' })).toBe(true)
+    expect(valid({ status: 'refuted' })).toBe(false)
+    expect(valid({ status: 'retired', refutation: '  ' })).toBe(false)
+    expect(valid({ status: 'refuted', refutation: 'Contradicted by batch 3' })).toBe(true)
+    expect(valid({ statement: '   ' })).toBe(false)
+    expect(valid({ sources: [{ kind: 'review', id: 'design1' }] })).toBe(false)
+    expect(valid({ sources: [{ kind: 'design', id: '../escape' }] })).toBe(false)
+  })
+})

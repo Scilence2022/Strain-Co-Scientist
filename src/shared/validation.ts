@@ -3,6 +3,7 @@ import { CRITERIA_KEYS, OBJECTIVE_LABELS, INTERVENTION_LABELS, RESULT_OUTCOME_LA
 import type { IpcApiChannel } from './ipc'
 import { PROVIDER_IDS } from './providers'
 import { citationReviewInputSchema } from './citationReview'
+import { knowledgeEntryInputSchema } from './knowledge'
 import { literatureCandidateSchema, literatureEditSchema, literatureQuerySchema, literatureResearchStatusSchema } from './literature'
 import { COFACTORS, MAX_PATHWAY_REACTIONS, METABOLIC_TARGET_CATEGORIES, PATHWAY_EVIDENCE, YIELD_KINDS } from './engineering'
 
@@ -152,6 +153,9 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   openLiteratureFile: z.tuple([id, id, id]),
   previewLiteratureFile: z.tuple([id, id, id]),
   searchLiteratureFullText: z.tuple([id, z.string().trim().max(300)]),
+  listKnowledgeEntries: z.tuple([id]),
+  saveKnowledgeEntry: z.tuple([id, knowledgeEntryInputSchema, id.nullable()]),
+  removeKnowledgeEntry: z.tuple([id, id]),
   listCampaigns: z.tuple([]), createCampaign: z.tuple([campaignInputSchema]), deleteCampaign: z.tuple([id]), getSnapshot: z.tuple([id]),
   updateTournamentConfig: z.tuple([id, tournamentConfigSchema]),
   suggestEngineeringOptions: z.tuple([id, z.enum(['hosts', 'pathways'])]),

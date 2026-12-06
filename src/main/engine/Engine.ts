@@ -41,6 +41,7 @@ import { MetaReviewAgent, isEmptyOverview } from './agents/MetaReviewAgent'
 import { decideMatch, INITIAL_ELO, updateElo, weightedTotal } from './tournament/Elo'
 import { LiteratureLibrary } from '../reference/LiteratureLibrary'
 import { LiteratureFullText } from '../reference/LiteratureFullText'
+import { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
 import { literatureResearch, type LiteratureResearchStatus } from '@shared/literature'
 
 /**
@@ -51,6 +52,7 @@ import { literatureResearch, type LiteratureResearchStatus } from '@shared/liter
 export class Engine {
   readonly literature: LiteratureLibrary
   readonly fullText: LiteratureFullText
+  readonly knowledge: KnowledgeEntries
   private store: Store
   private mcp: McpManager
   private llm: LLMClient
@@ -67,6 +69,7 @@ export class Engine {
   ) {
     this.store = new Store(storeRootOverride)
     this.fullText = new LiteratureFullText(this.store)
+    this.knowledge = new KnowledgeEntries(this.store)
     this.literature = new LiteratureLibrary(this.store, (id) => {
       void this.fullText.index(id).catch((error) => console.error('Could not index literature full text', error))
     })

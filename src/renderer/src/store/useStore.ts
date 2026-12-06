@@ -31,7 +31,7 @@ export type ViewKey =
 export type ExperimentSection = 'queue' | 'record' | 'notebook' | 'calibration'
 
 const knowledgeSourceViews = {
-  literature: 'literature', design: 'designs', result: 'experiments', roadmap: 'overview'
+  literature: 'literature', design: 'designs', result: 'experiments', roadmap: 'overview', entry: 'knowledge'
 } as const satisfies Record<KnowledgeKind, ViewKey>
 
 type WorkspaceTask = {

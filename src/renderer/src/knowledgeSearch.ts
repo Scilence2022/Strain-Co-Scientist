@@ -1,5 +1,6 @@
 import MiniSearch from 'minisearch'
 import type { CampaignSnapshot, ExperimentalResult, Review, StrainDesign } from '@shared/domain'
+import type { KnowledgeEntry, KnowledgeEntryKind, KnowledgeEntryStatus } from '@shared/knowledge'
 import type { LiteratureFullTextResult, LiteraturePassageMatch, LiteratureRecord } from '@shared/literature'
 import { excerptOf, prefixSearch, tokenize, type KnowledgeExcerpt } from '@shared/knowledgeText'
 import type { Translate } from './i18n/locale'
@@ -7,10 +8,10 @@ import type { Translate } from './i18n/locale'
 export { excerptOf, tokenize }
 export type { KnowledgeExcerpt }
 
-export const knowledgeKinds = ['literature', 'design', 'result', 'roadmap'] as const
+export const knowledgeKinds = ['literature', 'design', 'result', 'roadmap', 'entry'] as const
 export type KnowledgeKind = (typeof knowledgeKinds)[number]
 
-export type KnowledgeEntry = {
+export type KnowledgeRecord = {
   sourceId: string
   title: string
   details: string
@@ -20,24 +21,26 @@ export type KnowledgeEntry = {
 } & (
   { kind: 'literature' | 'roadmap' } |
   { kind: 'design'; status: StrainDesign['status']; evidence: StrainDesign['evidence'] } |
-  { kind: 'result'; outcome: ExperimentalResult['outcome']; status: ExperimentalResult['status'] }
+  { kind: 'result'; outcome: ExperimentalResult['outcome']; status: ExperimentalResult['status'] } |
+  { kind: 'entry'; entryKind: KnowledgeEntryKind; status: KnowledgeEntryStatus }
 )
 
 /** A passage of an attached full text that matched, with its source file. */
 export type KnowledgePassage = { fileId: string; fileName: string; excerpt: KnowledgeExcerpt }
-export type KnowledgeMatch = KnowledgeEntry & { excerpt?: KnowledgeExcerpt; passages?: KnowledgePassage[] }
+export type KnowledgeMatch = KnowledgeRecord & { excerpt?: KnowledgeExcerpt; passages?: KnowledgePassage[] }
 
 function lines(parts: (string | undefined)[]): string {
   return parts.filter((part): part is string => !!part?.trim()).join('\n')
 }
 
-export function knowledgeEntries(
+export function knowledgeRecords(
   { campaign, designs, results, reviews, metaReviews }: Pick<CampaignSnapshot,
     'campaign' | 'designs' | 'results' | 'reviews' | 'metaReviews'>,
   literature: readonly LiteratureRecord[],
+  entries: readonly KnowledgeEntry[],
   t: Translate
-): KnowledgeEntry[] {
-  const entries: KnowledgeEntry[] = []
+): KnowledgeRecord[] {
+  const records: KnowledgeRecord[] = []
   const designTitles = new Map<string, string>()
   const reviewsByDesign = new Map<string, Review[]>()
   for (const review of reviews) {
@@ -48,16 +51,25 @@ export function knowledgeEntries(
   }
 
   for (const paper of literature) {
-    entries.push({
+    records.push({
       kind: 'literature', sourceId: paper.id, title: paper.title, date: paper.addedAt, text: '',
       details: [paper.firstAuthor, paper.year, paper.doi].filter(Boolean).join(' · ')
+    })
+  }
+
+  for (const entry of entries) {
+    records.push({
+      kind: 'entry', sourceId: entry.id, title: entry.statement, date: entry.updatedAt,
+      details: [t(`knowledge.entryKind.${entry.kind}`), entry.scope, entry.author].filter(Boolean).join(' · '),
+      entryKind: entry.kind, status: entry.status,
+      text: lines([entry.scope, entry.notes, entry.refutation, ...entry.sources.map(({ note }) => note)])
     })
   }
 
   for (const design of designs) {
     if (design.campaignId !== campaign.id) continue
     designTitles.set(design.id, design.title)
-    entries.push({
+    records.push({
       kind: 'design', sourceId: design.id, title: design.title, date: design.createdAt,
       details: [design.chassis, design.engineeringScope?.pathway?.title].filter(Boolean).join(' · '),
       status: design.status, evidence: design.evidence,
@@ -76,7 +88,7 @@ export function knowledgeEntries(
 
   for (const result of results) {
     if (result.campaignId !== campaign.id) continue
-    entries.push({
+    records.push({
       kind: 'result', sourceId: result.id, title: result.runLabel || t('notebook.record', { id: result.id }),
       date: result.createdAt, details: [designTitles.get(result.designId), result.author].filter(Boolean).join(' · '),
       outcome: result.outcome, status: result.status,
@@ -91,7 +103,7 @@ export function knowledgeEntries(
     if (meta.campaignId !== campaign.id) continue
     const { summary, areas } = meta.overview
     if (!(summary.trim() || areas.length || meta.critiquePatterns.length)) continue
-    entries.push({
+    records.push({
       kind: 'roadmap', sourceId: meta.id, title: t('knowledge.roadmapCycle', { cycle: meta.cycle }),
       date: meta.createdAt, details: areas.map(({ title }) => title).join(' · '),
       text: lines([
@@ -102,26 +114,26 @@ export function knowledgeEntries(
     })
   }
 
-  return entries
+  return records
 }
 
-export function createKnowledgeSearch(entries: KnowledgeEntry[]) {
-  const sorted = [...entries].sort((a, b) => b.date - a.date || a.title.localeCompare(b.title))
-  const byId = new Map(sorted.map((entry) => [`${entry.kind}:${entry.sourceId}`, entry]))
+export function createKnowledgeSearch(records: KnowledgeRecord[]) {
+  const sorted = [...records].sort((a, b) => b.date - a.date || a.title.localeCompare(b.title))
+  const byId = new Map(sorted.map((record) => [`${record.kind}:${record.sourceId}`, record]))
   const index = new MiniSearch({
     fields: ['title', 'details', 'text', 'sourceId'],
     storeFields: ['kind'],
     tokenize,
     searchOptions: { boost: { title: 3, sourceId: 2 }, combineWith: 'AND', prefix: prefixSearch }
   })
-  index.addAll(Array.from(byId, ([id, entry]) => ({ ...entry, id })))
+  index.addAll(Array.from(byId, ([id, record]) => ({ ...record, id })))
 
   return (query: string, kind: KnowledgeKind | ''): KnowledgeMatch[] => {
-    if (!query.trim()) return kind ? sorted.filter((entry) => entry.kind === kind) : sorted
+    if (!query.trim()) return kind ? sorted.filter((record) => record.kind === kind) : sorted
     return index.search(query, { filter: (hit) => !kind || hit.kind === kind })
       .map(({ id, terms }) => {
-        const entry = byId.get(id)!
-        return { ...entry, excerpt: excerptOf(entry.text, terms) }
+        const record = byId.get(id)!
+        return { ...record, excerpt: excerptOf(record.text, terms) }
       })
   }
 }
@@ -145,11 +157,11 @@ export function withFullText(
 ): KnowledgeMatch[] {
   if (!fullText || !query.trim() || (kind && kind !== 'literature')) return matches
   const hits = new Map(fullText.matches.map((match) => [match.recordId, match]))
-  const attached = matches.map((entry) => {
-    const match = entry.kind === 'literature' ? hits.get(entry.sourceId) : undefined
-    return match ? { ...entry, passages: passagesOf(match) } : entry
+  const attached = matches.map((record) => {
+    const match = record.kind === 'literature' ? hits.get(record.sourceId) : undefined
+    return match ? { ...record, passages: passagesOf(match) } : record
   })
-  const listed = new Set(attached.filter((entry) => entry.kind === 'literature').map((entry) => entry.sourceId))
+  const listed = new Set(attached.filter((record) => record.kind === 'literature').map((record) => record.sourceId))
   const added = fullText.matches.flatMap(({ recordId, ...match }) => {
     if (listed.has(recordId)) return []
     const record = literature.find(({ id }) => id === recordId)

@@ -198,6 +198,17 @@ attachment, cached in the project folder, and indexed in the main process, so
 searching never re-parses files; attachments without a text layer, such as
 scanned PDFs, are reported and skipped.
 
+The **Knowledge entries** tab keeps what the project has learned as short,
+source-linked statements — for example "promoter X does not express in chassis
+Y" — rather than only as raw records. Create an entry with a type (finding,
+negative result, constraint, or lesson), the host and conditions it holds for,
+and the designs, experimental results, literature, or roadmaps it rests on; each
+source opens its record. When a later batch contradicts an entry, mark it
+refuted or retired with the reason, which keeps the history visible instead of
+deleting it. Entries are searched with the other records in the **Search** tab
+and open in the entries list. They are stored with the project and removed with
+it.
+
 ### 1. Define a research project
 
 Open **Research projects → New project**. The three-step brief asks for:

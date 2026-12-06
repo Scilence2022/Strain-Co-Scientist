@@ -36,6 +36,8 @@ describe('renderer synchronization', () => {
     expect(store.getState().sourceRecordId).toBeNull()
     store.getState().openKnowledgeSource('roadmap', 'past-overview')
     expect(store.getState()).toMatchObject({ view: 'overview', sourceRecordId: 'past-overview' })
+    store.getState().openKnowledgeSource('entry', 'lesson')
+    expect(store.getState()).toMatchObject({ view: 'knowledge', sourceRecordId: 'lesson', selectedDesignId: null })
     await store.getState().selectCampaign('campaign1')
     expect(store.getState().sourceRecordId).toBeNull()
   })

@@ -1,0 +1,57 @@
+import { z } from 'zod'
+
+/**
+ * A knowledge entry: a conclusion distilled from a project's results, designs,
+ * syntheses or literature, kept as a short claim with the records it rests on.
+ * Entries are maintained by the scientist and can be refuted or retired when
+ * later evidence contradicts them, so the project remembers what was learned
+ * without mistaking it for a measurement.
+ */
+export const knowledgeEntryKinds = ['finding', 'negative-result', 'constraint', 'lesson'] as const
+export type KnowledgeEntryKind = (typeof knowledgeEntryKinds)[number]
+
+export const knowledgeEntryStatuses = ['active', 'refuted', 'retired'] as const
+export type KnowledgeEntryStatus = (typeof knowledgeEntryStatuses)[number]
+
+/** The project records an entry can cite, each opening its own view. */
+export const knowledgeSourceKinds = ['design', 'result', 'literature', 'roadmap'] as const
+export type KnowledgeSourceKind = (typeof knowledgeSourceKinds)[number]
+export type KnowledgeSource = { kind: KnowledgeSourceKind; id: string; note?: string }
+
+const text = (max: number) => z.string().max(max)
+const recordId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/, 'Invalid identifier')
+
+export const knowledgeEntryInputSchema = z.object({
+  statement: text(2000).trim().min(1),
+  kind: z.enum(knowledgeEntryKinds),
+  status: z.enum(knowledgeEntryStatuses),
+  scope: text(500).optional(),
+  sources: z.array(z.object({
+    kind: z.enum(knowledgeSourceKinds), id: recordId, note: text(1000).optional()
+  })).max(20),
+  notes: text(4000).optional(),
+  refutation: text(2000).optional(),
+  /** Defaults to "Scientist" when omitted. */
+  author: text(300).optional()
+}).refine((entry) => entry.status === 'active' || !!entry.refutation?.trim(), {
+  path: ['refutation'], message: 'Explain why this entry was refuted or retired'
+})
+export type KnowledgeEntryInput = z.infer<typeof knowledgeEntryInputSchema>
+
+export type KnowledgeEntry = {
+  id: string
+  createdAt: number
+  updatedAt: number
+  author: string
+  /** The claim, in one or two sentences. */
+  statement: string
+  kind: KnowledgeEntryKind
+  status: KnowledgeEntryStatus
+  /** Host, conditions or batch the claim holds for. */
+  scope?: string
+  sources: KnowledgeSource[]
+  /** Rationale and caveats. */
+  notes?: string
+  /** Why the entry no longer holds; present unless active. */
+  refutation?: string
+}
