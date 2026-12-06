@@ -1,8 +1,9 @@
-import { useI18n } from '../i18n'
 import { useState } from 'react'
-import { useStore } from '../store/useStore'
 import { Empty } from '../components/ui'
 import { IconLog } from '../components/Icons'
+import { groundingText } from '../i18n/display'
+import { useI18n } from '../i18n'
+import { useStore } from '../store/useStore'
 
 export function ActivityLog(): JSX.Element {
   const { t, time } = useI18n()
@@ -43,13 +44,17 @@ export function ActivityLog(): JSX.Element {
           <Empty title={t('activity.noEvents')} hint={t('activity.runTheCampaignToPopulateThe')} />
         ) : (
           <div className="scroll-y" style={{ maxHeight: 'calc(100vh - 220px)' }}>
-            {events.map((e) => (
-              <div key={e.id} className="feed-line">
-                <span className="feed-time">{time(e.at)}</span>
-                <span className="feed-agent">{t(`agent.${e.agent}`)}</span>
-                <span className={`feed-msg ${e.severity}`}>{e.message}</span>
-              </div>
-            ))}
+            {events.map((e) => {
+              const grounding = groundingText(t, e.meta)
+              return (
+                <div key={e.id} className="feed-line">
+                  <span className="feed-time">{time(e.at)}</span>
+                  <span className="feed-agent">{t(`agent.${e.agent}`)}</span>
+                  <span className={`feed-msg ${e.severity}`}>{e.message}</span>
+                  {grounding && <span className="badge feed-grounding" title={t('activity.groundedHelp')}>{grounding}</span>}
+                </div>
+              )
+            })}
           </div>
         )}
       </div>

@@ -36,6 +36,9 @@ export const zhCN = {
   'citationReview.workerError.request-failed': '模型请求失败，请检查服务商、凭据和模型。',
 
   'activity.agentFilter': '按智能体筛选',
+  'activity.groundedHelp': '注入该任务提示词的项目知识',
+  'activity.knowledgeEntries': '{count} 条知识条目',
+  'activity.literaturePassages': '{count} 段文献片段',
   'activity.allAgents': '所有智能体',
   'activity.allLevels': '所有级别',
   'activity.info': '信息',

@@ -1,4 +1,4 @@
-import type { ExperimentalResult, HostContext, StrainDesign } from '@shared/domain'
+import type { ActivityEvent, ExperimentalResult, HostContext, StrainDesign } from '@shared/domain'
 import { hostDisplayName } from '@shared/hosts'
 import { quantifiedPrediction } from '@shared/workbench'
 import type { Locale, MessageKey, Translate } from './locale'
@@ -24,6 +24,16 @@ export function hostName(t: Translate, host: HostContext): string {
 
 export function hostLabel(t: Translate, host: HostContext): string {
   return [hostName(t, host), host.strainBackground].filter(Boolean).join(' · ')
+}
+
+/** How much project knowledge an agent task was grounded in, when any was injected. */
+export function groundingText(t: Translate, meta: ActivityEvent['meta'] | undefined): string {
+  const entries = Number(meta?.knowledgeEntries) || 0
+  const passages = Number(meta?.literaturePassages) || 0
+  return [
+    entries ? t('activity.knowledgeEntries', { count: entries }) : '',
+    passages ? t('activity.literaturePassages', { count: passages }) : ''
+  ].filter(Boolean).join(' · ')
 }
 
 export function predictionText(t: Translate, locale: Locale, number: (value: number) => string, design: StrainDesign): string {

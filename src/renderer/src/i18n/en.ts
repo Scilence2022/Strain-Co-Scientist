@@ -1,5 +1,8 @@
 export const en = {
   'activity.agentFilter': 'Filter by agent',
+  'activity.groundedHelp': 'Project knowledge injected into this task’s prompt',
+  'activity.knowledgeEntries': { one: '{count} knowledge entry', other: '{count} knowledge entries' },
+  'activity.literaturePassages': { one: '{count} literature passage', other: '{count} literature passages' },
   'activity.allAgents': 'All agents',
   'activity.allLevels': 'All levels',
   'activity.info': 'Info',

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createI18n, LOCALES, resolveLocale, type MessageKey } from '../src/renderer/src/i18n/locale'
+import { groundingText } from '../src/renderer/src/i18n/display'
 
 describe('interface localization', () => {
   it('restores a supported saved language ahead of system preferences', () => {
@@ -27,6 +28,16 @@ describe('interface localization', () => {
     const { t } = createI18n('zh-CN')
     expect(t('sidebar.researchRunning', { project: 'Project {project} <1>' }))
       .toBe('研究运行中（Project {project} <1>）')
+  })
+
+  it('describes the project knowledge that grounded an activity event', () => {
+    const { t } = createI18n('en')
+    expect(groundingText(t, { knowledgeEntries: 2, literaturePassages: 1 })).toBe('2 knowledge entries · 1 literature passage')
+    expect(groundingText(t, { knowledgeEntries: 1 })).toBe('1 knowledge entry')
+    expect(groundingText(t, { literaturePassages: 3 })).toBe('3 literature passages')
+    expect(groundingText(t, { strategy: 'debate' })).toBe('')
+    expect(groundingText(t, undefined)).toBe('')
+    expect(groundingText(createI18n('zh-CN').t, { knowledgeEntries: 2, literaturePassages: 1 })).toBe('2 条知识条目 · 1 段文献片段')
   })
 
   it('keeps placeholders in every translation of a message', () => {
