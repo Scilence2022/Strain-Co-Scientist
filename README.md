@@ -190,8 +190,13 @@ evidence grades, excluded experiment results, and AI-generated syntheses.
 
 [MiniSearch](https://github.com/lucaong/minisearch) builds the index locally from
 the project's records. Existing project records are searchable offline without a
-separate service. Literature is indexed by title, author, year, and DOI; open the
-original record for attachments and full text.
+separate service. Literature is indexed by title, author, year, and DOI, and the
+content of attached PDF, XML, and text files is searched as well: a record whose
+full text matches is listed with the file name and the highlighted passages, and
+opens the original record for its attachments. Full text is extracted once per
+attachment, cached in the project folder, and indexed in the main process, so
+searching never re-parses files; attachments without a text layer, such as
+scanned PDFs, are reported and skipped.
 
 ### 1. Define a research project
 

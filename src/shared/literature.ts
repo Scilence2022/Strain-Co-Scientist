@@ -80,3 +80,11 @@ export type LiteratureImport = {
   failed: number
 }
 export type LiteraturePreview = { text: string; format: 'xml' | 'txt'; truncated: boolean }
+
+/** A passage of an attached full text that matched a query, with the terms to highlight. */
+export type LiteraturePassageHit = { fileId: string; name: string; passage: string; terms: string[] }
+/** The best passages of one literature record for a full-text query. */
+export type LiteraturePassageMatch = { recordId: string; hits: LiteraturePassageHit[] }
+/** How many of a project's attachments carry searchable text. */
+export type LiteratureFullTextStatus = { total: number; indexed: number; unreadable: number }
+export type LiteratureFullTextResult = { matches: LiteraturePassageMatch[]; status: LiteratureFullTextStatus }

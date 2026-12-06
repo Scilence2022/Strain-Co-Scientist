@@ -151,6 +151,7 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   removeLiterature: z.tuple([id, id]),
   openLiteratureFile: z.tuple([id, id, id]),
   previewLiteratureFile: z.tuple([id, id, id]),
+  searchLiteratureFullText: z.tuple([id, z.string().trim().max(300)]),
   listCampaigns: z.tuple([]), createCampaign: z.tuple([campaignInputSchema]), deleteCampaign: z.tuple([id]), getSnapshot: z.tuple([id]),
   updateTournamentConfig: z.tuple([id, tournamentConfigSchema]),
   suggestEngineeringOptions: z.tuple([id, z.enum(['hosts', 'pathways'])]),

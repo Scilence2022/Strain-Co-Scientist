@@ -22,6 +22,7 @@ const api: PreloadBridge = {
   removeLiterature: (...args) => ipcRenderer.invoke('removeLiterature', ...args),
   openLiteratureFile: (...args) => ipcRenderer.invoke('openLiteratureFile', ...args),
   previewLiteratureFile: (...args) => ipcRenderer.invoke('previewLiteratureFile', ...args),
+  searchLiteratureFullText: (...args) => ipcRenderer.invoke('searchLiteratureFullText', ...args),
 
   regenerateOverview: (id) => ipcRenderer.invoke('regenerateOverview', id),
 

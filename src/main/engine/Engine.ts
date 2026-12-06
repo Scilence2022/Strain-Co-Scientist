@@ -40,6 +40,7 @@ import { Supervisor } from './Supervisor'
 import { MetaReviewAgent, isEmptyOverview } from './agents/MetaReviewAgent'
 import { decideMatch, INITIAL_ELO, updateElo, weightedTotal } from './tournament/Elo'
 import { LiteratureLibrary } from '../reference/LiteratureLibrary'
+import { LiteratureFullText } from '../reference/LiteratureFullText'
 import { literatureResearch, type LiteratureResearchStatus } from '@shared/literature'
 
 /**
@@ -49,6 +50,7 @@ import { literatureResearch, type LiteratureResearchStatus } from '@shared/liter
  */
 export class Engine {
   readonly literature: LiteratureLibrary
+  readonly fullText: LiteratureFullText
   private store: Store
   private mcp: McpManager
   private llm: LLMClient
@@ -64,7 +66,10 @@ export class Engine {
     storeRootOverride?: string
   ) {
     this.store = new Store(storeRootOverride)
-    this.literature = new LiteratureLibrary(this.store)
+    this.fullText = new LiteratureFullText(this.store)
+    this.literature = new LiteratureLibrary(this.store, (id) => {
+      void this.fullText.index(id).catch((error) => console.error('Could not index literature full text', error))
+    })
     const settings = this.store.getSettings()
     this.mcp = new McpManager(settings.mcp.deepResearch, settings.mcp.codexomics)
     this.llm = createLLMClient(settings)
@@ -164,6 +169,7 @@ export class Engine {
   async deleteCampaign(id: string): Promise<void> {
     this.deleting.add(id)
     this.planning.get(id)?.abort()
+    this.fullText.forget(id)
     try {
       await this.stopCampaign(id)
       await this.store.deleteCampaign(id)

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { ExperimentalResult, MetaReview, Review } from '../src/shared/domain'
-import type { LiteratureRecord } from '../src/shared/literature'
+import type { LiteratureFullTextResult, LiteraturePassageMatch, LiteratureRecord } from '../src/shared/literature'
 import { createI18n } from '../src/renderer/src/i18n/locale'
-import { createKnowledgeSearch, knowledgeEntries } from '../src/renderer/src/knowledgeSearch'
+import { createKnowledgeSearch, knowledgeEntries, withFullText } from '../src/renderer/src/knowledgeSearch'
 import { design, snapshot } from './fixtures'
 
 function review(id: string, designId: string, campaignId: string, narrative: string): Review {
@@ -113,5 +113,46 @@ describe('project knowledge search', () => {
     ])
     expect(flat(search('accumulate', 'roadmap')[0].excerpt!)).toBe('Side products accumulate')
     expect(search('Cofactor recycling', 'design')[0].excerpt).toBeUndefined()
+  })
+})
+
+describe('full-text matches in the knowledge list', () => {
+  const paper: LiteratureRecord = { id: 'paper', title: 'Promoter tuning', addedAt: 1, attachments: [] }
+  const hit = { fileId: 'f1', name: 'pmc.xml', passage: 'ldhA expression rose.', terms: ['ldha'] }
+  const fullText = (matches: LiteraturePassageMatch[]): LiteratureFullTextResult =>
+    ({ matches, status: { total: matches.length, indexed: matches.length, unreadable: 0 } })
+  const passage = { fileId: 'f1', fileName: 'pmc.xml', excerpt: { parts: [
+    { text: 'ldhA', match: true }, { text: ' expression rose.', match: false }
+  ] } }
+
+  it('appends literature that only matches inside an attachment and skips records no longer listed', () => {
+    const snap = snapshot()
+    snap.designs = [{ ...design('d1'), title: 'ldhA knockout' }]
+    const other: LiteratureRecord = { ...paper, id: 'other', title: 'Acetate overflow', firstAuthor: 'Chen', year: 2021 }
+    const search = createKnowledgeSearch(knowledgeEntries(snap, [paper, other], createI18n('en').t))
+
+    const merged = withFullText(search('ldhA', ''), [paper, other],
+      fullText([{ recordId: 'other', hits: [hit] }, { recordId: 'gone', hits: [hit] }]), 'ldhA', '')
+    expect(merged.map(({ kind, sourceId }) => [kind, sourceId])).toEqual([['design', 'd1'], ['literature', 'other']])
+    expect(merged[0].passages).toBeUndefined()
+    expect(merged[1]).toMatchObject({ title: 'Acetate overflow', details: 'Chen · 2021', date: 1, passages: [passage] })
+  })
+
+  it('adds passages to literature matched by metadata, and only for an unfiltered or literature search', () => {
+    const snap = snapshot()
+    const titled = { ...paper, title: 'ldhA promoter tuning' }
+    const search = createKnowledgeSearch(knowledgeEntries(snap, [titled], createI18n('en').t))
+    const result = fullText([{ recordId: 'paper', hits: [hit, { ...hit, fileId: 'f2', name: 'x.pdf', passage: 'Second ldhA passage.' }] }])
+
+    const merged = withFullText(search('ldhA', ''), [titled], result, 'ldhA', '')
+    expect(merged).toHaveLength(1)
+    expect(merged[0]).toMatchObject({ sourceId: 'paper', excerpt: undefined, passages: [
+      passage, { fileId: 'f2', fileName: 'x.pdf', excerpt: { parts: [
+        { text: 'Second ', match: false }, { text: 'ldhA', match: true }, { text: ' passage.', match: false }
+      ] } }
+    ] })
+    expect(withFullText(search('ldhA', 'design'), [titled], result, 'ldhA', 'design')).toEqual([])
+    expect(withFullText(search('', ''), [titled], result, '', '')).toEqual(search('', ''))
+    expect(withFullText(search('ldhA', ''), [titled], null, 'ldhA', '')).toEqual(search('ldhA', ''))
   })
 })

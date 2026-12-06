@@ -72,6 +72,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
       if (error) throw new Error(error)
     },
     previewLiteratureFile: (id, recordId, fileId) => engine.literature.preview(id, recordId, fileId),
+    searchLiteratureFullText: (id, query) => engine.fullText.search(id, query),
 
     regenerateOverview: (id) => engine.regenerateOverview(id),
 

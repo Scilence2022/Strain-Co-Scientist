@@ -1,7 +1,10 @@
 import type { EngineeringDecision, MetabolicTargetDraft, PlanningStage } from './engineering'
 import type { MetabolicReference } from './metabolicReference'
 import type { CitationReviewInput, CitationReviewResult } from './citationReview'
-import type { LiteratureCandidate, LiteratureCollection, LiteratureEdit, LiteratureImport, LiteraturePreview, LiteratureRecord, LiteratureResearchStatus } from './literature'
+import type {
+  LiteratureCandidate, LiteratureCollection, LiteratureEdit, LiteratureFullTextResult, LiteratureImport,
+  LiteraturePreview, LiteratureRecord, LiteratureResearchStatus
+} from './literature'
 /**
  * IPC contract shared between the Electron main process and the renderer.
  *
@@ -162,6 +165,8 @@ export interface IpcApi {
   removeLiterature(projectId: string, recordId: string): Promise<LiteratureRecord[]>
   openLiteratureFile(projectId: string, recordId: string, fileId: string): Promise<void>
   previewLiteratureFile(projectId: string, recordId: string, fileId: string): Promise<LiteraturePreview>
+  /** Passages of the project's attached full texts matching the query; indexes attachments first. */
+  searchLiteratureFullText(projectId: string, query: string): Promise<LiteratureFullTextResult>
 
   // Research overview
   regenerateOverview(campaignId: string): Promise<OverviewGenResult>

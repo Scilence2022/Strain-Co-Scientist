@@ -1115,6 +1115,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .text-button.knowledge-source { align-self: flex-start; font-weight: 600; }
 .knowledge-excerpt { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.6; }
 .knowledge-excerpt mark { background: var(--accent-wash); color: var(--text); font-weight: 600; border-radius: 3px; padding: 0 2px; }
+.knowledge-passage { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; border-left: 2px solid var(--border); }
 
 @media (max-width: 720px) {
   .knowledge-filters { grid-template-columns: 1fr; }
