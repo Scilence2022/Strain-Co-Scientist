@@ -186,6 +186,22 @@ export class Store {
     })
   }
 
+  /** Keep library file operations ordered with project deletion and snapshot writes. */
+  withLiteratureDirectory<T>(
+    id: string,
+    operation: (directory: string, writeIndex: (value: unknown) => Promise<void>) => Promise<T>
+  ): Promise<T> {
+    this.assertId(id)
+    return this.enqueue(async () => {
+      if (!this.cache.has(id)) throw new Error('Research project not found')
+      const directory = join(this.campaignsDir, id, 'literature')
+      return operation(directory, async (value) => {
+        await fs.mkdir(directory, { recursive: true, mode: 0o700 })
+        await this.atomicWrite(join(directory, 'index.json'), value)
+      })
+    })
+  }
+
   // -- Designs --------------------------------------------------------------
 
   upsertDesign(design: StrainDesign): void {

@@ -5,7 +5,8 @@ import { Sidebar } from './views/Sidebar'
 import { TopBar } from './views/TopBar'
 import { Dashboard } from './views/Dashboard'
 import { Campaigns } from './views/Campaigns'
-import { CitationReview } from './views/CitationReview'
+import { LiteratureWorkspace } from './views/LiteratureWorkspace'
+import { LiteratureResearch } from './views/LiteratureResearch'
 import { EngineeringPlanning } from './views/EngineeringPlanning'
 import { Workbench } from './views/Workbench'
 import { DesignsExplorer, DesignDrawer } from './views/DesignsExplorer'
@@ -102,8 +103,8 @@ export default function App(): JSX.Element {
             <button className="btn btn-sm btn-ghost" onClick={clearError}>{t('common.dismiss')}</button>
           </div>
         )}
-        <div hidden={view !== 'citation-review'}><CitationReview /></div>
-        {view !== 'citation-review' && (loadingSnapshot ? (
+        <div hidden={view !== 'literature'}><LiteratureWorkspace active={view === 'literature'} /></div>
+        {view !== 'literature' && (loadingSnapshot ? (
           <div className="empty" role="status">{t('navigation.loadingProject')}</div>
         ) : (
           <div key={selectedId}>{renderView(view)}</div>
@@ -151,7 +152,7 @@ export default function App(): JSX.Element {
   )
 }
 
-function renderView(view: Exclude<ViewKey, 'citation-review'>): JSX.Element {
+function renderView(view: Exclude<ViewKey, 'literature'>): JSX.Element {
   switch (view) {
     case 'dashboard':
       return <Workbench />
@@ -163,6 +164,8 @@ function renderView(view: Exclude<ViewKey, 'citation-review'>): JSX.Element {
       return <EngineeringPlanning key="hosts" stage="hosts" />
     case 'pathways':
       return <EngineeringPlanning key="pathways" stage="pathways" />
+    case 'literature-research':
+      return <LiteratureResearch />
     case 'designs':
       return <DesignsExplorer />
     case 'tournament':

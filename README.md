@@ -167,12 +167,6 @@ activate, or select the tier default. **Model defaults** controls the high and
 fast tiers and shared request parameters. **Save changes** applies the settings.
 Connection tests and model discovery work with the draft.
 
-Open **Workspace → Citation review** to check a DOI and citation against its
-Crossref record. Add up to eight review workers and select a provider, model,
-and weight for each one. Results show the source metadata, the weighted votes
-for each field, and individual worker judgments for human review. Only
-bibliographic fields are shared with the selected model providers.
-
 For **Zhongkeyu (中科云)**, use a token from its dashboard. The preset uses
 `https://zhongkeyu.com/v1`. Select a chat model ID available to your token.
 See the [Zhongkeyu API documentation](https://zhongkeyu.com/docs).
@@ -181,8 +175,8 @@ See the [Zhongkeyu API documentation](https://zhongkeyu.com/docs).
 
 ## Using Strain Co-Scientist
 
-The default workspace follows a wet-lab decision process: **define the problem →
-compare strategies → choose a small experimental batch → record results → refine**.
+The default workspace follows a wet-lab decision process: **define the problem → select a host and pathway → research the literature →
+compare strategies → choose an experimental batch → record results → refine**.
 Engine telemetry remains available under **Research details**.
 
 ### 1. Define a research project
@@ -200,8 +194,8 @@ Open **Research projects → New project**. The three-step brief asks for:
    balanced or extended research; detailed budgets and comparison weights are
    under advanced settings.
 
-**Save and choose host** opens **Host selection**. From **Research workbench**, use
-**Edit** beside the experimental reference to add or revise structured context,
+**Save and choose host** opens **Host selection**. From **Research workbench**,
+use **Edit** beside the experimental reference to add or revise structured context,
 including on older projects. Pause running research before editing it. Changes
 apply to future research; old design predictions and recorded batch values keep
 their original context.
@@ -212,7 +206,7 @@ Use **Host selection** to choose a chassis and enter the strain background.
 Enter your own host or request model suggestions with rationale, limitations and
 supplied references. Existing projects open with their saved host.
 
-In **Metabolic pathways**, add routes manually or request suggestions for the
+In **Synthesis pathways**, add routes manually or request suggestions for the
 selected host. Compare estimated days to first experimental validation,
 yield, and reaction count within a stated start and end boundary. Time to
 validation is a planning estimate. Production rate is an experimental metric.
@@ -226,7 +220,19 @@ and their evidence remain available under **All project designs** and in the
 experiment history. Projects without a pathway selection can still run
 open-ended research.
 
-### 3. Analyze targets and shortlist designs
+### 3. Research the selected host and pathway
+
+After confirming both selections, choose **Open literature research** on the
+pathways screen or **Literature research** in the workflow. Review the selected
+pathway’s citations and use the editable search terms, which start with the
+product target, host and pathway. Search results and imported documents go into
+the same project library.
+
+Record the step as complete or defer it and proceed to candidate designs.
+The project remembers that decision per pathway, so you can return to previous
+selections and their research status.
+
+### 4. Analyze targets and shortlist designs
 
 Use **Settings** to configure a model provider and optional research
 connections. **Start research** generates target hypotheses for the current
@@ -265,7 +271,7 @@ comparison score, not a success probability. Evidence labels summarize recorded
 conclusions; inspect controls, replicates and culture conditions before drawing
 scientific conclusions.
 
-### 4. Plan a batch and record results
+### 5. Plan a batch and record results
 
 In **Experiments & results**, the **Batch queue** shows shortlisted designs in the
 current plan. Designs awaiting a whole-design result appear first. The queue
@@ -293,7 +299,7 @@ hypothesis. A combined-strain result alone cannot establish the contribution of
 each edit. Resume or re-open research with the same host and pathway to bring
 the observed outcomes and conditions into reviews and empirical refinement.
 
-### 5. Take the plan to the bench
+### 6. Take the plan to the bench
 
 Export a **Markdown experiment brief** for the shortlist, a single design or a
 comparison. It includes the research reference, constraints, proposed changes,
@@ -310,6 +316,27 @@ Use **Scientist input** to refine the goal, contribute a design or provide an
 expert review. The **Engineering roadmap** synthesizes the research; **Research
 monitor**, **AI comparisons**, **Strategy map** and **Activity log** expose the
 underlying computational details when needed.
+
+### Project literature library
+
+Open **Workspace → Project literature** at any time. The project picker switches
+between project libraries.
+Search **PubMed Central** and **Crossref** by keyword, title, or DOI. Add
+individual search results, or use **Search and collect automatically** to add
+up to five new or incomplete records and retrieve available open-access
+full text from PubMed Central as PDF or XML.
+
+Add records manually, paste full text, or import local PDF, TXT, and XML files.
+PDF import reads embedded metadata and looks for a DOI on the first page. A DOI
+match can fill in the title, first author, and publication year from Crossref.
+Files with no readable title are saved with their filename as the title, which
+you can edit. Imported files and downloaded copies are stored locally with
+their project.
+
+Open **Citation review** within the literature module to compare one citation
+against Crossref. Up to eight configured model workers contribute weighted
+judgments. This sends bibliographic fields to the selected model providers
+and leaves the project's saved records available for manual editing.
 
 ## Interface language
 

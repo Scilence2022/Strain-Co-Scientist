@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import type { ExportFileInput, ExportFileResult, IpcApiChannel } from '@shared/ipc'
 import type { CitationReviewInput } from '@shared/citationReview'
@@ -49,6 +49,29 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
         reviewingCitation = false
       }
     },
+
+    setLiteratureResearchStatus: (id, pathwayId, status) => engine.setLiteratureResearchStatus(id, pathwayId, status),
+    listLiterature: (id) => engine.literature.list(id),
+    searchLiterature: (id, query) => engine.literature.search(id, query),
+    collectLiterature: (id, query) => engine.literature.collect(id, query),
+    addLiteratureCandidate: (id, candidate) => engine.literature.addCandidates(id, [candidate]),
+    saveLiterature: (id, input, recordId) => engine.literature.save(id, input, recordId ?? undefined),
+    importLiterature: async (id, recordId) => {
+      const options = {
+        properties: ['openFile', 'multiSelections'] as Array<'openFile' | 'multiSelections'>,
+        filters: [{ name: 'PDF / TXT / XML', extensions: ['pdf', 'txt', 'xml'] }]
+      }
+      const window = BrowserWindow.getFocusedWindow()
+      const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+      return result.canceled ? null : engine.literature.import(id, result.filePaths, recordId ?? undefined)
+    },
+    removeLiterature: (id, recordId) => engine.literature.remove(id, recordId),
+    openLiteratureFile: async (id, recordId, fileId) => {
+      const path = await engine.literature.filePath(id, recordId, fileId)
+      const error = await shell.openPath(path)
+      if (error) throw new Error(error)
+    },
+    previewLiteratureFile: (id, recordId, fileId) => engine.literature.preview(id, recordId, fileId),
 
     regenerateOverview: (id) => engine.regenerateOverview(id),
 

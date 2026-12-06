@@ -7,6 +7,7 @@ import { evidenceGradeFor, type StrainDesign } from '../src/shared/domain'
 import { availablePathways, engineeringScope, type PathwayReaction } from '../src/shared/engineering'
 import { experimentBrief, resultsCsv } from '../src/shared/workbench'
 import type { EngineEvent, RecordResultInput } from '../src/shared/ipc'
+import { literatureResearch, shouldReviewLiterature } from '../src/shared/literature'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 import { Engine } from '../src/main/engine/Engine'
@@ -88,6 +89,56 @@ describe('campaign data consistency', () => {
     await engine.disputeResult('campaign1', result.id, false)
     expect(engine.getSnapshot('campaign1')!.calibration.at(-1)?.nPairs).toBe(1)
   })
+  it('requires both selections and persists literature research progress independently for each pathway', async () => {
+    const { engine, events } = await setup()
+    const id = 'campaign1'
+    const current = () => engine.getSnapshot(id)!.campaign
+
+    expect(literatureResearch(current()).status).toBe('needs-host')
+    await engine.literature.save(id, { title: 'A project-wide reference' })
+    await expect(engine.setLiteratureResearchStatus(id, 'unknown', 'completed')).rejects.toThrow('confirm the current pathway')
+    await engine.updateEngineeringPlan(id, { action: 'set-host', host: { preset: 'scerevisiae' } })
+    expect(literatureResearch(current()).status).toBe('needs-pathway')
+
+    for (const title of ['First route', 'Second route']) {
+      await engine.updateEngineeringPlan(id, {
+        action: 'add-pathway', pathway: { title, summary: 'Route description', evidence: 'unknown', limitations: 'Open questions' }
+      })
+    }
+    const [first, second] = availablePathways(current())
+    expect(literatureResearch(current()).status).toBe('needs-pathway')
+    await engine.updateEngineeringPlan(id, { action: 'select-pathway', optionId: first.id })
+    expect(literatureResearch(current())).toMatchObject({
+      status: 'pending', pathway: { id: first.id }, query: expect.stringContaining(first.title)
+    })
+    const firstScope = engine.getSnapshot(id)!
+    expect(shouldReviewLiterature(firstScope)).toBe(true)
+    firstScope.campaign.status = 'paused'
+    expect(shouldReviewLiterature(firstScope)).toBe(true)
+    firstScope.designs[0].engineeringScope = engineeringScope(firstScope.campaign)
+    expect(shouldReviewLiterature(firstScope)).toBe(false)
+    await engine.setLiteratureResearchStatus(id, first.id, 'completed')
+    expect(literatureResearch(current()).status).toBe('completed')
+    expect(events.some((event) => event.kind === 'campaign-upsert' &&
+      event.campaign.literatureResearchByPathway?.[first.id] === 'completed')).toBe(true)
+
+    await engine.updateEngineeringPlan(id, { action: 'select-pathway', optionId: second.id })
+    expect(literatureResearch(current()).status).toBe('pending')
+    await expect(engine.setLiteratureResearchStatus(id, first.id, 'deferred')).rejects.toThrow('confirm the current pathway')
+    await engine.setLiteratureResearchStatus(id, second.id, 'deferred')
+
+    const saved = active[active.length - 1]
+    await engine.shutdown()
+    const restarted = new Engine(() => {}, saved.root)
+    saved.engine = restarted
+    expect(literatureResearch(restarted.getSnapshot(id)!.campaign).status).toBe('deferred')
+    await restarted.updateEngineeringPlan(id, { action: 'select-pathway', optionId: first.id })
+    expect(literatureResearch(restarted.getSnapshot(id)!.campaign).status).toBe('completed')
+    await restarted.updateEngineeringPlan(id, { action: 'set-host', host: { preset: 'ecoli' } })
+    expect(literatureResearch(restarted.getSnapshot(id)!.campaign).status).toBe('needs-pathway')
+    expect(await restarted.literature.list(id)).toMatchObject([{ title: 'A project-wide reference' }])
+  })
+
   it('persists scoped designs and target results across host changes and store reload', async () => {
     const { engine } = await setup()
     const campaignId = 'campaign1'

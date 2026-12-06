@@ -1,6 +1,7 @@
 import type { EngineeringDecision, MetabolicTargetDraft, PlanningStage } from './engineering'
 import type { MetabolicReference } from './metabolicReference'
 import type { CitationReviewInput, CitationReviewResult } from './citationReview'
+import type { LiteratureCandidate, LiteratureCollection, LiteratureEdit, LiteratureImport, LiteraturePreview, LiteratureRecord, LiteratureResearchStatus } from './literature'
 /**
  * IPC contract shared between the Electron main process and the renderer.
  *
@@ -33,7 +34,7 @@ import type {
 /** Payload to create a campaign (id/timestamps assigned by main). */
 export type CreateCampaignInput = Omit<
   Campaign,
-  'id' | 'createdAt' | 'updatedAt' | 'status' | 'researchPlan' | 'engineering'
+  'id' | 'createdAt' | 'updatedAt' | 'status' | 'researchPlan' | 'engineering' | 'literatureResearchByPathway'
 >
 
 /** A manually-authored design contributed by the scientist (expert-in-the-loop). */
@@ -149,6 +150,18 @@ export interface IpcApi {
   /** Discover models for the supplied credentials, falling back to saved credentials. */
   listProviderModels(provider: LLMProvider, draft?: ProviderCredentials): Promise<ModelListResult>
   runCitationReview(input: CitationReviewInput): Promise<CitationReviewResult>
+
+  // Project literature
+  setLiteratureResearchStatus(projectId: string, pathwayId: string, status: LiteratureResearchStatus): Promise<void>
+  listLiterature(projectId: string): Promise<LiteratureRecord[]>
+  searchLiterature(projectId: string, query: string): Promise<LiteratureCandidate[]>
+  collectLiterature(projectId: string, query: string): Promise<LiteratureCollection>
+  addLiteratureCandidate(projectId: string, candidate: LiteratureCandidate): Promise<LiteratureCollection>
+  saveLiterature(projectId: string, input: LiteratureEdit, recordId: string | null): Promise<LiteratureRecord[]>
+  importLiterature(projectId: string, recordId: string | null): Promise<LiteratureImport | null>
+  removeLiterature(projectId: string, recordId: string): Promise<LiteratureRecord[]>
+  openLiteratureFile(projectId: string, recordId: string, fileId: string): Promise<void>
+  previewLiteratureFile(projectId: string, recordId: string, fileId: string): Promise<LiteraturePreview>
 
   // Research overview
   regenerateOverview(campaignId: string): Promise<OverviewGenResult>

@@ -39,6 +39,8 @@ import { EngineContext } from './context'
 import { Supervisor } from './Supervisor'
 import { MetaReviewAgent, isEmptyOverview } from './agents/MetaReviewAgent'
 import { decideMatch, INITIAL_ELO, updateElo, weightedTotal } from './tournament/Elo'
+import { LiteratureLibrary } from '../reference/LiteratureLibrary'
+import { literatureResearch, type LiteratureResearchStatus } from '@shared/literature'
 
 /**
  * Top-level engine. Owns the context-memory store, settings, the MCP manager,
@@ -46,6 +48,7 @@ import { decideMatch, INITIAL_ELO, updateElo, weightedTotal } from './tournament
  * Supervisor. The single entry point the IPC layer talks to.
  */
 export class Engine {
+  readonly literature: LiteratureLibrary
   private store: Store
   private mcp: McpManager
   private llm: LLMClient
@@ -61,6 +64,7 @@ export class Engine {
     storeRootOverride?: string
   ) {
     this.store = new Store(storeRootOverride)
+    this.literature = new LiteratureLibrary(this.store)
     const settings = this.store.getSettings()
     this.mcp = new McpManager(settings.mcp.deepResearch, settings.mcp.codexomics)
     this.llm = createLLMClient(settings)
@@ -189,6 +193,21 @@ export class Engine {
   async updateEngineeringPlan(id: string, decision: EngineeringDecision): Promise<Campaign> {
     const campaign = this.campaignForPlanning(id)
     return this.saveEngineeringPlan(campaign, decideEngineeringPlan(campaign, decision, () => genId(12)), true)
+  }
+
+  async setLiteratureResearchStatus(id: string, pathwayId: string, status: LiteratureResearchStatus): Promise<void> {
+    const campaign = this.store.getCampaign(id)
+    if (!campaign || this.deleting.has(id) || this.closing) throw new Error('Project is unavailable')
+    const research = literatureResearch(campaign)
+    if (!('pathway' in research) || research.pathway.id !== pathwayId) {
+      throw new Error('Select the host and confirm the current pathway before recording literature research progress')
+    }
+    campaign.literatureResearchByPathway = { ...campaign.literatureResearchByPathway, [pathwayId]: status }
+    this.store.upsertCampaign(campaign)
+    await this.store.flush()
+    if (this.store.getCampaign(id) === campaign && !this.deleting.has(id)) {
+      this.emit({ kind: 'campaign-upsert', campaignId: id, campaign })
+    }
   }
 
   private campaignForPlanning(id: string): Campaign {

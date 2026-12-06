@@ -12,6 +12,16 @@ const api: PreloadBridge = {
   pingLlm: (...args) => ipcRenderer.invoke('pingLlm', ...args),
   listProviderModels: (...args) => ipcRenderer.invoke('listProviderModels', ...args),
   runCitationReview: (input) => ipcRenderer.invoke('runCitationReview', input),
+  setLiteratureResearchStatus: (...args) => ipcRenderer.invoke('setLiteratureResearchStatus', ...args),
+  listLiterature: (...args) => ipcRenderer.invoke('listLiterature', ...args),
+  searchLiterature: (...args) => ipcRenderer.invoke('searchLiterature', ...args),
+  collectLiterature: (...args) => ipcRenderer.invoke('collectLiterature', ...args),
+  addLiteratureCandidate: (...args) => ipcRenderer.invoke('addLiteratureCandidate', ...args),
+  saveLiterature: (...args) => ipcRenderer.invoke('saveLiterature', ...args),
+  importLiterature: (...args) => ipcRenderer.invoke('importLiterature', ...args),
+  removeLiterature: (...args) => ipcRenderer.invoke('removeLiterature', ...args),
+  openLiteratureFile: (...args) => ipcRenderer.invoke('openLiteratureFile', ...args),
+  previewLiteratureFile: (...args) => ipcRenderer.invoke('previewLiteratureFile', ...args),
 
   regenerateOverview: (id) => ipcRenderer.invoke('regenerateOverview', id),
 
