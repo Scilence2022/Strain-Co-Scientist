@@ -1234,12 +1234,6 @@ input, select, textarea { font-size: 14px; }
 }
 
 /* ---------- Engineering plan ---------- */
-.pathway-metrics {
-  display: grid;
-  gap: 16px;
-  grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
-  align-items: start;
-}
 .host-explorer { container-type: inline-size; }
 .host-workspace {
   display: grid;
@@ -1375,10 +1369,9 @@ input, select, textarea { font-size: 14px; }
 .engineering-planning legend { padding: 0 6px; color: var(--text-muted); }
 .engineering-planning details > summary { cursor: pointer; }
 .engineering-planning p { overflow-wrap: anywhere; }
-.pathway-table { min-width: 790px; }
 .pathway-table tbody th {
   min-width: 230px;
-  width: 36%;
+  width: 55%;
   position: static;
   background: transparent;
   border-color: var(--border-subtle);
