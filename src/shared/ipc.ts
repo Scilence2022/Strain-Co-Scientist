@@ -159,7 +159,7 @@ export interface IpcApi {
   setLiteratureResearchStatus(projectId: string, pathwayId: string, status: LiteratureResearchStatus): Promise<void>
   listLiterature(projectId: string): Promise<LiteratureRecord[]>
   searchLiterature(projectId: string, query: string): Promise<LiteratureCandidate[]>
-  collectLiterature(projectId: string, query: string): Promise<LiteratureCollection>
+  collectLiterature(projectId: string, query: string, limit?: number): Promise<LiteratureCollection>
   addLiteratureCandidate(projectId: string, candidate: LiteratureCandidate): Promise<LiteratureCollection>
   saveLiterature(projectId: string, input: LiteratureEdit, recordId: string | null): Promise<LiteratureRecord[]>
   importLiterature(projectId: string, recordId: string | null): Promise<LiteratureImport | null>

@@ -4,7 +4,7 @@ import { literatureCandidateSchema, type LiteratureCandidate } from '@shared/lit
 const PUBMED_CENTRAL = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils'
 const PMC_ARCHIVE = 'https://pmc-oa-opendata.s3.amazonaws.com'
 const CROSSREF = 'https://api.crossref.org/works'
-const SEARCH_LIMIT = 15
+const DEFAULT_RESULTS_PER_SOURCE = 15
 export const MAX_LITERATURE_FILE_BYTES = 30 * 1024 * 1024
 
 const safeDoi = (value: unknown) => {
@@ -34,13 +34,13 @@ type PmcSummary = {
   articleids?: Array<{ idtype: string; value: string }>
 }
 
-async function searchPubMedCentral(query: string): Promise<LiteratureCandidate[]> {
+async function searchPubMedCentral(query: string, limit: number): Promise<LiteratureCandidate[]> {
   const search = new URL(`${PUBMED_CENTRAL}/esearch.fcgi`)
   const doi = safeDoi(query)
   const terms = doi ? `"${doi.replace(/["\\]/g, ' ')}"[Article Identifier]` : `(${query})`
   search.search = new URLSearchParams({
     db: 'pmc', term: `${terms} AND "open access"[filter]`,
-    retmode: 'json', retmax: String(SEARCH_LIMIT), sort: 'relevance'
+    retmode: 'json', retmax: String(limit), sort: 'relevance'
   }).toString()
   const hit = await getJson(search) as { esearchresult?: { idlist?: string[] } }
   const ids = (hit.esearchresult?.idlist ?? []).filter((id) => /^\d{1,15}$/.test(id))
@@ -73,11 +73,11 @@ type CrossrefItem = {
   issued?: { 'date-parts'?: number[][] }
 }
 
-async function searchCrossref(query: string): Promise<LiteratureCandidate[]> {
+async function searchCrossref(query: string, limit: number): Promise<LiteratureCandidate[]> {
   const doi = safeDoi(query)
   const url = new URL(doi ? `${CROSSREF}/${encodeURIComponent(doi)}` : CROSSREF)
   if (!doi) url.search = new URLSearchParams({
-    'query.bibliographic': query, rows: String(SEARCH_LIMIT), select: 'DOI,title,author,published,issued'
+    'query.bibliographic': query, rows: String(limit), select: 'DOI,title,author,published,issued'
   }).toString()
   const data = await getJson(url) as { message?: CrossrefItem & { items?: CrossrefItem[] } }
   const items = doi && data.message ? [data.message] : data.message?.items ?? []
@@ -97,8 +97,8 @@ async function searchCrossref(query: string): Promise<LiteratureCandidate[]> {
   })
 }
 
-export async function searchLiterature(query: string): Promise<LiteratureCandidate[]> {
-  const sources = await Promise.allSettled([searchPubMedCentral(query), searchCrossref(query)])
+export async function searchLiterature(query: string, limitPerSource = DEFAULT_RESULTS_PER_SOURCE): Promise<LiteratureCandidate[]> {
+  const sources = await Promise.allSettled([searchPubMedCentral(query, limitPerSource), searchCrossref(query, limitPerSource)])
   if (sources.every(({ status }) => status === 'rejected')) throw new Error('Literature search services are unavailable')
   const found = new Map<string, LiteratureCandidate>()
   for (const source of sources) {
@@ -109,7 +109,7 @@ export async function searchLiterature(query: string): Promise<LiteratureCandida
       if (!prior || (!prior.fullTextId && candidate.fullTextId)) found.set(key, candidate)
     }
   }
-  return [...found.values()].slice(0, SEARCH_LIMIT * 2)
+  return [...found.values()].slice(0, limitPerSource * 2)
 }
 
 type PmcArchiveMetadata = {

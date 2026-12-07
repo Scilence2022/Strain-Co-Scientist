@@ -13,6 +13,20 @@ describe('privileged IPC boundary', () => {
     expect(getSettings).not.toHaveBeenCalled()
   })
 
+  it('accepts the default or a bounded integer limit for automatic literature collection', async () => {
+    const collect = vi.fn()
+    registerIpc({ literature: { collect } } as unknown as Engine, () => true)
+    const handler = state.handlers.get('collectLiterature')!
+    for (const limit of [0, 30.5, 101, '30']) {
+      await expect(handler({}, 'campaign1', ' graph reading ', limit)).rejects.toThrow('Invalid collectLiterature request')
+    }
+    expect(collect).not.toHaveBeenCalled()
+    await handler({}, 'campaign1', ' graph reading ')
+    expect(collect).toHaveBeenLastCalledWith('campaign1', 'graph reading', undefined)
+    await handler({}, 'campaign1', ' graph reading ', 100)
+    expect(collect).toHaveBeenLastCalledWith('campaign1', 'graph reading', 100)
+  })
+
   it('rejects invalid inputs before mutating campaign data', async () => {
     const deleteCampaign = vi.fn()
     const searchLiteratureFullText = vi.fn()

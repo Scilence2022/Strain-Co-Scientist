@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import {
-  literatureEditSchema, type LiteratureAttachment, type LiteratureCandidate,
+  DEFAULT_LITERATURE_COLLECTION_LIMIT, LITERATURE_COLLECTION_LIMITS, literatureEditSchema,
+  type LiteratureAttachment, type LiteratureCandidate,
   type LiteratureCollection, type LiteratureEdit, type LiteraturePreview, type LiteratureRecord
 } from '@shared/literature'
 import { useI18n } from '../i18n'
@@ -60,6 +61,7 @@ export function ProjectLiterature({ projectId, initialQuery, active = true, sour
   const { t } = useI18n()
   const [records, setRecords] = useState<LiteratureRecord[] | null>(null)
   const [query, setQuery] = useState(initialQuery.slice(0, 300))
+  const [collectionLimit, setCollectionLimit] = useState<number>(DEFAULT_LITERATURE_COLLECTION_LIMIT)
   const [results, setResults] = useState<LiteratureCandidate[] | null>(null)
   const [filter, setFilter] = useState('')
   const [filesOnly, setFilesOnly] = useState(false)
@@ -111,7 +113,14 @@ export function ProjectLiterature({ projectId, initialQuery, active = true, sour
   const collect = () => {
     if (!query.trim()) return
     setResults(null)
-    void run(async () => reportCollection(await window.api.collectLiterature(projectId, query)))
+    void run(async () => {
+      try {
+        reportCollection(await window.api.collectLiterature(projectId, query, collectionLimit))
+      } catch (reason) {
+        setRetry((value) => value + 1)
+        throw reason
+      }
+    })
   }
 
   const importFiles = (recordId: string | null) => void run(async () => {
@@ -166,6 +175,12 @@ export function ProjectLiterature({ projectId, initialQuery, active = true, sour
             <input value={query} maxLength={300} onChange={(event) => setQuery(event.target.value)} required />
           </label>
           <button type="submit" className="btn" disabled={busy || !query.trim()}>{t('literature.search')}</button>
+          <label className="field literature-collection-limit">
+            <span>{t('literature.collectionLimit')}</span>
+            <select value={collectionLimit} disabled={busy} onChange={(event) => setCollectionLimit(Number(event.target.value))}>
+              {LITERATURE_COLLECTION_LIMITS.map((limit) => <option key={limit} value={limit}>{limit}</option>)}
+            </select>
+          </label>
           <button type="button" className="btn btn-primary" disabled={busy || !records || !query.trim()} onClick={collect}>
             {t('literature.autoCollect')}
           </button>
