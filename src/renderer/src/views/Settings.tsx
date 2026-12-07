@@ -2,12 +2,25 @@ import { isLocale, LOCALES, useI18n, type MessageKey } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { useStore, type SettingsTabKey } from '../store/useStore'
 import { IconCheck, IconRefresh } from '../components/Icons'
+import {
+  AssistantSettingsContent,
+  cleanAssistantDraft,
+  hasInvalidAssistantModel,
+  normalizeAssistantDraft
+} from '../components/AssistantSettingsView'
 import { ModelDefaultsTab, ResearchStepsSection } from './ModelSettings'
-import { clearLegacyWorkerDrafts, migrateLegacyWorkerDrafts, type ResearchStep } from './ResearchWorkerDraft'
+import {
+  clearLegacyWorkerDrafts,
+  findStepsExceedingGlobalLimit,
+  migrateLegacyWorkerDrafts,
+  type ResearchStep
+} from './ResearchWorkerDraft'
 import { discoveryKey, ProviderSettings, type ModelDiscovery } from './ProviderSettings'
 import {
+  DEFAULT_ASSISTANT_SETTINGS,
   MAX_WORKER_CONCURRENCY,
   type AppSettings,
+  type AssistantSettings,
   type LLMProvider,
   type ProviderAccountConfig,
   type ProviderProfileConfig,
@@ -26,6 +39,7 @@ type TabKey = SettingsTabKey
 
 const TABS: { key: TabKey; label: MessageKey }[] = [
   { key: 'engine', label: 'settings.engine' },
+  { key: 'assistant', label: 'settings.assistant' },
   { key: 'models', label: 'settings.modelDefaults' },
   { key: 'providers', label: 'common.providers' },
   { key: 'appearance', label: 'settings.appearance' },
@@ -107,6 +121,16 @@ export function Settings(): JSX.Element {
       setSaveError(t('settings.concurrencyRangeError', { max: MAX_WORKER_CONCURRENCY }))
       return
     }
+    const exceedingSteps = findStepsExceedingGlobalLimit(draft.run)
+    if (exceedingSteps.length > 0) {
+      setSaveError(
+        t('settings.stepConcurrencyExceedsGlobalError', {
+          steps: exceedingSteps.map((s) => t(`agent.${s}`)).join(', '),
+          limit: draft.run.concurrency
+        })
+      )
+      return
+    }
     const workers = Object.values(draft.run.stepWorkers ?? {}).flat()
     const validWorkers = workers.every((worker) =>
       Boolean(worker.model.model.trim()) &&
@@ -116,10 +140,21 @@ export function Settings(): JSX.Element {
       setSaveError(t('settings.workerValidationError'))
       return
     }
+    if (hasInvalidAssistantModel(draft.assistant)) {
+      setSaveError(t('settings.workerValidationError'))
+      return
+    }
+    const payload = structuredClone(draft)
+    if (payload.assistant) {
+      const cleanedAssistant = cleanAssistantDraft(payload.assistant)
+      payload.assistant = cleanedAssistant
+      if (cleanedAssistant.model) payload.llm.chatModel = structuredClone(cleanedAssistant.model)
+      else delete payload.llm.chatModel
+    }
     setSaving(true)
     setSaveError(undefined)
     try {
-      const result = await window.api.saveSettings(draft)
+      const result = await window.api.saveSettings(payload)
       clearLegacyWorkerDrafts()
       setSettings(result)
       setDraft((current) => current === draft ? structuredClone(result) : current)
@@ -280,6 +315,30 @@ export function Settings(): JSX.Element {
                 <EngineRunSettings draft={draft} patch={patch} />
               </div>
             )}
+            {tab === 'assistant' && (
+              <AssistantSettingsContent
+                draft={normalizeAssistantDraft(draft)}
+                llm={draft.llm}
+                patch={(fn: (a: AssistantSettings) => void) =>
+                  patch((d) => {
+                    const nextAssistant = normalizeAssistantDraft(d)
+                    fn(nextAssistant)
+                    d.assistant = nextAssistant
+                    if (nextAssistant.model?.model.trim()) d.llm.chatModel = structuredClone(nextAssistant.model)
+                    else if (!nextAssistant.model) delete d.llm.chatModel
+                  })
+                }
+                onResetDefaults={() =>
+                  patch((d) => {
+                    d.assistant = structuredClone(DEFAULT_ASSISTANT_SETTINGS)
+                    delete d.llm.chatModel
+                  })
+                }
+                onOpenProviders={() => switchTab('providers')}
+                onOpenMcp={() => switchTab('grounding')}
+                layout="page"
+              />
+            )}
             {tab === 'models' && (
               <ModelDefaultsTab draft={draft} patch={patch} llmTest={testResult} onTest={testLlm} />
             )}
@@ -371,6 +430,7 @@ function EngineRunSettings({
   const trimmed = concurrencyInput.trim()
   const parsed = trimmed === '' ? NaN : Number(trimmed)
   const validConcurrency = Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_WORKER_CONCURRENCY
+  const exceedingSteps = validConcurrency ? findStepsExceedingGlobalLimit(draft.run) : []
 
   return (
     <section className="card pad-lg" aria-labelledby="settings-engine-run-title">
@@ -408,6 +468,33 @@ function EngineRunSettings({
             ? t('settings.maxSimultaneousAgentTasks')
             : t('settings.concurrencyRangeError', { max: MAX_WORKER_CONCURRENCY })}
         </span>
+        {exceedingSteps.length > 0 && (
+          <div className="row wrap gap-sm" style={{ marginTop: 6 }}>
+            <span className="form-error" role="alert">
+              {t('settings.stepConcurrencyExceedsGlobalError', {
+                steps: exceedingSteps.map((s) => t(`agent.${s}`)).join(', '),
+                limit: draft.run.concurrency
+              })}
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                patch((d) => {
+                  const limit = d.run.concurrency
+                  if (!d.run.stepConcurrency) return
+                  for (const s of exceedingSteps) {
+                    if ((d.run.stepConcurrency[s] ?? 0) > limit) {
+                      d.run.stepConcurrency[s] = limit
+                    }
+                  }
+                })
+              }
+            >
+              {t('settings.clampExceedingSteps', { limit: draft.run.concurrency })}
+            </button>
+          </div>
+        )}
       </div>
       <label className="checkbox-row" style={{ marginTop: 6 }}>
         <input

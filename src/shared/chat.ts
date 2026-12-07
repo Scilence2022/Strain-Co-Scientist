@@ -170,6 +170,8 @@ export interface ChatCitationCheck {
 }
 
 export const CHAT_ACTION_KINDS = [
+  'recommend-host',
+  'recommend-pathway',
   'refine-goal',
   'flag-design',
   'submit-expert-review',

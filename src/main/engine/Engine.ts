@@ -104,6 +104,7 @@ export class Engine {
       knowledgeProposals: this.knowledgeProposals,
       mcp: this.mcp,
       executors: {
+        updateEngineeringPlan: (campaignId, decision) => this.updateEngineeringPlan(campaignId, decision),
         refineGoal: (campaignId, addendum) => this.refineGoal(campaignId, addendum),
         flagDesign: (designId, flagged) => this.flagDesign(designId, flagged),
         submitExpertReview: (input) => this.submitExpertReview(input),

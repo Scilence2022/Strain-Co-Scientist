@@ -17,12 +17,18 @@ describe('IPC input validation', () => {
 
   it('validates per-step concurrency and worker configurations', () => {
     const valid = structuredClone(DEFAULT_SETTINGS)
+    valid.run.concurrency = 4
     valid.run.stepConcurrency = { generation: 4, reflection: 2 }
     valid.run.stepWorkers = {
       generation: [{ id: '90159352-a284-4516-9b5d-5b15ae7616da', model: { provider: 'anthropic', model: 'claude-opus-4-8' } }],
       reflection: [{ id: '90159352-a284-4516-9b5d-5b15ae7616db', model: { provider: 'openai', model: 'gpt-4o' }, weight: 1.5 }]
     }
     expect(settingsSchema.safeParse(valid).success).toBe(true)
+
+    const exceedsGlobal = structuredClone(valid)
+    exceedsGlobal.run.concurrency = 3
+    exceedsGlobal.run.stepConcurrency = { generation: 4, reflection: 2 }
+    expect(settingsSchema.safeParse(exceedsGlobal).success).toBe(false)
 
     const badStepConcurrency = structuredClone(valid)
     badStepConcurrency.run.stepConcurrency = { generation: 0 }

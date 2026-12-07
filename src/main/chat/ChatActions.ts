@@ -19,7 +19,16 @@ import {
 import { knowledgeEntryInputSchema, type KnowledgeEntryInput } from '@shared/knowledge'
 import type { LiteratureRecord } from '@shared/literature'
 import type { ExpertDesignInput, ExpertReviewInput, RecordResultInput, SaveStrainInstanceInput } from '@shared/ipc'
-import { labContextSchema } from '@shared/validation'
+import {
+  availablePathways,
+  effectiveHost,
+  formatHost,
+  type EngineeringDecision,
+  type HostOption,
+  type PathwayDraft,
+  type PathwayReaction
+} from '@shared/engineering'
+import { hostOptionSchema, labContextSchema, pathwayDraftSchema, pathwayReactionsSchema } from '@shared/validation'
 import { parseJsonLoose } from '../llm'
 import { verifyCitation, type CitationVerifierDeps } from '../reference/citationVerifier'
 import type { Store } from '../memory/Store'
@@ -115,6 +124,30 @@ const regenerateOverviewPayloadSchema = z.object({
   campaignId: idSchema.optional()
 })
 
+const recommendHostPayloadSchema = z.union([
+  z.object({
+    campaignId: idSchema.optional(),
+    optionId: idSchema
+  }),
+  hostOptionSchema.extend({
+    campaignId: idSchema.optional(),
+    select: z.boolean().optional()
+  })
+])
+
+const recommendPathwayPayloadSchema = z.union([
+  z.object({
+    campaignId: idSchema.optional(),
+    optionId: idSchema
+  }),
+  z.object({
+    campaignId: idSchema.optional(),
+    pathway: pathwayDraftSchema,
+    reactions: pathwayReactionsSchema.optional(),
+    select: z.boolean().optional()
+  })
+])
+
 const proposalBlockSchema = z.object({
   kind: z.enum(CHAT_ACTION_KINDS),
   summary: z.string().trim().min(1).max(400),
@@ -122,6 +155,7 @@ const proposalBlockSchema = z.object({
 })
 
 export interface ChatActionExecutors {
+  updateEngineeringPlan: (campaignId: string, decision: EngineeringDecision) => Promise<Campaign>
   refineGoal: (campaignId: string, addendum: string) => Campaign
   flagDesign: (designId: string, flagged: boolean) => StrainDesign
   submitExpertReview: (input: ExpertReviewInput) => Review
@@ -148,6 +182,60 @@ function validateProposalPayload(
   }
 
   switch (kind) {
+    case 'recommend-host': {
+      const parsed = recommendHostPayloadSchema.safeParse(rawPayload)
+      if (!parsed.success) return null
+      const cid = resolveCampaignId(parsed.data.campaignId)
+      if (!cid) return null
+      const campaign = store.getCampaign(cid)
+      if (!campaign) return null
+      if ('optionId' in parsed.data) {
+        const optionId = parsed.data.optionId
+        const exists = campaign.engineering?.hosts.some((h) => h.id === optionId)
+        if (!exists) return null
+        return { campaignId: cid, optionId }
+      }
+      return {
+        campaignId: cid,
+        host: parsed.data.host,
+        rationale: parsed.data.rationale,
+        limitations: parsed.data.limitations,
+        ...(parsed.data.citations?.length ? { citations: parsed.data.citations } : {}),
+        select: parsed.data.select ?? true
+      }
+    }
+    case 'recommend-pathway': {
+      const normalized = { ...rawPayload }
+      if (normalized.pathway && typeof normalized.pathway === 'object') {
+        const pw = { ...(normalized.pathway as Record<string, unknown>) }
+        if (
+          typeof pw.evidence === 'string' &&
+          pw.evidence.startsWith('reported-') &&
+          (!Array.isArray(pw.citations) || pw.citations.length === 0)
+        ) {
+          pw.evidence = 'unknown'
+        }
+        normalized.pathway = pw
+      }
+      const parsed = recommendPathwayPayloadSchema.safeParse(normalized)
+      if (!parsed.success) return null
+      const cid = resolveCampaignId(parsed.data.campaignId)
+      if (!cid) return null
+      const campaign = store.getCampaign(cid)
+      if (!campaign || effectiveHost(campaign).preset === 'agnostic') return null
+      if ('optionId' in parsed.data) {
+        const optionId = parsed.data.optionId
+        const exists = availablePathways(campaign).some((p) => p.id === optionId)
+        if (!exists) return null
+        return { campaignId: cid, optionId }
+      }
+      return {
+        campaignId: cid,
+        pathway: parsed.data.pathway,
+        ...(parsed.data.reactions?.length ? { reactions: parsed.data.reactions } : {}),
+        select: parsed.data.select ?? true
+      }
+    }
     case 'refine-goal': {
       const parsed = refineGoalPayloadSchema.safeParse(rawPayload)
       if (!parsed.success) return null
@@ -297,6 +385,54 @@ export async function executeChatActionProposal(
 ): Promise<string> {
   const p = proposal.payload
   switch (proposal.kind) {
+    case 'recommend-host': {
+      const parsed = recommendHostPayloadSchema.parse(p)
+      const campaignId = idSchema.parse(p.campaignId)
+      if ('optionId' in parsed) {
+        const updated = await executors.updateEngineeringPlan(campaignId, {
+          action: 'select-host',
+          optionId: parsed.optionId
+        })
+        return `Selected host: ${formatHost(effectiveHost(updated))}.`
+      }
+      const option: Omit<HostOption, 'id'> = {
+        host: parsed.host,
+        rationale: parsed.rationale,
+        limitations: parsed.limitations,
+        ...(parsed.citations?.length ? { citations: parsed.citations } : {}),
+        source: 'model'
+      }
+      await executors.updateEngineeringPlan(campaignId, {
+        action: 'add-host-option',
+        option,
+        select: parsed.select ?? true
+      })
+      return parsed.select === false
+        ? `Added recommended host candidate: ${formatHost(parsed.host)}.`
+        : `Applied recommended host: ${formatHost(parsed.host)}.`
+    }
+    case 'recommend-pathway': {
+      const parsed = recommendPathwayPayloadSchema.parse(p)
+      const campaignId = idSchema.parse(p.campaignId)
+      if ('optionId' in parsed) {
+        const updated = await executors.updateEngineeringPlan(campaignId, {
+          action: 'select-pathway',
+          optionId: parsed.optionId
+        })
+        const chosen = availablePathways(updated).find((pw) => pw.id === parsed.optionId)
+        return `Selected synthesis pathway: "${chosen?.title ?? parsed.optionId}".`
+      }
+      await executors.updateEngineeringPlan(campaignId, {
+        action: 'add-pathway-option',
+        pathway: parsed.pathway as PathwayDraft,
+        source: 'model',
+        ...(parsed.reactions?.length ? { reactions: parsed.reactions as PathwayReaction[] } : {}),
+        select: parsed.select ?? true
+      })
+      return parsed.select === false
+        ? `Added recommended synthesis pathway: "${parsed.pathway.title}".`
+        : `Applied recommended synthesis pathway: "${parsed.pathway.title}".`
+    }
     case 'refine-goal': {
       const parsed = refineGoalPayloadSchema.extend({ campaignId: idSchema }).parse(p)
       executors.refineGoal(parsed.campaignId, parsed.addendum)

@@ -16,20 +16,26 @@ import {
   REVIEW_STEPS,
   buildAddedWorkers,
   clearLegacyWorkerDrafts,
+  describeBatchWorkerSync,
   effectiveGlobalConcurrency,
   effectiveStepConcurrency,
+  findStepsExceedingGlobalLimit,
   migrateLegacyWorkerDrafts,
-  syncWorkersToConcurrency
+  syncWorkersToConcurrency,
+  validateStepConcurrency
 } from './workerSettings'
 
 export {
   RESEARCH_STEPS,
   buildAddedWorkers,
   clearLegacyWorkerDrafts,
+  describeBatchWorkerSync,
   effectiveGlobalConcurrency,
   effectiveStepConcurrency,
+  findStepsExceedingGlobalLimit,
   migrateLegacyWorkerDrafts,
   syncWorkersToConcurrency,
+  validateStepConcurrency,
   type ResearchStep
 }
 
@@ -69,16 +75,9 @@ export function ResearchWorkerDraft({
 
   const trimmedConcurrency = concurrencyInput.trim()
   const parsedStepConcurrency = trimmedConcurrency === '' ? NaN : Number(trimmedConcurrency)
-  const validStepConcurrency =
-    Number.isInteger(parsedStepConcurrency) &&
-    parsedStepConcurrency >= 1 &&
-    parsedStepConcurrency <= MAX_WORKER_CONCURRENCY
-
-  const targetWorkerCount = Math.min(
-    validStepConcurrency ? parsedStepConcurrency : globalLimit,
-    globalLimit
-  )
-  const missingWorkers = Math.max(0, targetWorkerCount - workers.length)
+  const stepValidation = validateStepConcurrency(parsedStepConcurrency, globalConcurrency)
+  const stepConcurrencyValid = stepValidation === 'valid'
+  const batchSync = describeBatchWorkerSync(workers.length, parsedStepConcurrency, globalConcurrency)
 
   const addWorker = () =>
     onWorkersChange(buildAddedWorkers(workers, 1, activeModel, weighted))
@@ -108,7 +107,7 @@ export function ResearchWorkerDraft({
               max={globalLimit}
               step={1}
               value={concurrencyInput}
-              aria-invalid={!validStepConcurrency}
+              aria-invalid={!stepConcurrencyValid}
               aria-describedby={concurrencyHintId}
               onFocus={() => setConcurrencyFocused(true)}
               onBlur={() => setConcurrencyFocused(false)}
@@ -125,31 +124,50 @@ export function ResearchWorkerDraft({
             <button
               type="button"
               className="btn btn-sm"
-              disabled={!validStepConcurrency || missingWorkers <= 0}
+              disabled={batchSync.status === 'invalid' || batchSync.toAdd <= 0}
               onClick={() =>
-                onWorkersChange(syncWorkersToConcurrency(workers, targetWorkerCount, activeModel, weighted))
+                onWorkersChange(syncWorkersToConcurrency(workers, batchSync.target, activeModel, weighted))
               }
             >
               <IconPlus size={14} />{' '}
-              {missingWorkers <= 0
-                ? t('settings.workerDraft.syncedCount', { count: targetWorkerCount })
-                : workers.length === 0
-                  ? t('settings.workerDraft.addBatch', { count: missingWorkers })
-                  : t('settings.workerDraft.fillToConcurrency', {
-                    target: targetWorkerCount,
-                    add: missingWorkers
-                  })}
+              {batchSync.status === 'invalid'
+                ? t('settings.workerDraft.fixConcurrencyFirst')
+                : batchSync.status === 'empty-add'
+                  ? t('settings.workerDraft.addBatch', { count: batchSync.toAdd })
+                  : batchSync.status === 'fill'
+                    ? t('settings.workerDraft.fillToConcurrency', {
+                      target: batchSync.target,
+                      add: batchSync.toAdd
+                    })
+                    : batchSync.status === 'synced'
+                      ? t('settings.workerDraft.syncedCount', { count: batchSync.target })
+                      : t('settings.workerDraft.aboveConcurrencyCount', {
+                        current: batchSync.current,
+                        target: batchSync.target
+                      })}
             </button>
+            {stepValidation === 'exceeds-global' && (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => {
+                  setConcurrencyInput(String(globalLimit))
+                  onStepConcurrencyChange(globalLimit)
+                }}
+              >
+                {t('settings.workerDraft.clampToLimit', { limit: globalLimit })}
+              </button>
+            )}
           </div>
           <span
             id={concurrencyHintId}
-            className={validStepConcurrency ? 'hint' : 'form-error'}
-            role={validStepConcurrency ? undefined : 'alert'}
+            className={stepConcurrencyValid ? 'hint' : 'form-error'}
+            role={stepConcurrencyValid ? undefined : 'alert'}
           >
-            {!validStepConcurrency
+            {stepValidation === 'out-of-range'
               ? t('settings.concurrencyRangeError', { max: MAX_WORKER_CONCURRENCY })
-              : parsedStepConcurrency > globalLimit
-                ? t('settings.workerDraft.cappedByGlobalLimit', { limit: globalLimit })
+              : stepValidation === 'exceeds-global'
+                ? t('settings.workerDraft.exceedsGlobalLimit', { value: parsedStepConcurrency, limit: globalLimit })
                 : t('settings.workerDraft.stepConcurrencyHint', { limit: globalLimit })}
           </span>
         </div>
