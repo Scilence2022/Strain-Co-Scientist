@@ -119,7 +119,10 @@ export const settingsSchema = z.object({
     concurrency: integer(1, MAX_WORKER_CONCURRENCY),
     stepConcurrency: stepConcurrencySchema.optional(),
     stepWorkers: stepWorkersSchema.optional()
-  }),
+  }).refine(
+    (run) => Object.values(run.stepConcurrency ?? {}).every((count) => count === undefined || count <= run.concurrency),
+    { path: ['stepConcurrency'], message: 'Step concurrency cannot exceed the global worker concurrency limit' }
+  ),
   safety: z.object({ enforceBiosafety: z.boolean() }),
   simulation: z.object({
     enabled: z.boolean(),
@@ -178,7 +181,19 @@ const metabolicTargets = z.array(metabolicTargetSchema).max(12)
 const engineeringDecisionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('set-host'), host: confirmedHostSchema }),
   z.object({ action: z.literal('select-host'), optionId: id }),
+  z.object({
+    action: z.literal('add-host-option'),
+    option: hostOptionSchema.extend({ source: z.enum(['model', 'scientist']) }),
+    select: z.boolean().optional()
+  }),
   z.object({ action: z.literal('add-pathway'), pathway: pathwayDraftSchema }),
+  z.object({
+    action: z.literal('add-pathway-option'),
+    pathway: pathwayDraftSchema,
+    source: z.enum(['model', 'scientist']).optional(),
+    reactions: pathwayReactionsSchema.optional(),
+    select: z.boolean().optional()
+  }),
   z.object({ action: z.literal('set-pathway-reactions'), optionId: id, reactions: pathwayReactionsSchema }),
   z.object({ action: z.literal('select-pathway'), optionId: id }),
   z.object({ action: z.literal('clear-pathway') })

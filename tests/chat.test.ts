@@ -447,6 +447,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
       knowledgeProposals: proposals,
       mcp,
       executors: {
+        updateEngineeringPlan: vi.fn(async () => c),
         refineGoal: vi.fn(() => c),
         flagDesign: vi.fn(() => d1),
         submitExpertReview: vi.fn(),
@@ -1150,5 +1151,83 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
       useTools: false
     })
     expect(suppressed.proposals).toBeUndefined()
+  })
+
+  it('validates and executes recommend-host and recommend-pathway proposals end-to-end', async () => {
+    const root = await makeRoot()
+    const events: EngineEvent[] = []
+    const engine = new Engine((e) => events.push(e), root)
+    cleanup.engines.push(engine)
+
+    const c = engine.createCampaign({
+      title: 'Host & Pathway Recommendation Test',
+      productTarget: 'L-lysine',
+      goal: 'Achieve >100 g/L L-lysine in fed-batch',
+      host: { preset: 'agnostic' },
+      objective: 'increase-titer',
+      constraints: { availableTools: ['CRISPR'], forbiddenInterventions: [], biosafety: 'BSL-1', onlyNovel: false },
+      preferences: '',
+      tournamentConfig: structuredClone(DEFAULT_TOURNAMENT_CONFIG),
+      computeBudget: { initialGeneration: 2, targetDesigns: 4, maxCycles: 2 }
+    })
+
+    // Turn 1: On host-agnostic campaign, recommend-pathway must be rejected while recommend-host is accepted.
+    vi.spyOn((engine as any).llm, 'completeWithModel').mockResolvedValueOnce({
+      text: `I recommend Corynebacterium glutamicum.
+
+\`\`\`action-proposal
+{"kind":"recommend-pathway","summary":"Premature pathway","payload":{"pathway":{"title":"Premature","summary":"Before host","evidence":"unknown","limitations":"No host"}}}
+\`\`\`
+
+\`\`\`action-proposal
+{"kind":"recommend-host","summary":"Select C. glutamicum ATCC 13032","payload":{"host":{"preset":"cglutamicum","strainBackground":"ATCC 13032"},"rationale":"Industrial standard for L-lysine.","limitations":"Slower genetic cycle than E. coli."}}
+\`\`\``,
+      usage: { inputTokens: 30, outputTokens: 50 },
+      model: 'claude-opus-4-8'
+    })
+
+    const hostReply = await engine.chat.sendMessage({
+      content: 'Recommend a host for L-lysine',
+      context: { view: 'hosts', campaignId: c.id },
+      useTools: false
+    })
+    expect(hostReply.proposals).toHaveLength(1)
+    expect(hostReply.proposals?.[0].kind).toBe('recommend-host')
+
+    const appliedHost = await engine.chat.executeAction(c.id, hostReply.id, hostReply.proposals![0].id)
+    expect(appliedHost.proposals?.[0].status).toBe('applied')
+    const afterHostSnap = engine.getSnapshot(c.id)!
+    expect(afterHostSnap.campaign.engineering?.hosts).toHaveLength(1)
+    expect(afterHostSnap.campaign.engineering?.hosts[0].host.preset).toBe('cglutamicum')
+    expect(afterHostSnap.campaign.engineering?.selectedHostId).toBe(afterHostSnap.campaign.engineering?.hosts[0].id)
+
+    // Turn 2: Now with a confirmed host, recommend-pathway works and downgrades uncited reported-* to unknown.
+    vi.spyOn((engine as any).llm, 'completeWithModel').mockResolvedValueOnce({
+      text: `I recommend the DAP dehydrogenase pathway.
+
+\`\`\`action-proposal
+{"kind":"recommend-pathway","summary":"Use DAP dehydrogenase route","payload":{"pathway":{"title":"Ddh bypass route","summary":"Shortens lysine synthesis via meso-DAP dehydrogenase.","evidence":"reported-in-host","limitations":"Requires high ammonium concentration.","steps":{"count":5,"basis":"Aspartate to L-lysine"}},"reactions":[{"name":"ddh","reactants":["THDP","NH4+","NADPH"],"products":["meso-DAP","NADP+"],"reversible":true}]}}
+\`\`\``,
+      usage: { inputTokens: 30, outputTokens: 60 },
+      model: 'claude-opus-4-8'
+    })
+
+    const pathwayReply = await engine.chat.sendMessage({
+      content: 'Recommend a synthesis pathway',
+      context: { view: 'pathways', campaignId: c.id },
+      useTools: false
+    })
+    expect(pathwayReply.proposals).toHaveLength(1)
+    expect(pathwayReply.proposals?.[0].kind).toBe('recommend-pathway')
+    expect((pathwayReply.proposals?.[0].payload.pathway as { evidence: string }).evidence).toBe('unknown')
+
+    const appliedPathway = await engine.chat.executeAction(c.id, pathwayReply.id, pathwayReply.proposals![0].id)
+    expect(appliedPathway.proposals?.[0].status).toBe('applied')
+    const afterPathwaySnap = engine.getSnapshot(c.id)!
+    expect(afterPathwaySnap.campaign.engineering?.pathways).toHaveLength(1)
+    const addedPathway = afterPathwaySnap.campaign.engineering!.pathways[0]
+    expect(addedPathway.title).toBe('Ddh bypass route')
+    expect(addedPathway.reactions).toHaveLength(1)
+    expect(afterPathwaySnap.campaign.engineering?.selectedPathwayId).toBe(addedPathway.id)
   })
 })

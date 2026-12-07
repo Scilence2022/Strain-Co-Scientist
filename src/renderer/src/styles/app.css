@@ -2560,3 +2560,14 @@ input, select, textarea { font-size: 14px; }
 .assistant-settings-footer {
   padding-bottom: 12px;
 }
+.assistant-settings-page .assistant-settings-section h3 {
+  font-size: var(--fs-md);
+}
+.assistant-settings-page .assistant-tool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px;
+}
+.assistant-settings-page .assistant-settings-footer {
+  padding-bottom: 0;
+}

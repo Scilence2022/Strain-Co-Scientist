@@ -9,7 +9,9 @@ import { modelProviderLabel } from '../i18n/display'
 import {
   RESEARCH_STEPS,
   ResearchWorkerDraft,
+  effectiveGlobalConcurrency,
   effectiveStepConcurrency,
+  validateStepConcurrency,
   type ResearchStep
 } from './ResearchWorkerDraft'
 
@@ -61,6 +63,9 @@ export function ResearchStepsSection({ draft, patch, step, onSelectStep, onOpenP
             const override = llm.overrides[role]
             const active = override ?? llm.tiers[modelTierForAgent(role)]
             const enabled = llm.providers[active.provider]?.enabled
+            const configuredStep = draft.run.stepConcurrency?.[role]
+            const stepStatus = validateStepConcurrency(configuredStep, draft.run.concurrency)
+            const globalLimit = effectiveGlobalConcurrency(draft.run.concurrency)
             return (
               <button key={role} className="research-step" type="button"
                 aria-current={step === role ? 'true' : undefined} onClick={() => onSelectStep(role)}>
@@ -68,7 +73,15 @@ export function ResearchStepsSection({ draft, patch, step, onSelectStep, onOpenP
                 {editingDraft ? <span className="research-step-provider">
                   {t('settings.workerDraft.count', { count: draft.run.stepWorkers?.[role]?.length ?? 0 })}
                   {' · '}
-                  {t('settings.workerDraft.concurrencyBadge', { count: effectiveStepConcurrency(draft.run, role) })}
+                  {stepStatus === 'exceeds-global' ? (
+                    <span className="badge err">
+                      {t('settings.workerDraft.exceedsBadge', { value: configuredStep ?? globalLimit, limit: globalLimit })}
+                    </span>
+                  ) : stepStatus === 'out-of-range' ? (
+                    <span className="badge err">{t('settings.workerDraft.invalidBadge')}</span>
+                  ) : (
+                    t('settings.workerDraft.concurrencyBadge', { count: effectiveStepConcurrency(draft.run, role) })
+                  )}
                 </span> : <>
                   <span className="research-step-model">{active.model}</span>
                   <span className="research-step-provider">
