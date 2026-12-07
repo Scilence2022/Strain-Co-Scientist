@@ -408,7 +408,7 @@ function ManualPathwayStudio({
     selectedReactions: ReferenceReaction[]
   ) => {
     onDraftChange(createDraftFromReference(ref, selectedReactions, t('builder.defaultImportedLimitations')))
-    onStatusNote(t('database.loadedToBuilder', { count: selectedReactions.length, name: ref.name }))
+    onStatusNote(t('database.replacedBuilderDraft', { count: selectedReactions.length, name: ref.name }))
     requestAnimationFrame(() => {
       builderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
@@ -423,6 +423,7 @@ function ManualPathwayStudio({
 
     onDraftChange((current) => {
       const existing = current.reactions.map(builderRowToPathwayReaction)
+      const prevTopology = analyzePathwayReactions(existing)
       const merged = mergeUniqueReactions(existing, incoming)
       const nextRows = [
         ...current.reactions,
@@ -440,6 +441,9 @@ function ManualPathwayStudio({
             { id: Date.now() + Math.floor(Math.random() * 1000), title: `KEGG ${ref.id}: ${ref.name}`, url: ref.url, note: '' }
           ]
 
+      const autoSteps = !current.stepsCount.trim() || current.stepsCount.trim() === String(existing.length)
+      const autoBasis = !current.stepBasis.trim() || (!!prevTopology.suggestedBasis && current.stepBasis.trim() === prevTopology.suggestedBasis)
+
       return {
         ...current,
         title: current.title.trim() ? current.title : `${ref.name} (${ref.id})`,
@@ -450,8 +454,8 @@ function ManualPathwayStudio({
         limitations: current.limitations.trim()
           ? current.limitations
           : t('builder.defaultImportedLimitations'),
-        stepsCount: current.stepsCount.trim() || String(merged.reactions.length),
-        stepBasis: current.stepBasis.trim() || topology.suggestedBasis || `${ref.id} (${merged.reactions.length})`,
+        stepsCount: autoSteps ? String(merged.reactions.length) : current.stepsCount,
+        stepBasis: autoBasis ? (topology.suggestedBasis || `${ref.id} (${merged.reactions.length})`) : current.stepBasis,
         citations: nextCitations.length ? nextCitations : current.citations,
         reactions: nextRows
       }
@@ -508,6 +512,7 @@ function ManualPathwayStudio({
         disabled={disabled}
         productTarget={productTarget}
         draftReactions={draftReactions}
+        hasDraftContent={draft.reactions.length > 0 || !!draft.title.trim() || !!draft.summary.trim()}
         onLoadAsDraft={handleLoadAsDraft}
         onAddReactionsToDraft={handleAddReactionsToDraft}
         onRemoveDraftReaction={handleRemoveDraftReaction}

@@ -1531,7 +1531,27 @@ input, select, textarea { font-size: 14px; }
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--bg-surface);
-  align-items: center;
+}
+.metabolic-import-mode {
+  display: inline-flex;
+  width: fit-content;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-input);
+}
+.metabolic-import-mode .btn {
+  padding: 5px 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+}
+.metabolic-import-mode .btn:hover { background: var(--bg-hover); }
+.metabolic-import-mode .btn[aria-checked='true'] {
+  border-color: var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
 }
 .pathway-builder-banner {
   padding: 10px 12px;
