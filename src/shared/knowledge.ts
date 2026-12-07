@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { HostContext, HostPresetId } from './domain'
+import type { ExperimentalResult, HostContext, HostPresetId } from './domain'
 import { hostDisplayName } from './hosts'
 
 /**
@@ -121,4 +121,37 @@ export function knowledgeAppliesTo(entry: { host?: KnowledgeEntryHost; hostName?
 /** The scope as one line: host and conditions, e.g. "E. coli · M9 minimal medium". */
 export function knowledgeScope(entry: { host?: KnowledgeEntryHost; hostName?: string; scope?: string }): string | undefined {
   return [entry.host ? hostDisplayName(entry.host, entry.hostName) : '', entry.scope?.trim()].filter(Boolean).join(' · ') || undefined
+}
+
+/** Count source links in saved entries, including entries retained for historical review. */
+export function knowledgeCoverage(
+  results: readonly ExperimentalResult[], entries: readonly KnowledgeEntry[]
+) {
+  const citedDesigns = new Set<string>()
+  const citedResults = new Set<string>()
+  for (const { sources } of entries) {
+    for (const { kind, id } of sources) {
+      if (kind === 'design') citedDesigns.add(id)
+      if (kind === 'result') citedResults.add(id)
+    }
+  }
+
+  const testedDesigns = new Set<string>()
+  const coveredDesigns = new Set<string>()
+  const uncitedResults: ExperimentalResult[] = []
+  let coveredResults = 0
+  for (const result of results) {
+    if (result.status !== 'recorded') continue
+    testedDesigns.add(result.designId)
+    const cited = citedResults.has(result.id)
+    if (cited || citedDesigns.has(result.designId)) coveredDesigns.add(result.designId)
+    if (cited) coveredResults++
+    else uncitedResults.push(result)
+  }
+
+  return {
+    designs: { covered: coveredDesigns.size, total: testedDesigns.size },
+    results: { covered: coveredResults, total: coveredResults + uncitedResults.length },
+    uncitedResults
+  }
 }

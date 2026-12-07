@@ -53,7 +53,10 @@ interface State {
   experimentSection: ExperimentSection
   openExperiments: (section: ExperimentSection) => void
   sourceRecordId: string | null
+  knowledgeTab: 'search' | 'entries'
   openKnowledgeSource: (kind: KnowledgeKind, id: string) => void
+  /** Open the knowledge base on one of its tabs, clearing a focused record. */
+  selectKnowledgeTab: (tab: 'search' | 'entries') => void
   ready: boolean
   error: string | null
   loadingSnapshot: boolean
@@ -104,7 +107,7 @@ export function createAppStore(bridge: () => PreloadBridge) {
       const version = ++requestVersion
       pending = id ? { id, events: [] } : null
       set({ selectedId: id, loadingSnapshot: !!id && (clear || !get().snapshot), error: null, ...(clear ? {
-        snapshot: null, selectedDesignId: null, sourceRecordId: null, experimentSection: 'queue' as const
+        snapshot: null, selectedDesignId: null, sourceRecordId: null, experimentSection: 'queue' as const, knowledgeTab: 'search' as const
       } : {}) })
       if (!id) {
         set({ snapshot: null })
@@ -136,12 +139,15 @@ export function createAppStore(bridge: () => PreloadBridge) {
       experimentSection: 'queue',
       openExperiments: (experimentSection) => set({ view: 'experiments', experimentSection, sourceRecordId: null }),
       sourceRecordId: null,
+      knowledgeTab: 'search',
       openKnowledgeSource: (kind, id) => set({
         view: knowledgeSourceViews[kind],
         sourceRecordId: kind === 'design' ? null : id,
         selectedDesignId: kind === 'design' ? id : null,
-        ...(kind === 'result' ? { experimentSection: 'notebook' as const } : {})
+        ...(kind === 'result' ? { experimentSection: 'notebook' as const } : {}),
+        ...(kind === 'entry' ? { knowledgeTab: 'entries' as const } : {})
       }),
+      selectKnowledgeTab: (knowledgeTab) => set({ view: 'knowledge', sourceRecordId: null, knowledgeTab }),
       selectedDesignId: null,
       workspaceTasks: new Map(),
       referenceLookup: { query: '' },
@@ -217,7 +223,10 @@ export function createAppStore(bridge: () => PreloadBridge) {
       },
       clearError: () => set({ error: null }),
       reportError: (error) => set({ error: messageOf(error) }),
-      setView: (view) => set({ view, sourceRecordId: null }),
+      setView: (view) => set((state) => ({
+        view, sourceRecordId: null,
+        knowledgeTab: view === 'knowledge' && state.view !== 'knowledge' ? 'search' : state.knowledgeTab
+      })),
       selectCampaign: (id) => loadSnapshot(id, true),
       refreshSnapshot: () => loadSnapshot(get().selectedId, false),
       refreshCampaigns: async () => {

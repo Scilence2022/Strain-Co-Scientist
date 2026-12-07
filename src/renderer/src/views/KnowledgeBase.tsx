@@ -15,12 +15,9 @@ const PAGE_SIZE = 25
 export function KnowledgeBase(): JSX.Element {
   const { t } = useI18n()
   const { snapshot, setView } = useStore()
-  const sourceRecordId = useStore((state) => state.sourceRecordId)
-  const [tab, setTab] = useState<'search' | 'entries'>(sourceRecordId ? 'entries' : 'search')
+  const tab = useStore((state) => state.knowledgeTab)
+  const selectTab = useStore((state) => state.selectKnowledgeTab)
   const [proposals, setProposals] = useState<KnowledgeProposal[]>([])
-
-  // Opening an entry from the search list switches to the entries tab focused on it.
-  useEffect(() => { if (sourceRecordId) setTab('entries') }, [sourceRecordId])
 
   useEffect(() => {
     if (!snapshot) return
@@ -44,9 +41,9 @@ export function KnowledgeBase(): JSX.Element {
         <>
           <div className="page literature-nav row gap-sm wrap" role="group" aria-label={t('knowledge.title')}>
             <button className={tab === 'search' ? 'btn btn-primary' : 'btn'} aria-pressed={tab === 'search'}
-              onClick={() => { setView('knowledge'); setTab('search') }}>{t('knowledge.tabs.search')}</button>
+              onClick={() => selectTab('search')}>{t('knowledge.tabs.search')}</button>
             <button className={tab === 'entries' ? 'btn btn-primary' : 'btn'} aria-pressed={tab === 'entries'}
-              onClick={() => { setView('knowledge'); setTab('entries') }}>
+              onClick={() => selectTab('entries')}>
               {t('knowledge.tabs.entries')}{proposals.length > 0 ? ` (${proposals.length})` : ''}
             </button>
           </div>
