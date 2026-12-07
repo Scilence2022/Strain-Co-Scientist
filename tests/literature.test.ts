@@ -99,6 +99,58 @@ describe('project literature', () => {
     await expect(library.save('one', article)).rejects.toThrow('project not found')
   })
 
+  it('collects larger batches from both sources and bounds concurrent full-text downloads', async () => {
+    const onAttachmentsChanged = vi.fn()
+    library = new LiteratureLibrary(store, onAttachmentsChanged)
+    const pmcPapers = Array.from({ length: 17 }, (_, index) => ({
+      id: String(2000 + index), doi: `10.5555/pmc${index}`, title: `Graph reading study ${index}`
+    }))
+    const crossrefPapers = [...pmcPapers.slice(0, 3), ...Array.from({ length: 100 }, (_, index) => ({
+      doi: `10.5555/cr${index}`, title: `Chart reading study ${index}`
+    }))]
+    let downloading = 0
+    let peakDownloads = 0
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('esearch.fcgi')) return Response.json({ esearchresult: {
+        idlist: pmcPapers.slice(0, Number(url.searchParams.get('retmax'))).map(({ id }) => id)
+      } })
+      if (url.pathname.endsWith('esummary.fcgi')) return Response.json({ result: Object.fromEntries(
+        pmcPapers.map(({ id, doi, title }) => [id, { title, articleids: [{ idtype: 'doi', value: doi }] }])
+      ) })
+      if (url.hostname === 'api.crossref.org') return Response.json({ message: {
+        items: crossrefPapers.slice(0, Number(url.searchParams.get('rows'))).map(({ doi, title }) => ({ DOI: doi, title: [title] }))
+      } })
+      const prefix = url.searchParams.get('prefix')
+      if (prefix) {
+        downloading++
+        peakDownloads = Math.max(peakDownloads, downloading)
+        return new Response(`<Prefix>${prefix}1/</Prefix>`)
+      }
+      const pmcid = url.pathname.split('/')[1].split('.')[0]
+      if (url.pathname.endsWith('.json')) return Response.json({ pmcid, is_pmc_openaccess: true, pdf_url: 'available' })
+      downloading--
+      return new Response(`${pdf}\n${pmcid}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const initial = await library.collect('one', 'graph interpretation')
+    expect(initial).toMatchObject({ saved: 30, downloadFailed: 0 })
+    expect(initial.records).toHaveLength(30)
+    expect(initial.records.filter(({ attachments }) => attachments.length)).toHaveLength(17)
+    expect(new Set(initial.records.map(({ doi }) => doi)).size).toBe(30)
+    expect(peakDownloads).toBeLessThanOrEqual(5)
+    expect((await library.collect('one', 'graph interpretation')).saved).toBe(14)
+    expect(onAttachmentsChanged.mock.calls).toEqual([['one']])
+
+    const expanded = await library.collect('two', 'graph interpretation', 100)
+    expect(expanded).toMatchObject({ saved: 100, downloadFailed: 0 })
+    expect(expanded.records).toHaveLength(100)
+    const requests = fetchMock.mock.calls.map(([url]) => new URL(String(url)))
+    expect(requests.some((url) => url.searchParams.get('retmax') === '100')).toBe(true)
+    expect(requests.some((url) => url.searchParams.get('rows') === '100')).toBe(true)
+  })
+
   it('stores the citation if full text is temporarily unavailable and saves XML on retry', async () => {
     mockLiteratureSources({ fileFails: true })
     const failed = await library.collect('one', 'graph interpretation')

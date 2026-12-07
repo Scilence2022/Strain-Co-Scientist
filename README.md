@@ -381,8 +381,9 @@ Open **Workspace → Project literature** at any time. The project picker switch
 between project libraries.
 Search **PubMed Central** and **Crossref** by keyword, title, or DOI. Add
 individual search results, or use **Search and collect automatically** to add
-up to five new or incomplete records and retrieve available open-access
-full text from PubMed Central as PDF or XML.
+or update up to 30 records by default. The **Auto-collect limit** can be set to
+10, 30, 50, or 100 per run. Automatic collection also tries to download
+available open-access full text from PubMed Central as PDF or XML.
 
 Add records manually, paste full text, or import local PDF, TXT, and XML files.
 PDF import reads embedded metadata and looks for a DOI on the first page. A DOI

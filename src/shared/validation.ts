@@ -4,7 +4,10 @@ import type { IpcApiChannel } from './ipc'
 import { PROVIDER_IDS } from './providers'
 import { citationReviewInputSchema } from './citationReview'
 import { knowledgeEntryInputSchema } from './knowledge'
-import { literatureCandidateSchema, literatureEditSchema, literatureQuerySchema, literatureResearchStatusSchema } from './literature'
+import {
+  MAX_LITERATURE_COLLECTION_LIMIT, literatureCandidateSchema, literatureEditSchema,
+  literatureQuerySchema, literatureResearchStatusSchema
+} from './literature'
 import { COFACTORS, MAX_PATHWAY_REACTIONS, METABOLIC_TARGET_CATEGORIES, PATHWAY_EVIDENCE, YIELD_KINDS } from './engineering'
 
 const text = z.string().max(100_000)
@@ -145,7 +148,10 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   setLiteratureResearchStatus: z.tuple([id, id, literatureResearchStatusSchema]),
   listLiterature: z.tuple([id]),
   searchLiterature: z.tuple([id, literatureQuerySchema]),
-  collectLiterature: z.tuple([id, literatureQuerySchema]),
+  collectLiterature: z.union([
+    z.tuple([id, literatureQuerySchema, integer(1, MAX_LITERATURE_COLLECTION_LIMIT).optional()]),
+    z.tuple([id, literatureQuerySchema])
+  ]),
   addLiteratureCandidate: z.tuple([id, literatureCandidateSchema]),
   saveLiterature: z.tuple([id, literatureEditSchema, id.nullable()]),
   importLiterature: z.tuple([id, id.nullable()]),

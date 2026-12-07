@@ -32,6 +32,9 @@ export function shouldReviewLiterature({ campaign, designs }: CampaignSnapshot):
 }
 
 export const literatureQuerySchema = z.string().trim().min(1).max(300)
+export const DEFAULT_LITERATURE_COLLECTION_LIMIT = 30
+export const MAX_LITERATURE_COLLECTION_LIMIT = 100
+export const LITERATURE_COLLECTION_LIMITS = [10, DEFAULT_LITERATURE_COLLECTION_LIMIT, 50, MAX_LITERATURE_COLLECTION_LIMIT] as const
 export const literatureMetadataSchema = z.object({
   title: z.string().trim().min(1).max(1000),
   doi: doiSchema.optional(),

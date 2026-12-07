@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import {
-  literatureFormats, type LiteratureAttachment, type LiteratureCandidate, type LiteratureCollection,
+  DEFAULT_LITERATURE_COLLECTION_LIMIT, literatureFormats,
+  type LiteratureAttachment, type LiteratureCandidate, type LiteratureCollection,
   type LiteratureEdit, type LiteratureFormat, type LiteratureImport, type LiteratureMetadata,
   type LiteraturePreview, type LiteratureRecord
 } from '@shared/literature'
@@ -10,7 +11,7 @@ import type { Store } from '../memory/Store'
 import { identifyLiteraturePdf } from './literaturePdf'
 import { MAX_LITERATURE_FILE_BYTES, readOpenFullText, searchLiterature } from './literatureSearch'
 
-const AUTOMATIC_COLLECTION_LIMIT = 5
+const FULL_TEXT_BATCH_SIZE = 5
 const MAX_PREVIEW_BYTES = 2_000_000
 
 type PendingAttachment = { data: Buffer; name: string; format: LiteratureFormat }
@@ -79,31 +80,45 @@ export class LiteratureLibrary {
     return searchLiterature(query)
   }
 
-  async collect(projectId: string, query: string): Promise<LiteratureCollection> {
+  async collect(projectId: string, query: string, limit = DEFAULT_LITERATURE_COLLECTION_LIMIT): Promise<LiteratureCollection> {
     const current = await this.list(projectId)
-    const results = await searchLiterature(query)
+    const results = await searchLiterature(query, limit)
     const candidates = results.filter((candidate) => {
       const record = matchingRecord(current, candidate)
       return !record || (!!candidate.fullTextId && !record.attachments.length)
-    }).slice(0, AUTOMATIC_COLLECTION_LIMIT)
+    }).slice(0, limit)
     return this.addCandidates(projectId, candidates)
   }
 
   async addCandidates(projectId: string, candidates: LiteratureCandidate[]): Promise<LiteratureCollection> {
-    const current = await this.list(projectId)
-    const downloaded = await Promise.all(candidates.map(async (candidate) => {
-      const { key: _key, fullTextId, ...metadata } = candidate
-      const existing = matchingRecord(current, metadata)
-      if (!fullTextId || existing?.attachments.length) return { metadata }
-      try {
-        const attachment = await readOpenFullText(fullTextId, metadata.doi)
-        return { metadata, attachment }
-      } catch {
-        return { metadata, failed: true }
+    let records = await this.list(projectId)
+    let saved = 0
+    let downloadFailed = 0
+    let attachmentsChanged = false
+    try {
+      for (let start = 0; start < candidates.length; start += FULL_TEXT_BATCH_SIZE) {
+        const batch = candidates.slice(start, start + FULL_TEXT_BATCH_SIZE)
+        const downloaded = await Promise.all(batch.map(async ({ key: _key, fullTextId, ...metadata }) => {
+          const existing = matchingRecord(records, metadata)
+          if (!fullTextId || existing?.attachments.length) return { metadata }
+          try {
+            const attachment = await readOpenFullText(fullTextId, metadata.doi)
+            return { metadata, attachment }
+          } catch {
+            return { metadata, failed: true }
+          }
+        }))
+        // Write each batch before downloading the next to keep attachment buffers bounded.
+        const result = await this.saveEntries(projectId, downloaded)
+        records = result.records
+        saved += result.added + result.updated
+        downloadFailed += downloaded.filter((entry) => entry.failed).length
+        attachmentsChanged ||= result.attachmentsChanged
       }
-    }))
-    const { records, added, updated } = await this.saveEntries(projectId, downloaded)
-    return { records, saved: added + updated, downloadFailed: downloaded.filter((entry) => entry.failed).length }
+    } finally {
+      if (attachmentsChanged) this.onAttachmentsChanged?.(projectId)
+    }
+    return { records, saved, downloadFailed }
   }
 
   async save(projectId: string, input: LiteratureEdit, recordId?: string): Promise<LiteratureRecord[]> {
@@ -111,7 +126,8 @@ export class LiteratureLibrary {
     const attachment = fullText
       ? { data: Buffer.from(fullText, 'utf8'), name: 'full-text.txt', format: 'txt' as const }
       : undefined
-    const { records } = await this.saveEntries(projectId, [{ metadata, attachment }], recordId, true)
+    const { records, attachmentsChanged } = await this.saveEntries(projectId, [{ metadata, attachment }], recordId, true)
+    if (attachmentsChanged) this.onAttachmentsChanged?.(projectId)
     return records
   }
 
@@ -134,6 +150,7 @@ export class LiteratureLibrary {
         if (!identified.recognized) unrecognized++
       }
       const saved = await this.saveEntries(projectId, [{ metadata, attachment }], recordId)
+      if (saved.attachmentsChanged) this.onAttachmentsChanged?.(projectId)
       records = saved.records
       added += saved.added
       updated += saved.updated
@@ -194,6 +211,7 @@ export class LiteratureLibrary {
       const records = await readIndex(directory)
       let added = 0
       let updated = 0
+      let attachmentsChanged = false
       const createdPaths: string[] = []
       try {
         for (const { metadata, attachment } of entries) {
@@ -227,6 +245,7 @@ export class LiteratureLibrary {
               }
             }
             attachments.push(file)
+            attachmentsChanged = true
           }
           if (existing) {
             const next = replaceMetadata && recordId ? metadata : {
@@ -249,8 +268,7 @@ export class LiteratureLibrary {
           }
         }
         if (added || updated) await writeIndex(records)
-        if (createdPaths.length) this.onAttachmentsChanged?.(projectId)
-        return { records, added, updated }
+        return { records, added, updated, attachmentsChanged }
       } catch (error) {
         await Promise.all(createdPaths.map((path) => rm(path, { force: true }).catch(() => {})))
         throw error

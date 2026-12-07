@@ -53,7 +53,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     setLiteratureResearchStatus: (id, pathwayId, status) => engine.setLiteratureResearchStatus(id, pathwayId, status),
     listLiterature: (id) => engine.literature.list(id),
     searchLiterature: (id, query) => engine.literature.search(id, query),
-    collectLiterature: (id, query) => engine.literature.collect(id, query),
+    collectLiterature: (id, query, limit) => engine.literature.collect(id, query, limit),
     addLiteratureCandidate: (id, candidate) => engine.literature.addCandidates(id, [candidate]),
     saveLiterature: (id, input, recordId) => engine.literature.save(id, input, recordId ?? undefined),
     importLiterature: async (id, recordId) => {
