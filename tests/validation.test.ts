@@ -15,6 +15,14 @@ describe('IPC input validation', () => {
     expect(settingsSchema.safeParse(settings).success).toBe(false)
   })
 
+  it('accepts only supported interface locales', () => {
+    const settings = structuredClone(DEFAULT_SETTINGS)
+    settings.ui.locale = 'zh-CN'
+    expect(settingsSchema.safeParse(settings).success).toBe(true)
+    settings.ui.locale = 'fr' as never
+    expect(settingsSchema.safeParse(settings).success).toBe(false)
+  })
+
   it('rejects invalid budgets, custom hosts and empty goals', () => {
     const c = campaign()
     c.computeBudget.maxCycles = 0

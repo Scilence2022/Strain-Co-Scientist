@@ -24,7 +24,7 @@ const SIDEBAR_MAX = 420
 const SIDEBAR_KEY = 'sidebar-width'
 
 export default function App(): JSX.Element {
-  const { t } = useI18n()
+  const { t, setLocale } = useI18n()
   const {
     ready,
     view,
@@ -72,6 +72,12 @@ export default function App(): JSX.Element {
     const theme = settings?.ui.theme ?? 'dark'
     document.documentElement.setAttribute('data-theme', theme)
   }, [settings?.ui.theme])
+
+  // Restore the saved interface language once settings load. Unsaved changes
+  // made in the Settings tab stay in effect until settings are saved again.
+  useEffect(() => {
+    if (settings?.ui.locale) setLocale(settings.ui.locale)
+  }, [settings?.ui.locale])
 
   if (!ready) {
     return (

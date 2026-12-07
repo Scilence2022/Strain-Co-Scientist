@@ -66,7 +66,7 @@ export const settingsSchema = z.object({
   mcp: z.object({ deepResearch: server, codexomics: server }),
   run: z.object({ concurrency: integer(1, 32) }),
   safety: z.object({ enforceBiosafety: z.boolean() }),
-  ui: z.object({ theme: z.enum(['dark', 'light']) })
+  ui: z.object({ theme: z.enum(['dark', 'light']), locale: z.enum(['en', 'zh-CN']).optional() })
 })
 
 export const labContextSchema = z.object({

@@ -86,6 +86,28 @@ describe('persistent memory', () => {
     expect(store.getSettings().run.concurrency).toBe(2)
   })
 
+  it('persists the selected interface locale across reloads', async () => {
+    const { store, root } = await create()
+    const settings = store.getSettings()
+    settings.ui.locale = 'zh-CN'
+    await store.saveSettings(settings)
+
+    const reopened = new Store(root)
+    stores.push(reopened)
+    expect(reopened.getSettings().ui.locale).toBe('zh-CN')
+  })
+
+  it('tolerates settings files written before the locale was persisted', async () => {
+    const { store, root } = await create()
+    const legacy = store.getSettings()
+    delete legacy.ui.locale
+    await writeFile(join(root, 'settings.json'), JSON.stringify(legacy))
+
+    const reopened = new Store(root)
+    stores.push(reopened)
+    expect(reopened.getSettings().ui.locale).toBeUndefined()
+  })
+
   it('keeps the previous settings when saving fails', async () => {
     const { store } = await create()
     const settings = store.getSettings()

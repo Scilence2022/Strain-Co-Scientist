@@ -851,10 +851,13 @@ export interface AppSettings {
   ui: {
     /** Colour theme for the interface. */
     theme: UiTheme
+    /** Saved interface language; absent in settings files written before language selection was persisted. */
+    locale?: UiLocale
   }
 }
 
 export type UiTheme = 'dark' | 'light'
+export type UiLocale = 'en' | 'zh-CN'
 
 export const DEFAULT_SETTINGS: AppSettings = {
   llm: {
