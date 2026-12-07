@@ -30,6 +30,7 @@ export type ViewKey =
   | 'settings'
 
 export type ExperimentSection = 'queue' | 'record' | 'notebook' | 'lineage' | 'calibration'
+export type SettingsTabKey = 'engine' | 'models' | 'providers' | 'appearance' | 'grounding'
 
 const knowledgeSourceViews = {
   literature: 'literature', design: 'designs', result: 'experiments', roadmap: 'overview', entry: 'knowledge'
@@ -66,6 +67,8 @@ interface State {
   selectedId: string | null
   snapshot: CampaignSnapshot | null
   view: ViewKey
+  settingsTab: SettingsTabKey
+  openSettings: (tab?: SettingsTabKey) => void
   selectedDesignId: string | null
   workspaceTasks: ReadonlyMap<string, WorkspaceTaskState>
   referenceLookup: { query: string; result?: MetabolicReference }
@@ -149,6 +152,12 @@ export function createAppStore(bridge: () => PreloadBridge) {
         ...(kind === 'entry' ? { knowledgeTab: 'entries' as const } : {})
       }),
       selectKnowledgeTab: (knowledgeTab) => set({ view: 'knowledge', sourceRecordId: null, knowledgeTab }),
+      settingsTab: 'engine',
+      openSettings: (tab) => set((state) => ({
+        view: 'settings',
+        sourceRecordId: null,
+        settingsTab: tab ?? state.settingsTab
+      })),
       selectedDesignId: null,
       workspaceTasks: new Map(),
       referenceLookup: { query: '' },

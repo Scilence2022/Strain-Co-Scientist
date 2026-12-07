@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -18,8 +18,9 @@ vi.mock('electron', () => ({
   dialog: {}
 }))
 
-import { CHAT_WORKSPACE_SCOPE, type ChatMessage } from '../src/shared/chat'
+import { CHAT_BUILTIN_TOOLS, CHAT_WORKSPACE_SCOPE, type ChatMessage } from '../src/shared/chat'
 import {
+  DEFAULT_ASSISTANT_SETTINGS,
   DEFAULT_TOURNAMENT_CONFIG,
   DEFAULT_SETTINGS,
   type CalibrationProfile,
@@ -27,12 +28,14 @@ import {
   type MetaReview,
   type StrainInstance
 } from '../src/shared/domain'
+import { settingsSchema } from '../src/shared/validation'
 import type { EngineEvent, PreloadBridge } from '../src/shared/ipc'
 import { Store } from '../src/main/memory/Store'
 import { OpenAICompatibleClient } from '../src/main/llm/OpenAICompatibleClient'
 import { assembleChatContext } from '../src/main/chat/ContextAssembler'
 import { extractActionProposals, verifyChatCitations } from '../src/main/chat/ChatActions'
-import { ChatService } from '../src/main/chat/ChatService'
+import { executeChatTool, listChatToolCatalog } from '../src/main/chat/ChatTools'
+import { ChatService, resolveAssistantSettings, resolveToolPlannerModel } from '../src/main/chat/ChatService'
 import { KnowledgeEntries } from '../src/main/knowledge/KnowledgeEntries'
 import { KnowledgeProposals } from '../src/main/knowledge/KnowledgeProposals'
 import { KnowledgeRetrieval } from '../src/main/knowledge/KnowledgeRetrieval'
@@ -450,7 +453,24 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
         submitExpertDesign: vi.fn(() => d1),
         recordExperimentalResult: vi.fn(async () => ({})),
         saveKnowledgeEntry: vi.fn(async () => []),
-        updateLabContext: vi.fn(async () => c)
+        updateLabContext: vi.fn(async () => c),
+        runDesignSimulation: vi.fn(async () => ({
+          backend: 'core-ts' as const,
+          modelId: 'iML1515-core',
+          computedAt: 1,
+          verdict: 'feasible' as const,
+          essentialityAlerts: [],
+          notes: []
+        })),
+        saveStrainInstance: vi.fn(async () => ({
+          id: 'strain-mock',
+          campaignId: c.id,
+          label: 'SCS-MOCK',
+          appliedEdits: [],
+          genotypeSummary: '',
+          createdAt: 1
+        })),
+        regenerateOverview: vi.fn(async () => ({ ok: true, message: 'ok' }))
       }
     })
 
@@ -719,5 +739,416 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
 
     chatStore.getState().applyChatEvent({ kind: 'chat-cleared', campaignId: 'camp1', scopeId: 'camp1' })
     expect(chatStore.getState().messagesByScope['camp1']).toEqual([])
+
+    // Panel mode switching and per-turn effort forwarding
+    expect(chatStore.getState().panelMode).toBe('chat')
+    chatStore.getState().toggleSettingsMode()
+    expect(chatStore.getState().panelMode).toBe('settings')
+    chatStore.getState().setPanelMode('chat')
+    expect(chatStore.getState().panelMode).toBe('chat')
+
+    await chatStore.getState().sendMessage('Deep check', liveCtx, { locale: 'en', useTools: false, effort: 'max' })
+    expect(bridge.sendChatMessage).toHaveBeenLastCalledWith({
+      content: 'Deep check',
+      context: liveCtx,
+      locale: 'en',
+      useTools: false,
+      effort: 'max'
+    })
+  })
+
+  it('persists AssistantSettings, validates schema, and migrates legacy llm.chatModel', async () => {
+    expect(settingsSchema.safeParse(DEFAULT_SETTINGS).success).toBe(true)
+
+    const root = await makeRoot()
+    const legacySettings = {
+      llm: {
+        provider: 'openai',
+        providers: {
+          openai: { enabled: true, apiKey: 'sk-test-legacy' }
+        },
+        tiers: {
+          highTier: { provider: 'openai', model: 'gpt-4o' },
+          fastTier: { provider: 'openai', model: 'gpt-4o-mini' }
+        },
+        overrides: {},
+        chatModel: { provider: 'openai', model: 'o3-mini' },
+        temperature: 0.7,
+        maxTokens: 0
+      },
+      mcp: DEFAULT_SETTINGS.mcp,
+      run: DEFAULT_SETTINGS.run,
+      safety: DEFAULT_SETTINGS.safety,
+      ui: DEFAULT_SETTINGS.ui
+    }
+    await writeFile(join(root, 'settings.json'), JSON.stringify(legacySettings), 'utf8')
+
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const loaded = store.getSettings()
+    expect(loaded.assistant).toBeDefined()
+    expect(loaded.assistant?.model).toEqual({ provider: 'openai', model: 'o3-mini' })
+    expect(loaded.assistant?.toolPlannerMode).toBe('fast-tier')
+
+    // Persist full custom assistant settings and reload
+    const updated = structuredClone(loaded)
+    updated.assistant = {
+      ...DEFAULT_ASSISTANT_SETTINGS,
+      model: { provider: 'openai', model: 'gpt-4.1' },
+      modelPresets: [
+        { provider: 'openai', model: 'gpt-4.1' },
+        { provider: 'openai', model: 'gpt-4o-mini' }
+      ],
+      toolPlannerMode: 'custom',
+      toolPlannerModel: { provider: 'openai', model: 'gpt-4o-mini' },
+      effort: 'high',
+      think: true,
+      maxTokens: 16384,
+      enableTools: true,
+      maxToolSteps: 4,
+      disabledTools: ['search_external_literature'],
+      allowMcpTools: false,
+      autoVerifyCitations: false,
+      enableActionProposals: true,
+      maxHistoryMessages: 24,
+      responseStyle: 'deep-scientific',
+      customInstructions: 'Report titers in g/L.'
+    }
+    expect(settingsSchema.safeParse(updated).success).toBe(true)
+    await store.saveSettings(updated)
+
+    const reloadedStore = new Store(root)
+    cleanup.stores.push(reloadedStore)
+    const reloaded = reloadedStore.getSettings()
+    expect(reloaded.assistant?.model?.model).toBe('gpt-4.1')
+    expect(reloaded.assistant?.modelPresets).toHaveLength(2)
+    expect(reloaded.assistant?.toolPlannerMode).toBe('custom')
+    expect(reloaded.assistant?.disabledTools).toEqual(['search_external_literature'])
+    expect(reloaded.assistant?.responseStyle).toBe('deep-scientific')
+    expect(reloaded.assistant?.customInstructions).toBe('Report titers in g/L.')
+  })
+
+  it('runs all 7 new builtin assistant tools, enforces tool/MCP gating, and bridges MCP servers', async () => {
+    const root = await makeRoot()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+
+    const c = campaign('camp-tools')
+    c.title = 'Isobutanol Producer'
+    c.productTarget = 'Isobutanol'
+    c.host = { preset: 'ecoli', strainBackground: 'BW25113' }
+    c.engineering = {
+      hosts: [
+        { id: 'h1', host: { preset: 'ecoli', strainBackground: 'BW25113' }, rationale: 'High tolerance', limitations: 'NADPH demand', source: 'model' }
+      ],
+      selectedHostId: 'h1',
+      pathways: [
+        {
+          id: 'pw-kiv',
+          hostKey: JSON.stringify(['ecoli', '', 'bw25113']),
+          title: '2-Ketoisovalerate Ehrlich Route',
+          summary: 'kivd + adhA decarboxylation and reduction',
+          evidence: 'reported-in-host',
+          limitations: 'Requires NADPH',
+          source: 'model',
+          reactions: [{ name: 'KivD', reactants: ['2-ketoisovalerate'], products: ['isobutyraldehyde', 'CO2'], reversible: false }]
+        }
+      ],
+      selectedPathwayId: 'pw-kiv'
+    }
+    store.upsertCampaign(c)
+
+    const d1 = {
+      ...design('des-1', c.id),
+      title: 'KivD + AdhA + PntAB',
+      elo: 1320,
+      interventions: [
+        { type: 'overexpression' as const, targets: ['kivd', 'adhA'], details: 'Strong operon' },
+        { type: 'knockout' as const, targets: ['ldhA'], details: 'Remove lactate sink' }
+      ]
+    }
+    const d2 = {
+      ...design('des-2', c.id),
+      title: 'IlvCD Boost',
+      elo: 1240,
+      interventions: [{ type: 'overexpression' as const, targets: ['ilvC', 'ilvD'], details: 'Boost precursor' }]
+    }
+    store.upsertDesign(d1)
+    store.upsertDesign(d2)
+    store.addMatch({
+      id: 'm-1',
+      campaignId: c.id,
+      cycle: 1,
+      createdAt: 1000,
+      designAId: d1.id,
+      designBId: d2.id,
+      winnerId: d1.id,
+      mode: 'debate',
+      transcript: 'PntAB balances NADPH.',
+      rationale: 'Better cofactor balance',
+      eloDelta: 16
+    })
+    store.upsertStrain({
+      id: 'st-1',
+      campaignId: c.id,
+      label: 'SCS-IB-01',
+      designId: d1.id,
+      appliedEdits: [],
+      genotypeSummary: 'ΔldhA +kivd +adhA',
+      createdAt: 2000
+    })
+
+    const literature = new LiteratureLibrary(store)
+    const fullText = new LiteratureFullText(store)
+    const knowledge = new KnowledgeEntries(store)
+    const proposals = new KnowledgeProposals(store, knowledge)
+    const retrieval = new KnowledgeRetrieval(store, knowledge, fullText, literature)
+    const mcp = new McpManager(
+      { enabled: true, url: 'http://127.0.0.1:3000/mcp' },
+      { enabled: false, url: '' },
+      [{ id: 'custom-bio', name: 'Custom Bio', enabled: true, transport: 'streamable-http', url: 'http://127.0.0.1:4000/mcp' }]
+    )
+    vi.spyOn(mcp.deepResearch, 'discoveredTools').mockResolvedValue([{ name: 'deep_search', description: 'Search deep lit' }])
+    vi.spyOn(mcp.deepResearch, 'callText').mockResolvedValue('deep-research-result')
+
+    const deps = { store, knowledge, knowledgeRetrieval: retrieval, literature, fullText, mcp }
+
+    // Catalog includes all 15 tools + deepResearch MCP tool when enabled
+    const fullCatalog = await listChatToolCatalog(deps)
+    expect(CHAT_BUILTIN_TOOLS).toHaveLength(15)
+    for (const tool of CHAT_BUILTIN_TOOLS) {
+      expect(fullCatalog.catalogText).toContain(tool.name)
+    }
+    expect(fullCatalog.mcpTools.some((t) => t.serverId === 'deepResearch' && t.name === 'deep_search')).toBe(true)
+
+    const mcpRes = await executeChatTool(
+      { tool: 'call_mcp_tool', args: { serverId: 'deepResearch', tool: 'deep_search', arguments: { q: 'kivd' } } },
+      c.id,
+      deps,
+      fullCatalog.mcpTools
+    )
+    expect(mcpRes.trace.status).toBe('ok')
+    expect(mcpRes.observation).toContain('deep-research-result')
+
+    // Tool gating & MCP gating
+    const gatedCatalog = await listChatToolCatalog(deps, {
+      disabledTools: ['inspect_build_pack'],
+      allowMcpTools: false
+    })
+    expect(gatedCatalog.catalogText).not.toContain('inspect_build_pack')
+    expect(gatedCatalog.mcpTools).toHaveLength(0)
+
+    const blockedBuiltin = await executeChatTool(
+      { tool: 'inspect_build_pack', args: { designId: d1.id } },
+      c.id,
+      deps,
+      [],
+      { disabledTools: ['inspect_build_pack'] }
+    )
+    expect(blockedBuiltin.trace.status).toBe('error')
+
+    const blockedMcp = await executeChatTool(
+      { tool: 'call_mcp_tool', args: { serverId: 'deepResearch', tool: 'deep_search' } },
+      c.id,
+      deps,
+      fullCatalog.mcpTools,
+      { allowMcpTools: false }
+    )
+    expect(blockedMcp.trace.status).toBe('error')
+
+    // Execute the 7 new builtin tools
+    const rCampaigns = await executeChatTool({ tool: 'list_campaigns', args: {} }, null, deps, [])
+    expect(rCampaigns.trace.status).toBe('ok')
+    expect(rCampaigns.observation).toContain('Isobutanol Producer')
+
+    const rEng = await executeChatTool({ tool: 'get_engineering_plan', args: {} }, c.id, deps, [])
+    expect(rEng.trace.status).toBe('ok')
+    expect(rEng.observation).toContain('2-Ketoisovalerate Ehrlich Route')
+
+    const rPareto = await executeChatTool({ tool: 'analyze_pareto_and_batch', args: { batchSize: 2 } }, c.id, deps, [])
+    expect(rPareto.trace.status).toBe('ok')
+    expect(rPareto.observation).toContain('Pareto Frontier')
+
+    const rDoe = await executeChatTool({ tool: 'generate_doe_plan', args: { designId: d1.id, kind: 'plackett-burman' } }, c.id, deps, [])
+    expect(rDoe.trace.status).toBe('ok')
+    expect(rDoe.observation).toContain('DoE Plan')
+
+    const rBuild = await executeChatTool({ tool: 'inspect_build_pack', args: { designId: d1.id } }, c.id, deps, [])
+    expect(rBuild.trace.status).toBe('ok')
+    expect(rBuild.observation).toContain('Escherichia coli')
+
+    const rTourney = await executeChatTool({ tool: 'get_tournament_and_lineage', args: { designId: d1.id } }, c.id, deps, [])
+    expect(rTourney.trace.status).toBe('ok')
+    expect(rTourney.observation).toContain('SCS-IB-01')
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL) => {
+        const url = String(input)
+        if (url.includes('esearch.fcgi')) {
+          return new Response(JSON.stringify({ esearchresult: { idlist: [] } }), { status: 200 })
+        }
+        return new Response(
+          JSON.stringify({
+            message: {
+              items: [
+                {
+                  DOI: '10.1016/j.ymben.2024.01.001',
+                  title: ['Engineering isobutanol pathway in E. coli'],
+                  author: [{ given: 'Ada', family: 'Lovelace' }],
+                  published: { 'date-parts': [[2024]] }
+                }
+              ]
+            }
+          }),
+          { status: 200 }
+        )
+      })
+    )
+    const rExtLit = await executeChatTool(
+      { tool: 'search_external_literature', args: { query: 'isobutanol E. coli', limit: 3 } },
+      c.id,
+      deps,
+      []
+    )
+    expect(rExtLit.trace.status).toBe('ok')
+    expect(rExtLit.observation).toContain('<untrusted_literature>')
+    expect(rExtLit.observation).toContain('10.1016/j.ymben.2024.01.001')
+  })
+
+  it('validates & executes new action proposals (run-simulation, save-strain-instance, regenerate-overview) and honors AssistantSettings in ChatService', async () => {
+    const root = await makeRoot()
+    const events: EngineEvent[] = []
+    const engine = new Engine((e) => events.push(e), root)
+    cleanup.engines.push(engine)
+
+    const c = engine.createCampaign({
+      title: 'Assistant Action Test',
+      productTarget: 'Succinate',
+      goal: 'Increase succinate titer',
+      host: { preset: 'ecoli' },
+      objective: 'increase-titer',
+      constraints: { availableTools: [], forbiddenInterventions: [], biosafety: 'BSL-1', onlyNovel: false },
+      preferences: '',
+      tournamentConfig: structuredClone(DEFAULT_TOURNAMENT_CONFIG),
+      computeBudget: { initialGeneration: 2, targetDesigns: 4, maxCycles: 2 }
+    })
+    const d = engine.submitExpertDesign({
+      campaignId: c.id,
+      title: 'ppc Overexpression',
+      summary: 'Anaplerotic flux boost',
+      chassis: 'Escherichia coli',
+      interventions: [{ type: 'overexpression', targets: ['ppc'], details: 'Ptrc promoter' }],
+      mechanism: 'Increases oxaloacetate pool',
+      predictedEffect: '+15% succinate'
+    })
+
+    // Configure assistant settings: custom planner, high effort, think, customInstructions, style
+    const settings = engine.getSettings()
+    settings.llm.providers.openai = { enabled: true, apiKey: 'sk-openai' }
+    settings.assistant = {
+      ...DEFAULT_ASSISTANT_SETTINGS,
+      model: { provider: 'openai', model: 'gpt-4.1' },
+      toolPlannerMode: 'custom',
+      toolPlannerModel: { provider: 'openai', model: 'gpt-4o-mini' },
+      effort: 'high',
+      think: true,
+      maxTokens: 12000,
+      enableTools: true,
+      maxToolSteps: 1,
+      autoVerifyCitations: false,
+      enableActionProposals: true,
+      responseStyle: 'concise',
+      customInstructions: 'Always verify cofactor balance.'
+    }
+    await engine.saveSettings(settings)
+
+    expect(resolveAssistantSettings(settings).model?.model).toBe('gpt-4.1')
+    expect(resolveToolPlannerModel(settings, settings.assistant.model!).model).toBe('gpt-4o-mini')
+
+    const seenCalls: Array<{ refModel: string; effort?: string; think?: boolean; maxTokens?: number; system: string }> = []
+    vi.spyOn((engine as any).llm, 'completeWithModel').mockImplementation(async (ref: any, req: any) => {
+      seenCalls.push({
+        refModel: ref.model,
+        effort: req.effort,
+        think: req.think,
+        maxTokens: req.maxTokens,
+        system: req.system
+      })
+      if (seenCalls.length === 1) {
+        return {
+          text: JSON.stringify({ needTools: false, toolCalls: [] }),
+          usage: { inputTokens: 10, outputTokens: 5 },
+          model: ref.model
+        }
+      }
+      return {
+        text: `Actions ready (see 10.1038/s41589-024-9999-9):
+
+\`\`\`action-proposal
+{"kind":"run-simulation","summary":"Simulate ppc overexpression","payload":{"designId":"${d.id}"}}
+\`\`\`
+
+\`\`\`action-proposal
+{"kind":"save-strain-instance","summary":"Record SCS-PPC-01 strain","payload":{"label":"SCS-PPC-01","designId":"${d.id}","genotypeSummary":"+ppc"}}
+\`\`\`
+
+\`\`\`action-proposal
+{"kind":"regenerate-overview","summary":"Refresh DBTL roadmap","payload":{}}
+\`\`\``,
+        usage: { inputTokens: 40, outputTokens: 60 },
+        model: ref.model
+      }
+    })
+
+    // Per-turn effort override 'max' overrides default 'high'
+    const reply = await engine.chat.sendMessage({
+      content: 'Simulate, record strain, and refresh roadmap',
+      context: { view: 'designs', campaignId: c.id, selectedDesignId: d.id },
+      effort: 'max'
+    })
+
+    expect(seenCalls[0].refModel).toBe('gpt-4o-mini')
+    expect(seenCalls[1].refModel).toBe('gpt-4.1')
+    expect(seenCalls[1].effort).toBe('max')
+    expect(seenCalls[1].think).toBe(true)
+    expect(seenCalls[1].maxTokens).toBe(12000)
+    expect(seenCalls[1].system).toContain('RESPONSE STYLE (CONCISE)')
+    expect(seenCalls[1].system).toContain('Always verify cofactor balance.')
+    // autoVerifyCitations was false, so no citation verification ran
+    expect(reply.citations).toBeUndefined()
+    expect(reply.proposals).toHaveLength(3)
+
+    const [pSim, pStrain, pOverview] = reply.proposals!
+    const afterSim = await engine.chat.executeAction(c.id, reply.id, pSim.id)
+    expect(afterSim.proposals?.[0].status).toBe('applied')
+    expect(engine.getSnapshot(c.id)?.designs.find((x) => x.id === d.id)?.simulation).toBeDefined()
+
+    const afterStrain = await engine.chat.executeAction(c.id, reply.id, pStrain.id)
+    expect(afterStrain.proposals?.[1].status).toBe('applied')
+    expect(engine.getSnapshot(c.id)?.strains?.some((s) => s.label === 'SCS-PPC-01')).toBe(true)
+
+    const regenSpy = vi
+      .spyOn(engine, 'regenerateOverview')
+      .mockResolvedValueOnce({ ok: true, message: 'Generated 1 roadmap area.' })
+    const afterOverview = await engine.chat.executeAction(c.id, reply.id, pOverview.id)
+    expect(regenSpy).toHaveBeenCalledWith(c.id)
+    expect(afterOverview.proposals?.[2].status).toBe('applied')
+
+    // When enableActionProposals is false, action proposals are suppressed
+    const noPropSettings = engine.getSettings()
+    noPropSettings.assistant!.enableActionProposals = false
+    await engine.saveSettings(noPropSettings)
+    vi.spyOn((engine as any).llm, 'completeWithModel').mockResolvedValueOnce({
+      text: 'No cards:\n```action-proposal\n{"kind":"regenerate-overview","summary":"Skip","payload":{}}\n```',
+      usage: { inputTokens: 10, outputTokens: 10 },
+      model: 'gpt-4.1'
+    })
+    const suppressed = await engine.chat.sendMessage({
+      content: 'Plain answer',
+      context: { view: 'overview', campaignId: c.id },
+      useTools: false
+    })
+    expect(suppressed.proposals).toBeUndefined()
   })
 })

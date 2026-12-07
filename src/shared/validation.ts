@@ -79,6 +79,25 @@ export const mcpRegistryServerSchema = z.object({
   'An enabled MCP server requires a URL (HTTP) or command (stdio)'
 )
 
+export const assistantSettingsSchema = z.object({
+  model: model.optional(),
+  modelPresets: z.array(model).max(20).optional(),
+  toolPlannerMode: z.enum(['fast-tier', 'same-as-chat', 'custom']),
+  toolPlannerModel: model.optional(),
+  effort: z.enum(['low', 'medium', 'high', 'max']),
+  think: z.boolean(),
+  maxTokens: integer(0, 1_000_000),
+  enableTools: z.boolean(),
+  maxToolSteps: integer(1, 5),
+  disabledTools: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
+  allowMcpTools: z.boolean(),
+  autoVerifyCitations: z.boolean(),
+  enableActionProposals: z.boolean(),
+  maxHistoryMessages: integer(4, 40),
+  responseStyle: z.enum(['balanced', 'concise', 'deep-scientific']),
+  customInstructions: z.string().max(4_000)
+})
+
 export const settingsSchema = z.object({
   llm: z.object({
     provider,
@@ -90,6 +109,7 @@ export const settingsSchema = z.object({
     temperature: finite.min(0).max(2),
     maxTokens: integer(0, 1_000_000)
   }),
+  assistant: assistantSettingsSchema.optional(),
   mcp: z.object({
     deepResearch: server,
     codexomics: server,

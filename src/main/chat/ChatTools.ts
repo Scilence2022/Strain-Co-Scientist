@@ -1,6 +1,14 @@
 import { compareDesigns } from '@shared/domain'
-import type { ChatToolTrace } from '@shared/chat'
-import { inEngineeringScope } from '@shared/engineering'
+import { CHAT_BUILTIN_TOOLS, type ChatToolTrace } from '@shared/chat'
+import { availablePathways, effectiveHost, formatHost, inEngineeringScope, selectedPathway } from '@shared/engineering'
+import { computeParetoFrontier, recommendLabBatch } from '@shared/pareto'
+import {
+  generatePlackettBurmanMatrix,
+  generatePromoterRbsGrid,
+  generateSingleFactorDeconvolution,
+  type DoEFactor
+} from '@shared/doe'
+import { designHostBuildPlan } from '@shared/buildPack'
 import { genId } from '../util/id'
 import type { Store } from '../memory/Store'
 import type { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
@@ -9,8 +17,14 @@ import type { LiteratureLibrary } from '../reference/LiteratureLibrary'
 import type { LiteratureFullText } from '../reference/LiteratureFullText'
 import type { AgentMcpTool, McpManager } from '../mcp/McpManager'
 import { lookupMetabolicReference, searchMetabolicDatabase } from '../reference/metabolicReference'
+import { searchLiterature as searchExternalPapers } from '../reference/literatureSearch'
 
-const MAX_TOOL_OUTPUT_CHARS = 2_500
+const MAX_TOOL_OUTPUT_CHARS = 3_200
+
+export interface ChatToolOptions {
+  disabledTools?: readonly string[]
+  allowMcpTools?: boolean
+}
 
 export interface ChatToolDeps {
   store: Store
@@ -42,25 +56,26 @@ function wrapUntrusted(tag: 'untrusted_literature' | 'untrusted_tool_output', te
   return `<${tag}>\n${escaped}\n</${tag}>`
 }
 
-export async function listChatToolCatalog(deps: ChatToolDeps): Promise<{
+export async function listChatToolCatalog(
+  deps: ChatToolDeps,
+  options?: ChatToolOptions
+): Promise<{
   catalogText: string
   mcpTools: AgentMcpTool[]
 }> {
-  const builtin = [
-    '- get_design_details({ "designId": "id" }): Read full mechanism, interventions, metabolic targets, simulation, reviews, results, and citations for one design.',
-    '- list_designs({ "filter": "active|flagged|rejected|all", "limit": 12 }): List candidate designs in the active campaign sorted by evidence and Elo.',
-    '- compare_designs({ "designAId": "idA", "designBId": "idB" }): Compare two designs side-by-side (Elo, evidence, interventions, simulation, match history).',
-    '- search_knowledge({ "query": "terms", "limit": 8 }): Search project, shared chassis/lab knowledge entries, and cross-project SQLite FTS5 index.',
-    '- search_literature({ "query": "terms" }): Search the project literature library and full-text PDF/XML/TXT passages.',
-    '- get_experiments_and_calibration({ "designId": "optionalId" }): Read wet-lab results, constructed strain lineage nodes, and prediction calibration metrics.',
-    '- get_roadmap_and_critiques({ "cycle": 1 }): Read synthesized DBTL roadmap areas, open gaps, recurring critique patterns, and agent feedback.',
-    '- lookup_metabolic_reference({ "query": "KEGG id or reaction/pathway query" }): Search KEGG pathways/reactions/compounds or fetch a reference pathway.'
-  ]
+  const disabled = new Set(options?.disabledTools ?? [])
+  const builtin = CHAT_BUILTIN_TOOLS
+    .filter((tool) => !disabled.has(tool.name))
+    .map((tool) => `- ${tool.name}(${tool.argSpec}): ${tool.description}`)
 
-  const mcpTools = await deps.mcp.toolsForAgent('reflection').catch(() => [] as AgentMcpTool[])
+  const mcpTools =
+    options?.allowMcpTools === false
+      ? []
+      : await deps.mcp.toolsForAssistant().catch(() => [] as AgentMcpTool[])
+
   if (mcpTools.length) {
     const toolList = mcpTools
-      .slice(0, 20)
+      .slice(0, 24)
       .map((t) => `serverId="${t.serverId}" tool="${t.name}" (${t.serverName}): ${clip(t.description ?? 'MCP tool', 100)}`)
       .join('; ')
     builtin.push(
@@ -75,7 +90,8 @@ export async function executeChatTool(
   call: RequestedChatToolCall,
   campaignId: string | null,
   deps: ChatToolDeps,
-  mcpTools: AgentMcpTool[]
+  mcpTools: AgentMcpTool[],
+  options?: ChatToolOptions
 ): Promise<ExecutedChatTool> {
   const startedAt = Date.now()
   const args = call.args && typeof call.args === 'object' ? call.args : {}
@@ -98,6 +114,13 @@ export async function executeChatTool(
     },
     observation: `[tool:${call.tool}] ${observation.slice(0, MAX_TOOL_OUTPUT_CHARS)}`
   })
+
+  if (call.tool !== 'call_mcp_tool' && options?.disabledTools?.includes(call.tool)) {
+    return finish('error', 'builtin', `Tool ${call.tool} disabled`, `Tool "${call.tool}" is disabled in Assistant Settings.`)
+  }
+  if (call.tool === 'call_mcp_tool' && options?.allowMcpTools === false) {
+    return finish('error', 'mcp', 'MCP tools disabled', 'External MCP tools are disabled in Assistant Settings.')
+  }
 
   try {
     switch (call.tool) {
@@ -289,8 +312,174 @@ export async function executeChatTool(
         if (!permitted) {
           return finish('error', 'mcp', `Blocked MCP call ${serverId}/${toolName}`, `MCP tool ${serverId}/${toolName} is not permitted or not configured.`)
         }
-        const raw = await deps.mcp.callAgentTool('reflection', serverId, toolName, toolArgs)
+        const raw = await deps.mcp.callAssistantTool(serverId, toolName, toolArgs)
         return finish('ok', 'mcp', `Called ${serverId}/${toolName}`, wrapUntrusted('untrusted_tool_output', raw))
+      }
+
+      case 'list_campaigns': {
+        const campaigns = deps.store.listCampaigns()
+        if (!campaigns.length) {
+          return finish('ok', 'builtin', '0 campaigns in workspace', 'No research projects exist in the workspace yet.')
+        }
+        const lines = campaigns.slice(0, 20).map((c) => {
+          const snap = deps.store.getSnapshot(c.id)
+          const designsCount = snap?.designs.length ?? 0
+          const resultsCount = snap?.results.length ?? 0
+          return `- [${c.id}] "${c.title}" | status=${c.status} | product=${c.productTarget} | host=${formatHost(effectiveHost(c))} | designs=${designsCount} | results=${resultsCount}`
+        })
+        return finish('ok', 'builtin', `Listed ${campaigns.length} project(s)`, lines.join('\n'))
+      }
+
+      case 'get_engineering_plan': {
+        if (!campaignId) return finish('error', 'builtin', 'No active project', 'No active project selected.')
+        const snap = deps.store.getSnapshot(campaignId)
+        if (!snap) return finish('error', 'builtin', 'Project not found', 'Project snapshot not found.')
+        const host = effectiveHost(snap.campaign)
+        const hostOpts = snap.campaign.engineering?.hosts ?? []
+        const pathways = availablePathways(snap.campaign)
+        const activePathway = selectedPathway(snap.campaign)
+        const lines: string[] = [
+          `Effective Host: ${formatHost(host)}`,
+          `Host Options (${hostOpts.length}): ${hostOpts.slice(0, 6).map((h) => `[${h.id}] ${formatHost(h.host)} (${clip(h.rationale, 100)})`).join(' | ') || 'none'}`,
+          `Pathway Candidates (${pathways.length}): ${pathways.slice(0, 8).map((p) => `[${p.id}] ${p.title} (${p.evidence}${p.steps ? `, ${p.steps.count} steps` : ''}${p.yield ? `, ${p.yield.value} ${p.yield.unit}` : ''})`).join(' | ') || 'none'}`
+        ]
+        if (activePathway) {
+          lines.push(`Selected Pathway: "${activePathway.title}" (${activePathway.id}) — ${clip(activePathway.summary, 300)}`)
+          if (activePathway.reactions?.length) {
+            lines.push(
+              `Reactions (${activePathway.reactions.length}): ${activePathway.reactions
+                .slice(0, 15)
+                .map((r) => `${r.name}: ${r.reactants.join('+')} ${r.reversible ? '⇄' : '→'} ${r.products.join('+')}`)
+                .join(' | ')}`
+            )
+          }
+          const litStatus = snap.campaign.literatureResearchByPathway?.[activePathway.id]
+          if (litStatus) lines.push(`Pathway Literature Status: ${litStatus}`)
+        }
+        return finish('ok', 'builtin', 'Loaded engineering plan', lines.join('\n'))
+      }
+
+      case 'analyze_pareto_and_batch': {
+        if (!campaignId) return finish('error', 'builtin', 'No active project', 'No active project selected.')
+        const snap = deps.store.getSnapshot(campaignId)
+        if (!snap) return finish('error', 'builtin', 'Project not found', 'Project snapshot not found.')
+        const scoped = snap.designs.filter((d) => inEngineeringScope(snap.campaign, d))
+        const batchSize = Math.max(1, Math.min(8, Number(args.batchSize) || 4))
+        const pareto = computeParetoFrontier(scoped, snap.reviews, snap.matches)
+        const optimal = pareto.filter((p) => p.isParetoOptimal)
+        const batch = recommendLabBatch(scoped, snap.reviews, snap.matches, batchSize)
+        const byId = new Map(scoped.map((d) => [d.id, d]))
+        const lines: string[] = [
+          `Pareto Frontier (${optimal.length} non-dominated out of ${pareto.length} active/flagged):`,
+          ...optimal.slice(0, 8).map((p) => {
+            const d = byId.get(p.designId)
+            const s = p.scores
+            return `- [${p.designId}] "${d?.title ?? p.designId}" | Eff=${s.effectiveness} Plaus=${s.plausibility} Host=${s.hostCompatibility} Test=${s.testability}`
+          }),
+          `Recommended Orthogonal Lab Batch (${batch.designIds.length}; ${batch.coverageSummary}):`,
+          ...batch.designIds.map((id) => {
+            const d = byId.get(id)
+            return `- [${id}] "${d?.title ?? id}": ${batch.rationaleById[id] ?? ''}`
+          })
+        ]
+        return finish('ok', 'builtin', `${optimal.length} Pareto optimal, ${batch.designIds.length} in batch`, lines.join('\n'))
+      }
+
+      case 'generate_doe_plan': {
+        if (!campaignId) return finish('error', 'builtin', 'No active project', 'No active project selected.')
+        const designId = String(args.designId ?? '').trim()
+        if (!designId) return finish('error', 'builtin', 'Missing designId', 'Provide a designId to generate a DoE plan.')
+        const snap = deps.store.getSnapshot(campaignId)
+        const d = snap?.designs.find((item) => item.id === designId)
+        if (!snap || !d) return finish('error', 'builtin', `Design ${designId} not found`, `Design "${designId}" not found.`)
+        const kind = String(args.kind ?? 'single-factor')
+        let matrix
+        if (kind === 'plackett-burman') {
+          const factors: DoEFactor[] = []
+          const seen = new Set<string>()
+          for (const iv of d.interventions) {
+            const targets = iv.targets.map((t) => t.trim()).filter(Boolean)
+            for (const target of targets.length ? targets : [iv.type]) {
+              const name = `${target} (${iv.type})`
+              if (seen.has(name)) continue
+              seen.add(name)
+              factors.push({ name, low: 'WT', high: iv.type })
+            }
+          }
+          matrix = generatePlackettBurmanMatrix(factors)
+        } else if (kind === 'promoter-rbs-grid') {
+          const targets = d.interventions.flatMap((iv) => iv.targets).filter(Boolean).slice(0, 3)
+          matrix = generatePromoterRbsGrid(
+            ['P_low', 'P_med', 'P_high'],
+            ['RBS_weak', 'RBS_med', 'RBS_strong'],
+            targets.join('+') || d.title.slice(0, 24)
+          )
+        } else {
+          matrix = generateSingleFactorDeconvolution(d)
+        }
+        const lines = [
+          `DoE Plan: ${matrix.title} (${matrix.kind})`,
+          `Notes: ${matrix.notes}`,
+          `Factors (${matrix.factors.length}): ${matrix.factors.map((f) => `${f.name} [${f.low}..${f.high}]`).join(', ') || 'none'}`,
+          `Runs (${matrix.runs.length}):`,
+          ...matrix.runs.slice(0, 14).map((r) => `- #${r.runNumber} ${r.label}: ${Object.entries(r.assignments).map(([k, v]) => `${k}=${v}`).join(', ')}`)
+        ]
+        return finish('ok', 'builtin', `Generated ${matrix.kind} (${matrix.runs.length} runs)`, lines.join('\n'))
+      }
+
+      case 'inspect_build_pack': {
+        if (!campaignId) return finish('error', 'builtin', 'No active project', 'No active project selected.')
+        const designId = String(args.designId ?? '').trim()
+        if (!designId) return finish('error', 'builtin', 'Missing designId', 'Provide a designId to inspect build-pack specifications.')
+        const snap = deps.store.getSnapshot(campaignId)
+        const d = snap?.designs.find((item) => item.id === designId)
+        if (!snap || !d) return finish('error', 'builtin', `Design ${designId} not found`, `Design "${designId}" not found.`)
+        const fasta = typeof args.fasta === 'string' ? args.fasta : ''
+        const plan = designHostBuildPlan(snap.campaign, d, fasta)
+        const lines = [
+          `Build Pack for "${plan.designTitle}" (${plan.hostRule.organism})`,
+          `Editing System: ${plan.hostRule.editingSystem} | PAM=${plan.hostRule.pam} | Homology Arm>=${plan.hostRule.homologyArmBp}bp`,
+          `Promoters: ${plan.hostRule.promoterConventions.join(', ')} | Markers: ${plan.hostRule.selectionMarkers.join(', ')}`,
+          `Targets (${plan.targets.length}):`,
+          ...plan.targets.slice(0, 10).map((t) =>
+            `- ${t.target} (${t.interventionType}): ${t.sequenceRequired ? `FASTA needed (${t.homologyArms.warning ?? `${t.homologyArms.requiredBp}bp`})` : `${t.guides.length} sgRNA(s), ${t.primers.length} primer(s)`}`
+          )
+        ]
+        return finish('ok', 'builtin', `Build pack: ${plan.targets.length} target(s)`, lines.join('\n'))
+      }
+
+      case 'search_external_literature': {
+        const query = String(args.query ?? '').trim()
+        if (!query) return finish('error', 'builtin', 'Empty query', 'Provide an external literature search query.')
+        const limit = Math.max(1, Math.min(10, Number(args.limit) || 6))
+        const candidates = await searchExternalPapers(query, limit)
+        const lines = candidates.slice(0, limit).map(
+          (c) => `- ${c.title}${c.firstAuthor ? ` — ${c.firstAuthor}` : ''}${c.year ? ` (${c.year})` : ''}${c.doi ? ` | DOI:${c.doi}` : ''}${c.url ? ` | ${c.url}` : ''}`
+        )
+        const body = lines.length
+          ? wrapUntrusted('untrusted_literature', `External PMC/Crossref hits (${lines.length}):\n${lines.join('\n')}`)
+          : 'No external PMC/Crossref hits found.'
+        return finish('ok', 'builtin', `Found ${candidates.length} external paper(s)`, body)
+      }
+
+      case 'get_tournament_and_lineage': {
+        if (!campaignId) return finish('error', 'builtin', 'No active project', 'No active project selected.')
+        const snap = deps.store.getSnapshot(campaignId)
+        if (!snap) return finish('error', 'builtin', 'Project not found', 'Project snapshot not found.')
+        const designId = typeof args.designId === 'string' && args.designId.trim() ? args.designId.trim() : undefined
+        const matches = designId
+          ? snap.matches.filter((m) => m.designAId === designId || m.designBId === designId)
+          : snap.matches
+        const strains = designId
+          ? (snap.strains ?? []).filter((s) => s.designId === designId)
+          : (snap.strains ?? [])
+        const lines = [
+          `Tournament Matches (${matches.length} total, showing latest ${Math.min(6, matches.length)}):`,
+          ...matches.slice(-6).map((m) => `- [${m.id}] Cycle ${m.cycle} (${m.mode}): ${m.designAId} vs ${m.designBId} -> winner=${m.winnerId ?? 'draw'} (ΔElo=${m.eloDelta}) | ${clip(m.rationale, 180)}`),
+          `Strain Lineage Nodes (${strains.length}):`,
+          ...strains.slice(0, 10).map((s) => `- [${s.id}] ${s.label}${s.parentStrainId ? ` <- ${s.parentStrainId}` : ''}${s.designId ? ` (design=${s.designId})` : ''}: ${s.genotypeSummary}`)
+        ]
+        return finish('ok', 'builtin', `Loaded ${matches.length} match(es), ${strains.length} strain(s)`, lines.join('\n'))
       }
 
       default:

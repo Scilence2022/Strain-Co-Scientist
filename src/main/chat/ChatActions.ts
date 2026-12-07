@@ -6,7 +6,9 @@ import {
   type Campaign,
   type LabContext,
   type Review,
-  type StrainDesign
+  type SimulationEvidence,
+  type StrainDesign,
+  type StrainInstance
 } from '@shared/domain'
 import {
   CHAT_ACTION_KINDS,
@@ -16,7 +18,7 @@ import {
 } from '@shared/chat'
 import { knowledgeEntryInputSchema, type KnowledgeEntryInput } from '@shared/knowledge'
 import type { LiteratureRecord } from '@shared/literature'
-import type { ExpertDesignInput, ExpertReviewInput, RecordResultInput } from '@shared/ipc'
+import type { ExpertDesignInput, ExpertReviewInput, RecordResultInput, SaveStrainInstanceInput } from '@shared/ipc'
 import { labContextSchema } from '@shared/validation'
 import { parseJsonLoose } from '../llm'
 import { verifyCitation, type CitationVerifierDeps } from '../reference/citationVerifier'
@@ -94,6 +96,25 @@ const updateLabContextPayloadSchema = z.object({
   labContext: labContextSchema
 })
 
+const runSimulationPayloadSchema = z.object({
+  campaignId: idSchema.optional(),
+  designId: idSchema
+})
+
+const saveStrainInstancePayloadSchema = z.object({
+  campaignId: idSchema.optional(),
+  label: requiredText,
+  designId: idSchema.optional(),
+  parentStrainId: idSchema.optional(),
+  appliedEdits: z.array(interventionSchema).max(50).optional().default([]),
+  genotypeSummary: z.string().max(1000).optional(),
+  notes: z.string().max(4000).optional()
+})
+
+const regenerateOverviewPayloadSchema = z.object({
+  campaignId: idSchema.optional()
+})
+
 const proposalBlockSchema = z.object({
   kind: z.enum(CHAT_ACTION_KINDS),
   summary: z.string().trim().min(1).max(400),
@@ -108,6 +129,9 @@ export interface ChatActionExecutors {
   recordExperimentalResult: (input: RecordResultInput) => Promise<unknown>
   saveKnowledgeEntry: (campaignId: string, entry: KnowledgeEntryInput) => Promise<unknown>
   updateLabContext: (campaignId: string, context: LabContext) => Promise<Campaign>
+  runDesignSimulation: (campaignId: string, designId: string) => Promise<SimulationEvidence>
+  saveStrainInstance: (input: SaveStrainInstanceInput) => Promise<StrainInstance>
+  regenerateOverview: (campaignId: string) => Promise<{ ok: boolean; message: string }>
 }
 
 function validateProposalPayload(
@@ -191,6 +215,40 @@ function validateProposalPayload(
       const cid = resolveCampaignId(parsed.data.campaignId)
       if (!cid) return null
       return { campaignId: cid, labContext: parsed.data.labContext }
+    }
+    case 'run-simulation': {
+      const parsed = runSimulationPayloadSchema.safeParse(rawPayload)
+      if (!parsed.success) return null
+      const cid = resolveCampaignId(parsed.data.campaignId)
+      if (!cid || !store.getDesign(cid, parsed.data.designId)) return null
+      return { campaignId: cid, designId: parsed.data.designId }
+    }
+    case 'save-strain-instance': {
+      const parsed = saveStrainInstancePayloadSchema.safeParse(rawPayload)
+      if (!parsed.success) return null
+      const cid = resolveCampaignId(parsed.data.campaignId)
+      if (!cid) return null
+      if (parsed.data.designId && !store.getDesign(cid, parsed.data.designId)) return null
+      if (parsed.data.parentStrainId) {
+        const snap = store.getSnapshot(cid)
+        if (!snap?.strains?.some((s) => s.id === parsed.data.parentStrainId)) return null
+      }
+      return {
+        campaignId: cid,
+        label: parsed.data.label,
+        ...(parsed.data.designId ? { designId: parsed.data.designId } : {}),
+        ...(parsed.data.parentStrainId ? { parentStrainId: parsed.data.parentStrainId } : {}),
+        appliedEdits: parsed.data.appliedEdits,
+        ...(parsed.data.genotypeSummary !== undefined ? { genotypeSummary: parsed.data.genotypeSummary } : {}),
+        ...(parsed.data.notes !== undefined ? { notes: parsed.data.notes } : {})
+      }
+    }
+    case 'regenerate-overview': {
+      const parsed = regenerateOverviewPayloadSchema.safeParse(rawPayload)
+      if (!parsed.success) return null
+      const cid = resolveCampaignId(parsed.data.campaignId)
+      if (!cid) return null
+      return { campaignId: cid }
     }
   }
 }
@@ -290,6 +348,30 @@ export async function executeChatActionProposal(
       const parsed = updateLabContextPayloadSchema.extend({ campaignId: idSchema }).parse(p)
       await executors.updateLabContext(parsed.campaignId, parsed.labContext)
       return 'Updated laboratory reference conditions.'
+    }
+    case 'run-simulation': {
+      const parsed = runSimulationPayloadSchema.extend({ campaignId: idSchema }).parse(p)
+      const sim = await executors.runDesignSimulation(parsed.campaignId, parsed.designId)
+      return `Simulated design ${parsed.designId} (${sim.verdict}).`
+    }
+    case 'save-strain-instance': {
+      const parsed = saveStrainInstancePayloadSchema.extend({ campaignId: idSchema }).parse(p)
+      const created = await executors.saveStrainInstance({
+        campaignId: parsed.campaignId,
+        label: parsed.label,
+        designId: parsed.designId,
+        parentStrainId: parsed.parentStrainId,
+        appliedEdits: parsed.appliedEdits as SaveStrainInstanceInput['appliedEdits'],
+        genotypeSummary: parsed.genotypeSummary,
+        notes: parsed.notes
+      })
+      return `Recorded constructed strain "${created.label}".`
+    }
+    case 'regenerate-overview': {
+      const parsed = regenerateOverviewPayloadSchema.extend({ campaignId: idSchema }).parse(p)
+      const res = await executors.regenerateOverview(parsed.campaignId)
+      if (!res.ok) throw new Error(res.message)
+      return res.message || 'Regenerated DBTL roadmap.'
     }
   }
 }

@@ -256,3 +256,21 @@ export const IconTool = (p: P) => (
     </>
   </S>
 )
+
+export const IconCopy = (p: P) => (
+  <S {...p}>
+    <>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </>
+  </S>
+)
+
+export const IconArrowLeft = (p: P) => (
+  <S {...p}>
+    <>
+      <path d="M19 12H5" />
+      <path d="M12 19l-7-7 7-7" />
+    </>
+  </S>
+)

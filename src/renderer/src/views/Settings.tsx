@@ -1,6 +1,6 @@
 import { isLocale, LOCALES, useI18n, type MessageKey } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
-import { useStore } from '../store/useStore'
+import { useStore, type SettingsTabKey } from '../store/useStore'
 import { IconCheck, IconRefresh } from '../components/Icons'
 import { ModelDefaultsTab, ResearchStepsSection } from './ModelSettings'
 import { clearLegacyWorkerDrafts, migrateLegacyWorkerDrafts, type ResearchStep } from './ResearchWorkerDraft'
@@ -22,7 +22,7 @@ const THEME_OPTIONS: { value: UiTheme; label: MessageKey }[] = [
   { value: 'light', label: 'settings.light' }
 ]
 
-type TabKey = 'engine' | 'models' | 'providers' | 'appearance' | 'grounding'
+type TabKey = SettingsTabKey
 
 const TABS: { key: TabKey; label: MessageKey }[] = [
   { key: 'engine', label: 'settings.engine' },
@@ -44,12 +44,11 @@ function sameConnection(id: LLMProvider, a?: ProviderProfileConfig, b?: Provider
 
 export function Settings(): JSX.Element {
   const { t } = useI18n()
-  const { settings, setSettings } = useStore()
+  const { settings, setSettings, settingsTab: tab, openSettings } = useStore()
   const [draft, setDraft] = useState<AppSettings | null>(() => settings ? migrateLegacyWorkerDrafts(settings) : null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState<string>()
-  const [tab, setTab] = useState<TabKey>('engine')
   const [step, setStep] = useState<ResearchStep>('generation')
   const [providerId, setProviderId] = useState<LLMProvider>(settings?.llm.tiers.fastTier.provider ?? 'anthropic')
   const [tests, setTests] = useState<Record<string, McpTestResult | 'loading'>>({})
@@ -60,6 +59,19 @@ export function Settings(): JSX.Element {
     subView: tab,
     summary: `Settings (${tab})`
   })
+
+  useEffect(() => {
+    if (!settings) return
+    setDraft((current) => {
+      if (!current) return current
+      const next = structuredClone(current)
+      if (settings.assistant) next.assistant = structuredClone(settings.assistant)
+      else delete next.assistant
+      if (settings.llm.chatModel) next.llm.chatModel = structuredClone(settings.llm.chatModel)
+      else delete next.llm.chatModel
+      return next
+    })
+  }, [settings?.assistant, settings?.llm.chatModel])
 
   if (!draft) return <div className="page">{t('settings.loading')}</div>
 
@@ -199,7 +211,7 @@ export function Settings(): JSX.Element {
   }
 
   const switchTab = (next: TabKey) => {
-    setTab(next)
+    openSettings(next)
     document.getElementById(`settings-tab-${next}`)?.focus()
   }
 
@@ -229,7 +241,7 @@ export function Settings(): JSX.Element {
         {TABS.map(({ key, label }) => (
           <button key={key} type="button" id={`settings-tab-${key}`} role="tab" aria-selected={tab === key}
             aria-controls={`settings-panel-${key}`} tabIndex={tab === key ? 0 : -1}
-            className={`tab${tab === key ? ' active' : ''}`} onClick={() => setTab(key)}>
+            className={`tab${tab === key ? ' active' : ''}`} onClick={() => openSettings(key)}>
             {t(label)}
           </button>
         ))}
@@ -239,7 +251,7 @@ export function Settings(): JSX.Element {
         <div key={key} id={`settings-panel-${key}`} role="tabpanel" aria-labelledby={`settings-tab-${key}`} hidden={tab !== key}>
           {tab === key && <>
             {tab === 'providers' && (
-              <ProviderSettings llm={draft.llm} activeId={providerId} onSelect={setProviderId} discovery={modelFetch}
+              <ProviderSettings llm={draft.llm} assistant={draft.assistant} activeId={providerId} onSelect={setProviderId} discovery={modelFetch}
                 onConnection={changeConnection}
                 onToggle={(id, enabled) => mutateAccount(id, (account) => { account.enabled = enabled })}
                 onAddProfile={(id, profileId, name) => mutateAccount(id, (account) => {

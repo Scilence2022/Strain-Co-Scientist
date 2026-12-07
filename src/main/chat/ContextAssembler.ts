@@ -490,12 +490,13 @@ async function buildModuleSection(
         .filter(([, acct]) => acct?.enabled)
         .map(([id]) => getProvider(id as keyof typeof s.llm.providers)?.label ?? id)
       const registryServers = (s.mcp.servers ?? []).filter((srv) => srv.enabled).map((srv) => `${srv.name} (${srv.transport})`)
+      const assistantModel = s.assistant?.model ?? s.llm.chatModel
       return [
         `## Module: Settings (tab: ${ctx.subView ?? 'engine'})`,
         `- Enabled Providers: ${enabledProviders.join(', ') || 'none'}`,
         `- High Tier: ${s.llm.tiers.highTier.provider}/${s.llm.tiers.highTier.model}`,
         `- Fast Tier: ${s.llm.tiers.fastTier.provider}/${s.llm.tiers.fastTier.model}`,
-        `- Chat Model: ${s.llm.chatModel ? `${s.llm.chatModel.provider}/${s.llm.chatModel.model}` : 'High Tier default'}`,
+        `- Assistant Model: ${assistantModel ? `${assistantModel.provider}/${assistantModel.model}` : 'High Tier default'} (planner=${s.assistant?.toolPlannerMode ?? 'fast-tier'}, effort=${s.assistant?.effort ?? 'medium'}, tools=${s.assistant?.enableTools ?? true})`,
         `- Concurrency: ${s.run.concurrency} | Biosafety Gate: ${s.safety.enforceBiosafety}`,
         `- Simulation Sidecar: ${s.simulation?.enabled ? 'enabled' : 'disabled'}`,
         `- Enabled MCP Servers: deepResearch=${s.mcp.deepResearch.enabled}, codexomics=${s.mcp.codexomics.enabled}${registryServers.length ? `, registry=[${registryServers.join(', ')}]` : ''}`

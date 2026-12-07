@@ -110,7 +110,10 @@ export class Engine {
         submitExpertDesign: (input) => this.submitExpertDesign(input),
         recordExperimentalResult: (input) => this.recordExperimentalResult(input),
         saveKnowledgeEntry: (campaignId, entry) => this.knowledge.save(campaignId, entry),
-        updateLabContext: (campaignId, context) => this.updateLabContext(campaignId, context)
+        updateLabContext: (campaignId, context) => this.updateLabContext(campaignId, context),
+        runDesignSimulation: (campaignId, designId) => this.runDesignSimulation(campaignId, designId),
+        saveStrainInstance: (input) => this.saveStrainInstance(input),
+        regenerateOverview: (campaignId) => this.regenerateOverview(campaignId)
       }
     })
     // Hydrate SQLite FTS5 index with shared knowledge entries asynchronously on startup.

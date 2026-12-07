@@ -26,6 +26,7 @@ type Filter = 'all' | 'enabled' | 'assigned'
 
 interface ProviderSettingsProps {
   llm: AppSettings['llm']
+  assistant?: AppSettings['assistant']
   activeId: LLMProvider
   onSelect: (id: LLMProvider) => void
   discovery: ModelDiscovery
@@ -59,13 +60,15 @@ function accountStatus(t: Translate, enabled?: boolean, ready?: boolean) {
 
 export function ProviderSettings(props: ProviderSettingsProps): JSX.Element {
   const { t } = useI18n()
-  const { llm, activeId, onSelect } = props
+  const { llm, assistant, activeId, onSelect } = props
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const query = search.trim().toLowerCase()
   const assigned = new Set([
     llm.tiers.highTier.provider,
     llm.tiers.fastTier.provider,
+    assistant?.model?.provider ?? llm.chatModel?.provider,
+    assistant?.toolPlannerModel?.provider,
     ...Object.values(llm.overrides).map((ref) => ref?.provider)
   ])
   const visible = PROVIDERS_ORDERED.filter((provider) => {
@@ -135,7 +138,7 @@ export function ProviderSettings(props: ProviderSettingsProps): JSX.Element {
 }
 
 function ProviderDetail({
-  provider, llm, discovery, onConnection, onToggle, onAddProfile, onRenameProfile, onRemoveProfile,
+  provider, llm, assistant, discovery, onConnection, onToggle, onAddProfile, onRenameProfile, onRemoveProfile,
   onTimeout, onRefresh, onShortlist, onAssign, onOpenSteps
 }: ProviderSettingsProps & { provider: ProviderDefinition }): JSX.Element {
   const { t, list } = useI18n()
@@ -156,8 +159,10 @@ function ProviderDetail({
   const timeoutValid = profile?.timeoutSeconds === undefined || completionTimeoutSchema.safeParse(profile.timeoutSeconds).success
   const matchesProfile = (ref?: ModelRef) => ref?.provider === provider.id && ref.profileId === profileId
   const overrides = Object.entries(llm.overrides).filter(([, ref]) => matchesProfile(ref))
+  const assistantRefs = [assistant?.model ?? llm.chatModel, assistant?.toolPlannerModel]
   const assignedModelIds = [
     ...TIERS.flatMap(({ key }) => matchesProfile(llm.tiers[key]) ? [llm.tiers[key].model] : []),
+    ...assistantRefs.flatMap((ref) => matchesProfile(ref) && ref?.model ? [ref.model] : []),
     ...overrides.flatMap(([, ref]) => ref?.model ? [ref.model] : [])
   ]
   const modelOptions = [...new Set([...effectiveModelIds(provider, profile), ...assignedModelIds])].filter(Boolean)

@@ -2367,3 +2367,196 @@ input, select, textarea { font-size: 14px; }
   font-size: var(--fs-xs);
   color: var(--text-muted);
 }
+
+.chat-model-picker {
+  position: relative;
+  min-width: 0;
+}
+
+.chat-model-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: 260px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated, var(--bg-surface));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chat-model-menu-label {
+  padding: 4px 8px 2px;
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+  font-weight: 600;
+}
+
+.chat-model-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.chat-model-option:hover {
+  background: var(--bg-hover);
+}
+.chat-model-option.is-selected {
+  background: var(--accent-wash);
+  border-color: var(--accent-dim);
+}
+.chat-model-option strong {
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.chat-composer-toolbar {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.chat-toggle-chip,
+.chat-effort-chip select {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface-2);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.chat-toggle-chip.is-active {
+  background: var(--accent-wash);
+  border-color: var(--accent-dim);
+  color: var(--accent-strong);
+}
+.chat-toggle-chip:disabled,
+.chat-effort-chip select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.chat-bubble-actions {
+  align-items: center;
+}
+.chat-micro-btn {
+  padding: 2px 6px;
+  font-size: var(--fs-xs);
+  gap: 4px;
+}
+
+/* Independent Global Research Assistant Settings Page */
+.assistant-settings {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.assistant-settings-head h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.assistant-settings-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+.assistant-settings-section {
+  padding: 12px;
+}
+.assistant-settings-section h3 {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.assistant-settings-section textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  resize: vertical;
+}
+.assistant-settings .model-ref-fields,
+.assistant-settings .model-ref-with-profiles {
+  grid-template-columns: 1fr;
+}
+.assistant-sublabel {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+.assistant-segmented {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.assistant-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface-2);
+}
+.assistant-preset-model {
+  font-size: var(--fs-xs);
+  word-break: break-word;
+}
+.assistant-preset-form {
+  padding: 8px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--bg-surface-2);
+}
+.assistant-tool-group {
+  padding: 8px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-2);
+}
+.assistant-tool-group-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--accent-strong);
+}
+.assistant-tool-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.assistant-tool-row input[type='checkbox'] {
+  margin-top: 2px;
+}
+.assistant-tool-name {
+  font-weight: 500;
+  color: var(--text);
+}
+.assistant-settings-footer {
+  padding-bottom: 12px;
+}

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { UiLocale } from '@shared/domain'
+import type { AssistantEffort, UiLocale } from '@shared/domain'
 import {
   chatScopeForCampaign,
   type ChatMessage,
@@ -17,7 +17,7 @@ export type ChatEngineEvent = Extract<
 export type ViewContextPatch = Omit<Partial<ChatViewContext>, 'view' | 'campaignId'>
 
 export const CHAT_PANEL_MIN = 320
-export const CHAT_PANEL_MAX = 640
+export const CHAT_PANEL_MAX = 780
 const CHAT_OPEN_KEY = 'chat-panel-open'
 const CHAT_WIDTH_KEY = 'chat-panel-width'
 
@@ -51,6 +51,7 @@ export interface ChatStreamStatus {
 export interface ChatStoreState {
   open: boolean
   width: number
+  panelMode: 'chat' | 'settings'
   viewContext: ViewContextPatch | null
   lockedContext: ChatViewContext | null
   messagesByScope: Record<string, ChatMessage[]>
@@ -63,6 +64,8 @@ export interface ChatStoreState {
   setOpen: (open: boolean) => void
   toggleOpen: () => void
   setWidth: (width: number) => void
+  setPanelMode: (mode: 'chat' | 'settings') => void
+  toggleSettingsMode: () => void
   setViewContext: (patch: ViewContextPatch | null) => void
   lockContext: (context: ChatViewContext) => void
   unlockContext: () => void
@@ -71,7 +74,7 @@ export interface ChatStoreState {
   sendMessage: (
     content: string,
     context: ChatViewContext,
-    opts?: { locale?: UiLocale; useTools?: boolean }
+    opts?: { locale?: UiLocale; useTools?: boolean; effort?: AssistantEffort }
   ) => Promise<void>
   cancelStream: (scopeId: string) => Promise<void>
   clearMessages: (scopeId: string) => Promise<void>
@@ -101,6 +104,7 @@ export function createChatStore(bridge: () => PreloadBridge) {
   return create<ChatStoreState>((set, get) => ({
     open: readStorage(CHAT_OPEN_KEY) === 'true',
     width: initialWidth,
+    panelMode: 'chat',
     viewContext: null,
     lockedContext: null,
     messagesByScope: {},
@@ -124,6 +128,8 @@ export function createChatStore(bridge: () => PreloadBridge) {
       writeStorage(CHAT_WIDTH_KEY, String(next))
       set({ width: next })
     },
+    setPanelMode: (panelMode) => set({ panelMode }),
+    toggleSettingsMode: () => set((state) => ({ panelMode: state.panelMode === 'settings' ? 'chat' : 'settings' })),
     setViewContext: (viewContext) => set({ viewContext }),
     lockContext: (lockedContext) => set({ lockedContext }),
     unlockContext: () => set({ lockedContext: null }),
@@ -160,7 +166,8 @@ export function createChatStore(bridge: () => PreloadBridge) {
           content: trimmed,
           context,
           locale: opts?.locale,
-          useTools: opts?.useTools
+          useTools: opts?.useTools,
+          ...(opts?.effort ? { effort: opts.effort } : {})
         })
         set((state) => ({
           messagesByScope: {

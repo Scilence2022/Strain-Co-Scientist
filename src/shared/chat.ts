@@ -1,8 +1,113 @@
 import { z } from 'zod'
-import type { UiLocale } from './domain'
+import type { AssistantEffort, UiLocale } from './domain'
 
 /** Scope ID used when no research campaign is selected in the UI. */
 export const CHAT_WORKSPACE_SCOPE = '__workspace__'
+
+export const CHAT_TOOL_CATEGORIES = ['designs', 'literature', 'molecular', 'workspace'] as const
+export type ChatToolCategory = (typeof CHAT_TOOL_CATEGORIES)[number]
+
+export interface ChatBuiltinToolMeta {
+  name: string
+  category: ChatToolCategory
+  argSpec: string
+  description: string
+}
+
+export const CHAT_BUILTIN_TOOLS = [
+  {
+    name: 'list_designs',
+    category: 'designs',
+    argSpec: '{ "filter": "active|flagged|rejected|all", "limit": 12 }',
+    description: 'List candidate designs in the active campaign sorted by evidence and Elo.'
+  },
+  {
+    name: 'get_design_details',
+    category: 'designs',
+    argSpec: '{ "designId": "id" }',
+    description: 'Read full mechanism, interventions, metabolic targets, simulation, reviews, results, and citations for one design.'
+  },
+  {
+    name: 'compare_designs',
+    category: 'designs',
+    argSpec: '{ "designAId": "idA", "designBId": "idB" }',
+    description: 'Compare two designs side-by-side (Elo, evidence, interventions, simulation, match history).'
+  },
+  {
+    name: 'analyze_pareto_and_batch',
+    category: 'designs',
+    argSpec: '{ "batchSize": 4 }',
+    description: 'Compute multi-objective Pareto frontier (effectiveness, plausibility, host compatibility, testability) and recommend an orthogonal wet-lab validation batch.'
+  },
+  {
+    name: 'get_tournament_and_lineage',
+    category: 'designs',
+    argSpec: '{ "designId": "optionalId" }',
+    description: 'Inspect recent tournament head-to-head debates/matches and constructed strain genotype lineage.'
+  },
+  {
+    name: 'search_knowledge',
+    category: 'literature',
+    argSpec: '{ "query": "terms", "limit": 8 }',
+    description: 'Search project, shared chassis/lab knowledge entries, and cross-project SQLite FTS5 index.'
+  },
+  {
+    name: 'search_literature',
+    category: 'literature',
+    argSpec: '{ "query": "terms" }',
+    description: 'Search the project literature library and full-text PDF/XML/TXT passages.'
+  },
+  {
+    name: 'search_external_literature',
+    category: 'literature',
+    argSpec: '{ "query": "terms", "limit": 6 }',
+    description: 'Search open-access PubMed Central and Crossref publications for external citations and precedents.'
+  },
+  {
+    name: 'get_engineering_plan',
+    category: 'molecular',
+    argSpec: '{}',
+    description: 'Read host selection options, synthesis pathway candidates, reaction stoichiometry, and pathway literature status.'
+  },
+  {
+    name: 'lookup_metabolic_reference',
+    category: 'molecular',
+    argSpec: '{ "query": "KEGG id or reaction/pathway query" }',
+    description: 'Search KEGG pathways/reactions/compounds or fetch a reference pathway/enzyme.'
+  },
+  {
+    name: 'generate_doe_plan',
+    category: 'molecular',
+    argSpec: '{ "designId": "id", "kind": "single-factor|plackett-burman|promoter-rbs-grid" }',
+    description: 'Generate a deterministic Design-of-Experiments (DoE) matrix (single-factor deconvolution, Plackett-Burman screen, or promoter/RBS grid) for a candidate design.'
+  },
+  {
+    name: 'inspect_build_pack',
+    category: 'molecular',
+    argSpec: '{ "designId": "id", "fasta": "optional FASTA" }',
+    description: 'Compile host-specific molecular editing rules, homology arm requirements, promoter/marker conventions, and sgRNA/primer specs when FASTA is supplied.'
+  },
+  {
+    name: 'list_campaigns',
+    category: 'workspace',
+    argSpec: '{}',
+    description: 'List all research projects/campaigns in the workspace with status, host, product target, and design/result counts.'
+  },
+  {
+    name: 'get_experiments_and_calibration',
+    category: 'workspace',
+    argSpec: '{ "designId": "optionalId" }',
+    description: 'Read wet-lab results, constructed strain lineage nodes, and prediction calibration metrics.'
+  },
+  {
+    name: 'get_roadmap_and_critiques',
+    category: 'workspace',
+    argSpec: '{ "cycle": 1 }',
+    description: 'Read synthesized DBTL roadmap areas, open gaps, recurring critique patterns, and agent feedback.'
+  }
+] as const satisfies readonly ChatBuiltinToolMeta[]
+
+export type ChatBuiltinToolName = (typeof CHAT_BUILTIN_TOOLS)[number]['name']
 
 export const CHAT_VIEW_KEYS = [
   'dashboard',
@@ -71,7 +176,10 @@ export const CHAT_ACTION_KINDS = [
   'submit-expert-design',
   'record-result',
   'save-knowledge-entry',
-  'update-lab-context'
+  'update-lab-context',
+  'run-simulation',
+  'save-strain-instance',
+  'regenerate-overview'
 ] as const
 
 export type ChatActionKind = (typeof CHAT_ACTION_KINDS)[number]
@@ -112,6 +220,7 @@ export interface SendChatMessageInput {
   context: ChatViewContext
   locale?: UiLocale
   useTools?: boolean
+  effort?: AssistantEffort
 }
 
 const idSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/, 'Invalid identifier')
@@ -143,7 +252,8 @@ export const sendChatMessageInputSchema = z.object({
   content: z.string().max(20_000).trim().min(1),
   context: chatViewContextSchema,
   locale: z.enum(['en', 'zh-CN']).optional(),
-  useTools: z.boolean().optional()
+  useTools: z.boolean().optional(),
+  effort: z.enum(['low', 'medium', 'high', 'max']).optional()
 })
 
 export function chatScopeForCampaign(campaignId: string | null | undefined): string {

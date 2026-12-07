@@ -930,6 +930,60 @@ export interface McpRegistryServerConfig {
   allowedTools?: string[]
 }
 
+export type AssistantEffort = 'low' | 'medium' | 'high' | 'max'
+export type AssistantPlannerMode = 'fast-tier' | 'same-as-chat' | 'custom'
+export type AssistantResponseStyle = 'balanced' | 'concise' | 'deep-scientific'
+
+export interface AssistantSettings {
+  /** Primary reply model (defaults to llm.tiers.highTier when unset). */
+  model?: ModelRef
+  /** Saved favorite models for one-click switching in the global assistant header. */
+  modelPresets?: ModelRef[]
+  /** Which model plans autonomous tool calls ('fast-tier' | 'same-as-chat' | 'custom'). */
+  toolPlannerMode: AssistantPlannerMode
+  /** Explicit tool-planning model when toolPlannerMode === 'custom'. */
+  toolPlannerModel?: ModelRef
+  /** Default reasoning effort for assistant replies. */
+  effort: AssistantEffort
+  /** Enable adaptive thinking when supported by the model/provider. */
+  think: boolean
+  /** Output token limit for assistant replies (0 = auto-use detected model ceiling). */
+  maxTokens: number
+  /** Enable autonomous workspace/database/literature tool lookups by default. */
+  enableTools: boolean
+  /** Maximum iterative tool-planning rounds per turn (1..5). */
+  maxToolSteps: number
+  /** Built-in tool names explicitly disabled by the user. */
+  disabledTools?: string[]
+  /** Allow calling enabled external MCP tools (built-in & registry). */
+  allowMcpTools: boolean
+  /** Automatically verify DOIs cited in assistant replies. */
+  autoVerifyCitations: boolean
+  /** Allow emitting human-in-the-loop mutation proposal cards. */
+  enableActionProposals: boolean
+  /** Number of prior messages retained in conversation history (4..40). */
+  maxHistoryMessages: number
+  /** Reply verbosity & technical depth preset. */
+  responseStyle: AssistantResponseStyle
+  /** Persistent scientist preferences appended to the assistant system prompt. */
+  customInstructions: string
+}
+
+export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
+  toolPlannerMode: 'fast-tier',
+  effort: 'medium',
+  think: false,
+  maxTokens: 0,
+  enableTools: true,
+  maxToolSteps: 3,
+  allowMcpTools: true,
+  autoVerifyCitations: true,
+  enableActionProposals: true,
+  maxHistoryMessages: 16,
+  responseStyle: 'balanced',
+  customInstructions: ''
+}
+
 export interface AppSettings {
   llm: {
     /** Default/active provider — seeds new model selections in the UI. */
@@ -938,7 +992,7 @@ export interface AppSettings {
     providers: Partial<Record<LLMProvider, ProviderAccountConfig>>
     tiers: ModelTierConfig
     overrides: AgentModelOverrides
-    /** Optional dedicated model for the context-aware AI research chat assistant (defaults to highTier). */
+    /** Legacy optional dedicated model for the AI research chat assistant (migrated into assistant.model). */
     chatModel?: ModelRef
     /** Saved provider/model pairs. Only overrides and tier defaults drive routing. */
     modelPresets?: Partial<Record<AgentRole, ModelRef[]>>
@@ -946,6 +1000,8 @@ export interface AppSettings {
     temperature: number
     maxTokens: number
   }
+  /** Independent settings for the global context-aware AI Research Assistant. */
+  assistant?: AssistantSettings
   mcp: {
     deepResearch: McpServerConfig
     codexomics: McpServerConfig
@@ -1006,6 +1062,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   safety: {
     enforceBiosafety: true
   },
+  assistant: structuredClone(DEFAULT_ASSISTANT_SETTINGS),
   ui: {
     theme: 'dark'
   }

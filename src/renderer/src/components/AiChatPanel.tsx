@@ -1,24 +1,52 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { chatScopeForCampaign, type ChatMessage, type ChatViewContext, type ChatViewKey } from '@shared/chat'
+import { DEFAULT_ASSISTANT_SETTINGS, type AppSettings, type AssistantEffort, type ModelRef } from '@shared/domain'
 import { getProvider, getProviderProfile } from '@shared/providers'
 import { useI18n, type MessageKey } from '../i18n'
+import { modelProviderLabel } from '../i18n/display'
 import { destinations } from '../navigation'
 import { useStore } from '../store/useStore'
 import { useChatStore } from '../store/useChatStore'
 import { useEffectiveAiContext } from '../hooks/useAiContext'
+import { AssistantSettingsView } from './AssistantSettingsView'
 import { ChatActionCard } from './ChatActionCard'
 import { ChatMarkdown } from './ChatMarkdown'
-import { IconChat, IconClose, IconLock, IconSend, IconStop, IconTool, IconTrash, IconUnlock } from './Icons'
+import {
+  IconChat,
+  IconCheck,
+  IconClose,
+  IconCopy,
+  IconDownload,
+  IconLock,
+  IconRefresh,
+  IconSend,
+  IconSettings,
+  IconStop,
+  IconTool,
+  IconTrash,
+  IconUnlock
+} from './Icons'
+
+const EFFORT_OPTIONS: AssistantEffort[] = ['low', 'medium', 'high', 'max']
+
+function sameRef(a?: ModelRef, b?: ModelRef): boolean {
+  return Boolean(a && b && a.provider === b.provider && a.profileId === b.profileId && a.model === b.model)
+}
 
 function viewTitleKey(view: ChatViewKey): MessageKey {
   return destinations.find((d) => d.key === view)?.label ?? 'common.settings'
 }
 
 function quickPromptKeys(ctx: ChatViewContext): MessageKey[] {
+  if (!ctx.campaignId) {
+    return ['chat.prompt.workspaceOverview', 'chat.prompt.summarizeModule']
+  }
   if (ctx.selectedDesignId) {
     return ['chat.prompt.explainFocusedDesign', 'chat.prompt.compareTopDesigns', 'chat.prompt.summarizeModule']
   }
   switch (ctx.view) {
+    case 'hosts':
+      return ['chat.prompt.hostSelection', 'chat.prompt.summarizeModule']
     case 'pathways':
       return ['chat.prompt.pathwayBottlenecks', 'chat.prompt.summarizeModule']
     case 'tournament':
@@ -30,6 +58,14 @@ function quickPromptKeys(ctx: ChatViewContext): MessageKey[] {
     case 'literature':
     case 'literature-research':
       return ['chat.prompt.literatureGaps', 'chat.prompt.summarizeModule']
+    case 'knowledge':
+      return ['chat.prompt.knowledgeGaps', 'chat.prompt.summarizeModule']
+    case 'monitor':
+      return ['chat.prompt.monitorBottlenecks', 'chat.prompt.summarizeModule']
+    case 'proximity':
+      return ['chat.prompt.diversityClusters', 'chat.prompt.compareTopDesigns']
+    case 'expert':
+      return ['chat.prompt.expertGuidance', 'chat.prompt.summarizeModule']
     case 'designs':
       return ['chat.prompt.compareTopDesigns', 'chat.prompt.summarizeModule']
     default:
@@ -42,11 +78,36 @@ function contextSignature(ctx?: ChatViewContext): string {
   return `${ctx.view}|${ctx.subView ?? ''}|${ctx.selectedDesignId ?? ''}`
 }
 
+function formatTranscriptMarkdown(scopeTitle: string, messages: ChatMessage[]): string {
+  const lines = [`# ${scopeTitle} — AI Research Assistant Transcript`, '']
+  for (const msg of messages) {
+    lines.push(`## ${msg.role === 'user' ? 'Scientist' : 'AI Research Assistant'}`)
+    if (msg.model) lines.push(`*Model: ${msg.model}*`, '')
+    lines.push(msg.content || '', '')
+    if (msg.toolTraces?.length) {
+      lines.push('**Tool lookups:**')
+      for (const tr of msg.toolTraces) {
+        lines.push(`- \`${tr.tool}\` (${tr.status}${tr.durationMs !== undefined ? `, ${tr.durationMs}ms` : ''}): ${tr.summary}`)
+      }
+      lines.push('')
+    }
+    if (msg.citations?.length) {
+      lines.push('**Citation checks:**')
+      for (const cit of msg.citations) {
+        lines.push(`- [${cit.status}] ${cit.canonicalTitle || cit.title}${cit.doi ? ` (DOI: ${cit.doi})` : ''}`)
+      }
+      lines.push('')
+    }
+  }
+  return lines.join('\n')
+}
+
 export function AiChatPanel(): JSX.Element {
   const { t, locale, number } = useI18n()
-  const { snapshot, settings, setView } = useStore()
+  const { snapshot, settings, setSettings, openSettings } = useStore()
   const {
     open,
+    panelMode,
     messagesByScope,
     loadedScopes,
     streamStatusByScope,
@@ -54,6 +115,7 @@ export function AiChatPanel(): JSX.Element {
     error,
     clearError,
     setOpen,
+    setPanelMode,
     lockContext,
     unlockContext,
     loadMessages,
@@ -66,8 +128,40 @@ export function AiChatPanel(): JSX.Element {
   const { live, effective, isLocked } = useEffectiveAiContext()
   const [draft, setDraft] = useState('')
   const [confirmClear, setConfirmClear] = useState(false)
+  const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  const [toolsEnabled, setToolsEnabled] = useState<boolean>(() => settings?.assistant?.enableTools ?? true)
+  const [effortOverride, setEffortOverride] = useState<AssistantEffort>(
+    () => settings?.assistant?.effort ?? DEFAULT_ASSISTANT_SETTINGS.effort
+  )
   const listRef = useRef<HTMLDivElement>(null)
+  const modelPickerRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
+
+  useEffect(() => {
+    setToolsEnabled(settings?.assistant?.enableTools ?? true)
+  }, [settings?.assistant?.enableTools])
+
+  useEffect(() => {
+    setEffortOverride(settings?.assistant?.effort ?? DEFAULT_ASSISTANT_SETTINGS.effort)
+  }, [settings?.assistant?.effort])
+
+  useEffect(() => {
+    if (!modelMenuOpen) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (modelPickerRef.current && !modelPickerRef.current.contains(event.target as Node)) {
+        setModelMenuOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setModelMenuOpen(false)
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [modelMenuOpen])
 
   const scopeId = chatScopeForCampaign(effective.campaignId)
   const messages = messagesByScope[scopeId] ?? []
@@ -76,7 +170,11 @@ export function AiChatPanel(): JSX.Element {
     streamStatus.phase !== 'idle' || messages.some((m) => m.status === 'streaming')
 
   const llm = settings?.llm
-  const activeChatRef = llm?.chatModel?.model?.trim() ? llm.chatModel : llm?.tiers.highTier
+  const configuredAssistantModel = settings?.assistant?.model ?? llm?.chatModel
+  const activeChatRef = configuredAssistantModel?.model?.trim()
+    ? configuredAssistantModel
+    : llm?.tiers.highTier
+
   const hasApiKey = useMemo(() => {
     if (!llm || !activeChatRef) return false
     const acct = llm.providers[activeChatRef.provider]
@@ -104,6 +202,14 @@ export function AiChatPanel(): JSX.Element {
     el.scrollTop = el.scrollHeight
   }, [messages.length, messages.at(-1)?.content, streamStatus.phase])
 
+  if (panelMode === 'settings') {
+    return (
+      <aside className="chat-panel" aria-label={t('chat.settings.title')}>
+        <AssistantSettingsView onBack={() => setPanelMode('chat')} />
+      </aside>
+    )
+  }
+
   const formatContextLabel = (ctx: ChatViewContext): string => {
     const base = t(viewTitleKey(ctx.view))
     const parts = [base]
@@ -120,15 +226,66 @@ export function AiChatPanel(): JSX.Element {
     ? snapshot.designs.find((d) => d.id === effective.selectedDesignId)
     : undefined
 
-  const submit = async (textOverride?: string) => {
+  const submit = async (textOverride?: string, contextOverride?: ChatViewContext) => {
     const content = (textOverride ?? draft).trim()
     if (!content || isStreaming || !hasApiKey) return
     if (!textOverride) setDraft('')
     stickToBottomRef.current = true
-    await sendMessage(content, effective, { locale, useTools: true })
+    await sendMessage(content, contextOverride ?? effective, {
+      locale,
+      useTools: toolsEnabled,
+      effort: effortOverride
+    })
   }
 
+  const switchModel = async (nextModel?: ModelRef) => {
+    if (!settings) return
+    setModelMenuOpen(false)
+    const nextSettings: AppSettings = structuredClone(settings)
+    const assistant = {
+      ...DEFAULT_ASSISTANT_SETTINGS,
+      ...nextSettings.assistant
+    }
+    if (nextModel) {
+      assistant.model = structuredClone(nextModel)
+      nextSettings.llm.chatModel = structuredClone(nextModel)
+    } else {
+      delete assistant.model
+      delete nextSettings.llm.chatModel
+    }
+    nextSettings.assistant = assistant
+    try {
+      const persisted = await window.api.saveSettings(nextSettings)
+      setSettings(persisted)
+    } catch (err) {
+      useStore.getState().reportError(err)
+    }
+  }
+
+  const exportMarkdown = async () => {
+    if (!messages.length) return
+    const scopeTitle = snapshot?.campaign.title ?? t('chat.workspaceScope')
+    await window.api.exportFile({
+      defaultName: `assistant-${scopeId}.md`,
+      contents: formatTranscriptMarkdown(scopeTitle, messages),
+      filters: [{ name: 'Markdown', extensions: ['md'] }]
+    })
+  }
+
+  const quickSwitchPresets = (() => {
+    const raw = settings?.assistant?.modelPresets ?? []
+    const list: ModelRef[] = []
+    for (const ref of raw) {
+      if (!list.some((x) => sameRef(x, ref))) list.push(ref)
+    }
+    if (configuredAssistantModel?.model?.trim() && !list.some((x) => sameRef(x, configuredAssistantModel))) {
+      list.unshift(configuredAssistantModel)
+    }
+    return list
+  })()
+
   const promptKeys = quickPromptKeys(effective)
+  const lastAssistantIdx = messages.reduce((acc, m, idx) => (m.role === 'assistant' ? idx : acc), -1)
 
   return (
     <aside className="chat-panel" aria-label={t('chat.title')}>
@@ -137,17 +294,84 @@ export function AiChatPanel(): JSX.Element {
           <IconChat size={16} />
           <h2>{t('chat.title')}</h2>
           {activeChatRef && (
-            <button
-              type="button"
-              className="badge chat-model-pill"
-              onClick={() => setView('settings')}
-              title={t('chat.modelBadge', { model: activeChatRef.model })}
-            >
-              {activeChatRef.model}
-            </button>
+            <div className="chat-model-picker" ref={modelPickerRef}>
+              <button
+                type="button"
+                className="badge chat-model-pill"
+                aria-expanded={modelMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setModelMenuOpen((v) => !v)}
+                title={t('chat.modelBadge', { model: activeChatRef.model })}
+              >
+                {activeChatRef.model}
+              </button>
+              {modelMenuOpen && llm && (
+                <div className="chat-model-menu" role="menu" aria-label={t('chat.modelMenu.title')}>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={!configuredAssistantModel?.model?.trim()}
+                    className={`chat-model-option${!configuredAssistantModel?.model?.trim() ? ' is-selected' : ''}`}
+                    onClick={() => void switchModel(undefined)}
+                  >
+                    <span className="col">
+                      <strong>{t('chat.modelMenu.highTierDefault', { model: llm.tiers.highTier.model })}</strong>
+                      <span className="hint">
+                        {modelProviderLabel(t, llm.tiers.highTier, llm.providers[llm.tiers.highTier.provider])}
+                      </span>
+                    </span>
+                    {!configuredAssistantModel?.model?.trim() && <IconCheck size={13} />}
+                  </button>
+                  {quickSwitchPresets.length > 0 && <div className="chat-model-menu-label">{t('chat.modelMenu.presets')}</div>}
+                  {quickSwitchPresets.map((preset) => {
+                    const selected = sameRef(preset, configuredAssistantModel)
+                    return (
+                      <button
+                        key={JSON.stringify([preset.provider, preset.profileId, preset.model])}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        className={`chat-model-option${selected ? ' is-selected' : ''}`}
+                        onClick={() => void switchModel(preset)}
+                      >
+                        <span className="col">
+                          <strong>{preset.model}</strong>
+                          <span className="hint">{modelProviderLabel(t, preset, llm.providers[preset.provider])}</span>
+                        </span>
+                        {selected && <IconCheck size={13} />}
+                      </button>
+                    )
+                  })}
+                  <div className="divider" style={{ margin: '4px 0' }} />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chat-model-option"
+                    onClick={() => {
+                      setModelMenuOpen(false)
+                      setPanelMode('settings')
+                    }}
+                  >
+                    <IconSettings size={13} />
+                    <span>{t('chat.modelMenu.openFullSettings')}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
         <div className="row gap-xs">
+          {messages.length > 0 && !isStreaming && (
+            <button
+              type="button"
+              className="btn btn-icon btn-ghost"
+              aria-label={t('chat.exportMarkdown')}
+              title={t('chat.exportMarkdown')}
+              onClick={() => void exportMarkdown()}
+            >
+              <IconDownload size={14} />
+            </button>
+          )}
           {messages.length > 0 && !isStreaming && (
             confirmClear ? (
               <div className="row gap-xs">
@@ -181,6 +405,15 @@ export function AiChatPanel(): JSX.Element {
               </button>
             )
           )}
+          <button
+            type="button"
+            className="btn btn-icon btn-ghost"
+            aria-label={t('chat.openAssistantSettings')}
+            title={t('chat.openAssistantSettings')}
+            onClick={() => setPanelMode('settings')}
+          >
+            <IconSettings size={15} />
+          </button>
           <button
             type="button"
             className="btn btn-icon btn-ghost"
@@ -271,6 +504,10 @@ export function AiChatPanel(): JSX.Element {
               msg.context &&
               (!prev?.context || contextSignature(prev.context) !== contextSignature(msg.context))
 
+            const priorUser = idx === lastAssistantIdx
+              ? [...messages.slice(0, idx)].reverse().find((m) => m.role === 'user')
+              : undefined
+
             return (
               <div key={msg.id} className="col gap-xs">
                 {showDivider && msg.context && (
@@ -284,6 +521,11 @@ export function AiChatPanel(): JSX.Element {
                   busyActions={busyActions}
                   onConfirmAction={(proposalId) => void executeAction(scopeId, msg.id, proposalId)}
                   onDismissAction={(proposalId) => void dismissAction(scopeId, msg.id, proposalId)}
+                  onRetry={
+                    priorUser && !isStreaming
+                      ? () => void submit(priorUser.content, priorUser.context)
+                      : undefined
+                  }
                   formatNumber={number}
                 />
               </div>
@@ -311,7 +553,7 @@ export function AiChatPanel(): JSX.Element {
         {!hasApiKey ? (
           <div className="chat-setup-notice">
             <span>{t('chat.setupNeeded')}</span>
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => setView('settings')}>
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => openSettings('providers')}>
               {t('chat.openSettings')}
             </button>
           </div>
@@ -336,7 +578,32 @@ export function AiChatPanel(): JSX.Element {
                 }
               }}
             />
-            <div className="row gap-xs chat-composer-actions">
+            <div className="row gap-xs chat-composer-toolbar">
+              <button
+                type="button"
+                className={`chat-toggle-chip${toolsEnabled ? ' is-active' : ''}`}
+                aria-pressed={toolsEnabled}
+                disabled={isStreaming}
+                onClick={() => setToolsEnabled((v) => !v)}
+              >
+                <IconTool size={12} /> {toolsEnabled ? t('chat.toolsOn') : t('chat.toolsOff')}
+              </button>
+              <label className="chat-effort-chip">
+                <span className="visually-hidden">{t('chat.effortLabel')}</span>
+                <select
+                  aria-label={t('chat.effortLabel')}
+                  value={effortOverride}
+                  disabled={isStreaming}
+                  onChange={(e) => setEffortOverride(e.target.value as AssistantEffort)}
+                >
+                  {EFFORT_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {t('chat.effortLabel')}: {t(`chat.effort.${opt}`)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <span className="spacer" />
               {isStreaming ? (
                 <button
                   type="button"
@@ -368,6 +635,7 @@ function MessageBubble({
   busyActions,
   onConfirmAction,
   onDismissAction,
+  onRetry,
   formatNumber
 }: {
   message: ChatMessage
@@ -375,15 +643,28 @@ function MessageBubble({
   busyActions: Record<string, boolean>
   onConfirmAction: (proposalId: string) => void
   onDismissAction: (proposalId: string) => void
+  onRetry?: () => void
   formatNumber: (n: number) => string
 }): JSX.Element {
   const { t } = useI18n()
+  const [copied, setCopied] = useState(false)
   const isUser = message.role === 'user'
   const traces = message.toolTraces ?? liveStatus?.toolTraces
   const streaming = message.status === 'streaming'
   const phaseKey = liveStatus?.phase && liveStatus.phase !== 'idle'
     ? (`chat.phase.${liveStatus.phase}` as MessageKey)
     : undefined
+
+  const copyContent = async () => {
+    if (!message.content) return
+    try {
+      await navigator.clipboard.writeText(message.content)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // clipboard unavailable in restricted contexts
+    }
+  }
 
   return (
     <div className={`chat-bubble ${isUser ? 'is-user' : 'is-assistant'}`}>
@@ -395,7 +676,11 @@ function MessageBubble({
           <div className="col gap-xs chat-tool-list">
             {traces.map((trace) => (
               <div key={trace.id} className={`chat-tool-item status-${trace.status}`}>
-                <code>{trace.tool}</code>
+                <div className="row gap-xs">
+                  <code>{trace.tool}</code>
+                  <span className="spacer" />
+                  {trace.durationMs !== undefined && <span className="hint">{trace.durationMs}ms</span>}
+                </div>
                 <span>{trace.summary}</span>
               </div>
             ))}
@@ -464,14 +749,40 @@ function MessageBubble({
         </div>
       )}
 
-      {!isUser && message.status === 'complete' && (message.model || message.usage) && (
+      {!isUser && !streaming && (message.model || message.usage || message.content || onRetry) && (
         <div className="chat-meta">
-          {message.model && <span>{message.model}</span>}
-          {message.usage && (
-            <span>
-              {formatNumber(message.usage.inputTokens)}↑ · {formatNumber(message.usage.outputTokens)}↓
-            </span>
-          )}
+          <div className="row gap-xs">
+            {message.model && <span>{message.model}</span>}
+            {message.usage && (
+              <span>
+                {formatNumber(message.usage.inputTokens)}↑ · {formatNumber(message.usage.outputTokens)}↓
+              </span>
+            )}
+          </div>
+          <div className="chat-bubble-actions row gap-xs">
+            {message.content && (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost chat-micro-btn"
+                onClick={() => void copyContent()}
+                title={t('chat.copy')}
+              >
+                {copied ? <IconCheck size={11} /> : <IconCopy size={11} />}
+                <span>{copied ? t('chat.copied') : t('chat.copy')}</span>
+              </button>
+            )}
+            {onRetry && (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost chat-micro-btn"
+                onClick={onRetry}
+                title={t('chat.retry')}
+              >
+                <IconRefresh size={11} />
+                <span>{t('chat.retry')}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

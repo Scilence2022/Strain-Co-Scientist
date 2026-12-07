@@ -19,6 +19,10 @@ import type {
   ActivityEvent,
   AgentRole,
   AppSettings,
+  AssistantEffort,
+  AssistantPlannerMode,
+  AssistantResponseStyle,
+  AssistantSettings,
   CalibrationProfile,
   Campaign,
   CampaignSnapshot,
@@ -36,7 +40,13 @@ import type {
   UsageCounter,
   UsageTotals
 } from '@shared/domain'
-import { DEFAULT_SETTINGS, emptyUsageCounter, emptyUsageTotals, evidenceGradeFor } from '@shared/domain'
+import {
+  DEFAULT_ASSISTANT_SETTINGS,
+  DEFAULT_SETTINGS,
+  emptyUsageCounter,
+  emptyUsageTotals,
+  evidenceGradeFor
+} from '@shared/domain'
 import {
   completionTimeoutSchema,
   modelPresetsSchema,
@@ -681,8 +691,9 @@ export class Store {
 
 /** Deep-ish merge so older settings files gain new default keys. */
 function mergeSettings(base: AppSettings, raw: Partial<AppSettings>): AppSettings {
+  const llm = migrateLlm(base.llm, (raw.llm ?? {}) as Record<string, unknown>)
   return {
-    llm: migrateLlm(base.llm, (raw.llm ?? {}) as Record<string, unknown>),
+    llm,
     mcp: {
       deepResearch: { ...base.mcp.deepResearch, ...raw.mcp?.deepResearch },
       codexomics: { ...base.mcp.codexomics, ...raw.mcp?.codexomics },
@@ -691,7 +702,86 @@ function mergeSettings(base: AppSettings, raw: Partial<AppSettings>): AppSetting
     run: migrateRun(base.run, raw.run),
     safety: { ...base.safety, ...raw.safety },
     ...(raw.simulation && typeof raw.simulation === 'object' ? { simulation: raw.simulation } : {}),
+    assistant: migrateAssistant(
+      base.assistant ?? DEFAULT_ASSISTANT_SETTINGS,
+      raw.assistant as Record<string, unknown> | undefined,
+      llm.provider,
+      llm.chatModel
+    ),
     ui: { ...base.ui, ...raw.ui }
+  }
+}
+
+function migrateAssistant(
+  base: AssistantSettings,
+  raw: Record<string, any> | undefined,
+  legacyProvider: LLMProvider,
+  legacyChatModel?: ModelRef
+): AssistantSettings {
+  const r = raw && typeof raw === 'object' ? raw : {}
+  const model = toOverrideRef(r.model, legacyProvider) ?? legacyChatModel
+  const toolPlannerModel = toOverrideRef(r.toolPlannerModel, legacyProvider)
+  const modelPresets = Array.isArray(r.modelPresets)
+    ? r.modelPresets
+        .map((item) => toOverrideRef(item, legacyProvider))
+        .filter((ref): ref is ModelRef => Boolean(ref))
+        .slice(0, 20)
+    : undefined
+  const toolPlannerMode: AssistantPlannerMode =
+    r.toolPlannerMode === 'fast-tier' || r.toolPlannerMode === 'same-as-chat' || r.toolPlannerMode === 'custom'
+      ? r.toolPlannerMode
+      : base.toolPlannerMode
+  const effort: AssistantEffort =
+    r.effort === 'low' || r.effort === 'medium' || r.effort === 'high' || r.effort === 'max'
+      ? r.effort
+      : base.effort
+  const responseStyle: AssistantResponseStyle =
+    r.responseStyle === 'balanced' || r.responseStyle === 'concise' || r.responseStyle === 'deep-scientific'
+      ? r.responseStyle
+      : base.responseStyle
+  const maxTokens =
+    typeof r.maxTokens === 'number' && Number.isInteger(r.maxTokens) && r.maxTokens >= 0 && r.maxTokens <= 1_000_000
+      ? r.maxTokens
+      : base.maxTokens
+  const maxToolSteps =
+    typeof r.maxToolSteps === 'number' && Number.isInteger(r.maxToolSteps) && r.maxToolSteps >= 1 && r.maxToolSteps <= 5
+      ? r.maxToolSteps
+      : base.maxToolSteps
+  const maxHistoryMessages =
+    typeof r.maxHistoryMessages === 'number' &&
+    Number.isInteger(r.maxHistoryMessages) &&
+    r.maxHistoryMessages >= 4 &&
+    r.maxHistoryMessages <= 40
+      ? r.maxHistoryMessages
+      : base.maxHistoryMessages
+  const disabledTools = Array.isArray(r.disabledTools)
+    ? [
+        ...new Set(
+          r.disabledTools
+            .filter((item): item is string => typeof item === 'string' && item.trim().length > 0 && item.trim().length <= 80)
+            .map((item) => item.trim())
+        )
+      ].slice(0, 50)
+    : undefined
+
+  return {
+    ...(model ? { model } : {}),
+    ...(modelPresets?.length ? { modelPresets } : {}),
+    toolPlannerMode,
+    ...(toolPlannerModel ? { toolPlannerModel } : {}),
+    effort,
+    think: typeof r.think === 'boolean' ? r.think : base.think,
+    maxTokens,
+    enableTools: typeof r.enableTools === 'boolean' ? r.enableTools : base.enableTools,
+    maxToolSteps,
+    ...(disabledTools?.length ? { disabledTools } : {}),
+    allowMcpTools: typeof r.allowMcpTools === 'boolean' ? r.allowMcpTools : base.allowMcpTools,
+    autoVerifyCitations: typeof r.autoVerifyCitations === 'boolean' ? r.autoVerifyCitations : base.autoVerifyCitations,
+    enableActionProposals:
+      typeof r.enableActionProposals === 'boolean' ? r.enableActionProposals : base.enableActionProposals,
+    maxHistoryMessages,
+    responseStyle,
+    customInstructions: typeof r.customInstructions === 'string' ? r.customInstructions.slice(0, 4_000) : base.customInstructions
   }
 }
 

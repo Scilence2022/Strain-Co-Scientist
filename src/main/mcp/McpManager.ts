@@ -306,6 +306,72 @@ export class McpManager {
     return batches.flat()
   }
 
+  /** Discover all registry + built-in MCP tools available to the global Research Assistant. Never throws on a single offline server. */
+  async toolsForAssistant(): Promise<AgentMcpTool[]> {
+    const sources: Array<{
+      serverId: string
+      serverName: string
+      connection: McpConnection
+      allowedTools?: string[]
+    }> = []
+
+    if (this.deepResearch.enabled) {
+      sources.push({ serverId: 'deepResearch', serverName: 'Deep Research', connection: this.deepResearch })
+    }
+    if (this.codexomics.enabled) {
+      sources.push({ serverId: 'codexomics', serverName: 'CodeXomics', connection: this.codexomics })
+    }
+    for (const { config, connection } of this.registry.values()) {
+      if (connection.enabled) {
+        sources.push({
+          serverId: config.id,
+          serverName: config.name,
+          connection,
+          allowedTools: config.allowedTools
+        })
+      }
+    }
+    if (!sources.length) return []
+
+    const batches = await Promise.all(
+      sources.map(async ({ serverId, serverName, connection, allowedTools }) => {
+        try {
+          const tools = await connection.discoveredTools()
+          return tools
+            .filter((tool) => !allowedTools?.length || allowedTools.includes(tool.name))
+            .map((tool): AgentMcpTool => ({
+              ...tool,
+              serverId,
+              serverName
+            }))
+        } catch {
+          return []
+        }
+      })
+    )
+    return batches.flat()
+  }
+
+  /** Invoke a built-in or registry MCP tool on behalf of the global Research Assistant. */
+  async callAssistantTool(serverId: string, toolName: string, args: Record<string, unknown>): Promise<string> {
+    if (serverId === 'deepResearch') {
+      if (!this.deepResearch.enabled) throw new Error('MCP server "Deep Research" is not enabled')
+      return this.deepResearch.callText(toolName, args)
+    }
+    if (serverId === 'codexomics') {
+      if (!this.codexomics.enabled) throw new Error('MCP server "CodeXomics" is not enabled')
+      return this.codexomics.callText(toolName, args)
+    }
+    const entry = this.registry.get(serverId)
+    if (!entry || !entry.connection.enabled) {
+      throw new Error(`MCP server "${serverId}" is not available`)
+    }
+    if (!this.isToolAllowed(entry.config, toolName)) {
+      throw new Error(`Tool "${toolName}" is not allowlisted on MCP server "${entry.config.name}"`)
+    }
+    return entry.connection.callText(toolName, args)
+  }
+
   /** Invoke a registry tool on behalf of `role`, strictly enforcing agent & tool allowlists. */
   async callAgentTool(
     role: AgentRole,
