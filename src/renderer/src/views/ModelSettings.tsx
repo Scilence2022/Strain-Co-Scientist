@@ -275,6 +275,34 @@ export function ModelDefaultsTab({ draft, patch, llmTest, onTest }: SettingsEdit
       </section>
 
       <section className="card pad-lg col gap-md">
+        <h2>{t('settings.chatModel.title')}</h2>
+        <p className="hint">{t('settings.chatModel.description')}</p>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={!llm.chatModel}
+            onChange={(event) => patch((settings) => {
+              if (event.target.checked) {
+                delete settings.llm.chatModel
+              } else {
+                settings.llm.chatModel = structuredClone(settings.llm.tiers.highTier)
+              }
+            })}
+          />
+          {t('settings.chatModel.useHighTier', { model: llm.tiers.highTier.model })}
+        </label>
+        {llm.chatModel && (
+          <ModelRefField
+            value={llm.chatModel}
+            selectable={selectable}
+            accounts={llm.providers}
+            tier="highTier"
+            onChange={(ref) => patch((settings) => { settings.llm.chatModel = ref })}
+          />
+        )}
+      </section>
+
+      <section className="card pad-lg col gap-md">
         <h2>{t('settings.requestDefaults')}</h2>
         <div className="model-tier-grid">
           <div className="field">

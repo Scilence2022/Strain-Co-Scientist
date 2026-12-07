@@ -50,6 +50,7 @@ import { verifyDesignWithFallback } from '../simulation/MetabolicVerifier'
 import { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
 import { KnowledgeRetrieval } from '../knowledge/KnowledgeRetrieval'
 import { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
+import { ChatService } from '../chat/ChatService'
 import { importProjectArchive, serializeProjectArchive } from '../memory/ProjectArchive'
 import { literatureResearch, type LiteratureResearchStatus } from '@shared/literature'
 
@@ -63,6 +64,7 @@ export class Engine {
   readonly fullText: LiteratureFullText
   readonly knowledge: KnowledgeEntries
   readonly knowledgeProposals: KnowledgeProposals
+  readonly chat: ChatService
   private knowledgeRetrieval: KnowledgeRetrieval
   private store: Store
   private mcp: McpManager
@@ -90,6 +92,27 @@ export class Engine {
     this.mcp = new McpManager(settings.mcp.deepResearch, settings.mcp.codexomics, settings.mcp.servers ?? [])
     this.llm = createLLMClient(settings)
     this.ctx = this.buildContext(settings)
+    this.chat = new ChatService({
+      store: this.store,
+      getLlm: () => this.llm,
+      getSettings: () => this.store.getSettings(),
+      emit: this.emit,
+      literature: this.literature,
+      fullText: this.fullText,
+      knowledge: this.knowledge,
+      knowledgeRetrieval: this.knowledgeRetrieval,
+      knowledgeProposals: this.knowledgeProposals,
+      mcp: this.mcp,
+      executors: {
+        refineGoal: (campaignId, addendum) => this.refineGoal(campaignId, addendum),
+        flagDesign: (designId, flagged) => this.flagDesign(designId, flagged),
+        submitExpertReview: (input) => this.submitExpertReview(input),
+        submitExpertDesign: (input) => this.submitExpertDesign(input),
+        recordExperimentalResult: (input) => this.recordExperimentalResult(input),
+        saveKnowledgeEntry: (campaignId, entry) => this.knowledge.save(campaignId, entry),
+        updateLabContext: (campaignId, context) => this.updateLabContext(campaignId, context)
+      }
+    })
     // Hydrate SQLite FTS5 index with shared knowledge entries asynchronously on startup.
     void this.knowledge.listShared()
       .then((shared) => { if (shared.length) this.store.syncKnowledgeIndex('shared', '__shared__', shared) })
@@ -824,6 +847,7 @@ export class Engine {
 
   async shutdown(): Promise<void> {
     this.closing = true
+    await this.chat.shutdown()
     for (const controller of this.planning.values()) controller.abort()
     const runs = [...this.running.entries()]
     for (const [id, run] of runs) {

@@ -52,6 +52,7 @@ import {
   type SecretCipher
 } from './SecretStore'
 import { SqliteStorage } from './SqliteStorage'
+import { CHAT_WORKSPACE_SCOPE, type ChatMessage } from '@shared/chat'
 import type { GlobalSearchHit } from '@shared/ipc'
 import type { KnowledgeEntry } from '@shared/knowledge'
 
@@ -120,8 +121,10 @@ function normalizeSnapshot(snap: CampaignSnapshot): CampaignSnapshot {
 export class Store {
   private root: string
   private campaignsDir: string
+  private chatDir: string
   private settingsPath: string
   private cache = new Map<string, CampaignSnapshot>()
+  private chatFallbackCache = new Map<string, ChatMessage[]>()
   private dirty = new Set<string>()
   private flushTimer: NodeJS.Timeout | null = null
   private settings: AppSettings = structuredClone(DEFAULT_SETTINGS)
@@ -133,6 +136,7 @@ export class Store {
     this.cipher = cipher
     this.root = rootOverride ?? join(app.getPath('userData'), 'data')
     this.campaignsDir = join(this.root, 'campaigns')
+    this.chatDir = join(this.root, 'chat')
     this.settingsPath = join(this.root, 'settings.json')
     mkdirSync(this.campaignsDir, { recursive: true })
     this.sqlite = SqliteStorage.open(this.root)
@@ -265,8 +269,10 @@ export class Store {
     const dir = join(this.campaignsDir, id)
     await this.enqueue(async () => {
       await fs.rm(dir, { recursive: true, force: true })
+      await fs.rm(join(this.chatDir, `${id}.json`), { force: true })
       this.sqlite?.deleteCampaign(id)
       this.cache.delete(id)
+      this.chatFallbackCache.delete(id)
       this.dirty.delete(id)
     })
   }
@@ -545,6 +551,71 @@ export class Store {
     return list[list.length - 1]
   }
 
+  // -- Chat persistence (SQLite primary, atomic JSON fallback) -------------
+
+  listChatMessages(scopeId: string, limit = 200): ChatMessage[] {
+    this.assertChatScopeId(scopeId)
+    if (this.sqlite) {
+      return this.sqlite.listChatMessages(scopeId, limit)
+    }
+    const existing = this.readChatFallback(scopeId)
+    const bounded = Math.max(1, Math.min(500, Math.floor(limit)))
+    return existing.slice(-bounded).map((m) => structuredClone(m))
+  }
+
+  async upsertChatMessage(message: ChatMessage): Promise<void> {
+    this.assertChatScopeId(message.scopeId)
+    const copy = structuredClone(message)
+    if (this.sqlite) {
+      this.sqlite.upsertChatMessage(copy)
+      return
+    }
+    await this.enqueue(async () => {
+      const list = [...this.readChatFallback(copy.scopeId)]
+      const idx = list.findIndex((m) => m.id === copy.id)
+      if (idx >= 0) list[idx] = copy
+      else list.push(copy)
+      const trimmed = list.slice(-500)
+      this.chatFallbackCache.set(copy.scopeId, trimmed)
+      await fs.mkdir(this.chatDir, { recursive: true, mode: 0o700 })
+      await this.atomicWrite(join(this.chatDir, `${copy.scopeId}.json`), trimmed)
+    })
+  }
+
+  async clearChatMessages(scopeId: string): Promise<void> {
+    this.assertChatScopeId(scopeId)
+    if (this.sqlite) {
+      this.sqlite.clearChatMessages(scopeId)
+      return
+    }
+    await this.enqueue(async () => {
+      this.chatFallbackCache.set(scopeId, [])
+      await fs.rm(join(this.chatDir, `${scopeId}.json`), { force: true })
+    })
+  }
+
+  private readChatFallback(scopeId: string): ChatMessage[] {
+    const cached = this.chatFallbackCache.get(scopeId)
+    if (cached) return cached
+    const file = join(this.chatDir, `${scopeId}.json`)
+    let parsed: ChatMessage[] = []
+    if (existsSync(file)) {
+      try {
+        const raw = JSON.parse(readFileSync(file, 'utf8'))
+        if (Array.isArray(raw)) parsed = raw as ChatMessage[]
+      } catch {
+        parsed = []
+      }
+    }
+    this.chatFallbackCache.set(scopeId, parsed)
+    return parsed
+  }
+
+  private assertChatScopeId(scopeId: string): void {
+    if (scopeId === CHAT_WORKSPACE_SCOPE) return
+    this.assertId(scopeId)
+  }
+
   // -- Persistence plumbing -------------------------------------------------
 
   private markDirty(campaignId: string): void {
@@ -691,12 +762,14 @@ function migrateLlm(base: AppSettings['llm'], raw: Record<string, any>): AppSett
   }
 
   const presets = modelPresetsSchema.safeParse(raw.modelPresets)
+  const chatModel = toOverrideRef(raw.chatModel, legacyProvider)
 
   return {
     provider: legacyProvider,
     providers,
     tiers,
     overrides,
+    ...(chatModel ? { chatModel } : {}),
     ...(presets.success ? { modelPresets: presets.data } : {}),
     temperature: raw.temperature ?? base.temperature,
     maxTokens: raw.maxTokens ?? base.maxTokens

@@ -4,13 +4,16 @@ import { useStore } from '../store/useStore'
 import { destinations } from '../navigation'
 import { ProjectPicker } from '../components/ProjectPicker'
 import { CampaignStatusPill } from '../components/ui'
-import { IconPause, IconPlay, IconStop } from '../components/Icons'
+import { IconChat, IconPause, IconPlay, IconStop } from '../components/Icons'
+import { useChatStore } from '../store/useChatStore'
 import { getProvider, getProviderProfile } from '@shared/providers'
 import { shouldReviewLiterature } from '@shared/literature'
 
 export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): JSX.Element {
   const { t } = useI18n()
   const { selectedId, view, snapshot, settings, setView } = useStore()
+  const chatOpen = useChatStore((s) => s.open)
+  const toggleChat = useChatStore((s) => s.toggleOpen)
   const [busy, setBusy] = useState(false)
   const control = async (action: () => Promise<void> | null | undefined) => {
     if (busy) return
@@ -126,6 +129,16 @@ export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): J
         title={t('topBar.configureModelsAndEvidenceSources')}
       >
         {hasApiKey ? t('topBar.researchConfigured') : t('providers.setupNeeded')}
+      </button>
+
+      <button
+        type="button"
+        className={`btn btn-sm ${chatOpen ? 'btn-primary' : ''}`}
+        aria-pressed={chatOpen}
+        onClick={toggleChat}
+        title={`${t('chat.toggle')} (${navigator.userAgent.includes('Mac') ? '⌘J' : 'Ctrl+J'})`}
+      >
+        <IconChat size={14} /> {t('chat.title')}
       </button>
     </header>
   )

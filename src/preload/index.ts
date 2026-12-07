@@ -74,6 +74,15 @@ const api: PreloadBridge = {
     ipcRenderer.invoke('removeStrainInstance', campaignId, strainId),
   reopenCampaign: (id) => ipcRenderer.invoke('reopenCampaign', id),
 
+  listChatMessages: (scopeId) => ipcRenderer.invoke('listChatMessages', scopeId),
+  sendChatMessage: (input) => ipcRenderer.invoke('sendChatMessage', input),
+  cancelChatStream: (scopeId) => ipcRenderer.invoke('cancelChatStream', scopeId),
+  clearChatMessages: (scopeId) => ipcRenderer.invoke('clearChatMessages', scopeId),
+  executeChatAction: (scopeId, messageId, proposalId) =>
+    ipcRenderer.invoke('executeChatAction', scopeId, messageId, proposalId),
+  dismissChatAction: (scopeId, messageId, proposalId) =>
+    ipcRenderer.invoke('dismissChatAction', scopeId, messageId, proposalId),
+
   onEngineEvent: (handler: (event: EngineEvent) => void) => {
     const listener = (_e: unknown, event: EngineEvent): void => handler(event)
     ipcRenderer.on(ENGINE_EVENT_CHANNEL, listener)

@@ -16,11 +16,19 @@ import {
 import { Empty, EvidenceBadge, CampaignStatusPill } from '../components/ui'
 import { ExportButton } from '../components/ExportButton'
 import { KnowledgeCoverage } from './KnowledgeCoverage'
+import { useAiContext } from '../hooks/useAiContext'
 
 export function Workbench(): JSX.Element {
   const { t, locale, number } = useI18n()
   const { snapshot, settings, setView, openDesign, openExperiments } = useStore()
   const [editingReference, setEditingReference] = useState(false)
+  useAiContext(
+    snapshot
+      ? {
+          summary: `${snapshot.campaign.title} (${snapshot.designs.length} designs, ${snapshot.results.length} results)`
+        }
+      : { summary: 'Workspace welcome' }
+  )
   if (!snapshot)
     return (
       <div className="page workbench col gap-lg">

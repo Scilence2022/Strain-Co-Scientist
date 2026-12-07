@@ -65,7 +65,11 @@ function extractUsage(raw: any): LLMUsage {
   }
 }
 
-async function readSseCompletion(res: Response, model: string): Promise<LLMResponse> {
+async function readSseCompletion(
+  res: Response,
+  model: string,
+  onDelta?: (delta: string) => void
+): Promise<LLMResponse> {
   if (!res.body) throw new Error('LLM returned an empty event stream')
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
@@ -87,7 +91,10 @@ async function readSseCompletion(res: Response, model: string): Promise<LLMRespo
     }
     const choice = chunk?.choices?.[0]
     const piece = choice?.delta?.content ?? choice?.message?.content
-    if (typeof piece === 'string') text += piece
+    if (typeof piece === 'string' && piece.length > 0) {
+      text += piece
+      onDelta?.(piece)
+    }
     if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
       stopReason = choice.finish_reason
     }
@@ -153,7 +160,10 @@ export class OpenAICompatibleClient implements LLMClient {
     // Adaptive output budget: clamp to the model's real max-output ceiling
     // (e.g. DeepSeek V4 emits up to 384K tokens, far above Claude's 128K).
     const maxTokens = resolveMaxOutputTokens(model, req.maxTokens ?? this.cfg.maxTokensFallback)
-    const wantsStream = req.stream ?? maxTokens >= 8_000
+    const wantsStream = req.stream ?? (Boolean(req.onDelta) || maxTokens >= 8_000)
+    const turns = req.messages?.length
+      ? req.messages.filter((m) => m.content.trim().length > 0)
+      : [{ role: 'user' as const, content: req.prompt }]
     const body = {
       model,
       ...providerRequestExtras(this.cfg.provider, model),
@@ -162,7 +172,7 @@ export class OpenAICompatibleClient implements LLMClient {
       ...(wantsStream ? { stream: true, stream_options: { include_usage: true } } : {}),
       messages: [
         { role: 'system', content: req.system },
-        { role: 'user', content: req.prompt }
+        ...(turns.length ? turns : [{ role: 'user' as const, content: req.prompt }])
       ]
     }
     const headers: Record<string, string> = {
@@ -219,7 +229,7 @@ export class OpenAICompatibleClient implements LLMClient {
 
         const contentType = res.headers.get('content-type')?.toLowerCase() ?? ''
         if (contentType.includes('text/event-stream')) {
-          return await readSseCompletion(res, model)
+          return await readSseCompletion(res, model, req.onDelta)
         }
 
         const json: any = await res.json()
@@ -227,6 +237,7 @@ export class OpenAICompatibleClient implements LLMClient {
         if (typeof text !== 'string' || !text.trim()) {
           throw new Error('LLM returned no text content')
         }
+        req.onDelta?.(text)
         return {
           text,
           model,

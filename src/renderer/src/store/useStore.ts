@@ -9,6 +9,7 @@ import type { PlanningStage } from '@shared/engineering'
 import type { EngineEvent, PreloadBridge } from '@shared/ipc'
 import type { MetabolicReference } from '@shared/metabolicReference'
 import type { KnowledgeKind } from '../knowledgeSearch'
+import { useChatStore } from './useChatStore'
 
 export type ViewKey =
   | 'dashboard'
@@ -260,6 +261,15 @@ export function createAppStore(bridge: () => PreloadBridge) {
           starting.push(event)
           return
         }
+        if (
+          event.kind === 'chat-message-upsert' ||
+          event.kind === 'chat-delta' ||
+          event.kind === 'chat-status' ||
+          event.kind === 'chat-cleared'
+        ) {
+          useChatStore.getState().applyChatEvent(event)
+          return
+        }
         if (pending?.id === event.campaignId) pending.events.push(event)
         set((state) => {
           let campaigns = state.campaigns
@@ -316,5 +326,10 @@ function patchSnapshot(snap: CampaignSnapshot, event: EngineEvent): CampaignSnap
       calibration: [...(snap.calibration ?? []).filter((c) => c.at !== event.calibration.at || c.cycle !== event.calibration.cycle), event.calibration]
     }
     case 'usage-updated': return { ...snap, usage: event.usage }
+    case 'chat-message-upsert':
+    case 'chat-delta':
+    case 'chat-status':
+    case 'chat-cleared':
+      return snap
   }
 }

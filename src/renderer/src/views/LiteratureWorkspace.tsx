@@ -8,6 +8,7 @@ import { useI18n } from '../i18n'
 import { useStore } from '../store/useStore'
 import { Drawer } from '../components/Drawer'
 import { CitationReview } from './CitationReview'
+import { useAiContext } from '../hooks/useAiContext'
 
 export function LiteratureWorkspace({ active }: { active: boolean }): JSX.Element {
   const { t } = useI18n()
@@ -16,6 +17,14 @@ export function LiteratureWorkspace({ active }: { active: boolean }): JSX.Elemen
   const sourceRecordId = useStore((state) => active ? state.sourceRecordId : null)
   const [checking, setChecking] = useState(false)
   useEffect(() => { if (!active) setChecking(false) }, [active])
+  useAiContext(
+    {
+      subView: checking ? 'citation-review' : 'library',
+      ...(sourceRecordId ? { selectedLiteratureId: sourceRecordId } : {}),
+      summary: checking ? 'Citation review' : project ? `Literature for ${project.title}` : 'Literature workspace'
+    },
+    active
+  )
   return (
     <>
       <div className="page literature-nav row gap-sm wrap" role="group" aria-label={t('literature.title')}>

@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import type { CampaignSnapshot } from '@shared/domain'
+import type { ChatMessage } from '@shared/chat'
 import type { GlobalSearchHit } from '@shared/ipc'
 import type { KnowledgeEntry, KnowledgeEntryTier } from '@shared/knowledge'
 
@@ -106,6 +107,17 @@ export class SqliteStorage {
         body,
         tokenize = 'unicode61'
       );
+
+      CREATE TABLE IF NOT EXISTS chat_messages (
+        id TEXT PRIMARY KEY,
+        scope_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        message_json TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_chat_messages_scope_created
+        ON chat_messages(scope_id, created_at);
     `)
   }
 
@@ -201,6 +213,7 @@ export class SqliteStorage {
       this.db.prepare('DELETE FROM campaigns WHERE id = ?').run(id)
       this.db.prepare('DELETE FROM knowledge_entries WHERE campaign_id = ?').run(id)
       this.db.prepare('DELETE FROM search_fts WHERE campaign_id = ?').run(id)
+      this.db.prepare('DELETE FROM chat_messages WHERE scope_id = ?').run(id)
     })
   }
 
@@ -298,6 +311,44 @@ export class SqliteStorage {
       snippet: String(row.snippet || row.title).slice(0, 260),
       score: Math.round(Math.abs(Number(row.rank) || 0) * 1000) / 1000
     }))
+  }
+
+  listChatMessages(scopeId: string, limit = 200): ChatMessage[] {
+    if (this.closed) return []
+    const bounded = Math.max(1, Math.min(500, Math.floor(limit)))
+    const rows = this.db.prepare(`
+      SELECT message_json FROM chat_messages
+      WHERE scope_id = ?
+      ORDER BY created_at DESC, rowid DESC
+      LIMIT ?
+    `).all(scopeId, bounded)
+    const messages: ChatMessage[] = []
+    for (let i = rows.length - 1; i >= 0; i--) {
+      try {
+        messages.push(JSON.parse(String(rows[i].message_json)) as ChatMessage)
+      } catch {
+        // Skip damaged rows rather than breaking chat history load.
+      }
+    }
+    return messages
+  }
+
+  upsertChatMessage(message: ChatMessage): void {
+    if (this.closed) return
+    this.db.prepare(`
+      INSERT INTO chat_messages (id, scope_id, role, created_at, message_json)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        scope_id = excluded.scope_id,
+        role = excluded.role,
+        created_at = excluded.created_at,
+        message_json = excluded.message_json
+    `).run(message.id, message.scopeId, message.role, message.createdAt, JSON.stringify(message))
+  }
+
+  clearChatMessages(scopeId: string): void {
+    if (this.closed) return
+    this.db.prepare('DELETE FROM chat_messages WHERE scope_id = ?').run(scopeId)
   }
 
   private runTransaction(fn: () => void): void {

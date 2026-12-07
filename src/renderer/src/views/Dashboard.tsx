@@ -5,10 +5,16 @@ import { EloChart, ChartLegend, StackBar, BiasTrend } from '../components/Charts
 import { Empty } from '../components/ui'
 import { IconBeaker } from '../components/Icons'
 import { AGENT_LABELS, type AgentRole, type SystemStatistics } from '@shared/domain'
+import { useAiContext } from '../hooks/useAiContext'
 
 export function Dashboard(): JSX.Element {
   const { t, time, number } = useI18n()
   const { snapshot, setView } = useStore()
+  const runningCount = snapshot ? snapshot.tasks.filter((task) => task.state === 'running').length : 0
+  const lastCycle = snapshot?.statistics.at(-1)?.cycle ?? 0
+  useAiContext({
+    summary: snapshot ? `Monitor (cycle ${lastCycle}, ${runningCount} running)` : 'Research monitor'
+  })
 
   if (!snapshot) {
     return (

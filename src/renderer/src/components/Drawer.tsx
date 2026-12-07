@@ -33,6 +33,9 @@ export function Drawer({
       ].filter((el) => el.getClientRects().length)
     ;(focusable()[0] ?? panel).focus()
     const onKey = (e: KeyboardEvent) => {
+      if ((document.activeElement as HTMLElement | null)?.closest('.chat-panel')) {
+        return
+      }
       if (e.key === 'Escape') {
         e.preventDefault()
         closeRef.current()

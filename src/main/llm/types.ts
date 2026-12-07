@@ -1,11 +1,20 @@
-import type { AgentRole, LLMProvider } from '@shared/domain'
+import type { AgentRole, LLMProvider, ModelRef } from '@shared/domain'
 
 export type Effort = 'low' | 'medium' | 'high' | 'max'
+
+export interface ChatTurnMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
 
 export interface ModelRequest {
   system: string
   /** The user turn. */
   prompt: string
+  /** Optional multi-turn conversation history (overrides `prompt` when non-empty). */
+  messages?: ChatTurnMessage[]
+  /** Optional streaming text delta callback. */
+  onDelta?: (delta: string) => void
   /**
    * Resolved model id to call. Set by the router from the agent's tier/override
    * ModelRef; a client falls back to its config default if absent.
@@ -73,6 +82,8 @@ export interface LLMResponse {
 /** Provider-agnostic client used by all agents. */
 export interface LLMClient {
   complete(req: LLMRequest): Promise<LLMResponse>
+  /** Optional direct ModelRef call (implemented by LlmRouter). */
+  completeWithModel?(ref: ModelRef, req: Omit<ModelRequest, 'model'>): Promise<LLMResponse>
   /**
    * A cheap health/connectivity check. The router resolves the model itself, so
    * `model` is optional at the interface boundary; concrete clients require one.

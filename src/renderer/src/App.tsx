@@ -1,6 +1,8 @@
 import { useI18n } from './i18n'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { useStore, type ViewKey } from './store/useStore'
+import { useChatStore, CHAT_PANEL_MIN, CHAT_PANEL_MAX, clampChatWidth } from './store/useChatStore'
+import { AiChatPanel } from './components/AiChatPanel'
 import { Sidebar } from './views/Sidebar'
 import { TopBar } from './views/TopBar'
 import { Dashboard } from './views/Dashboard'
@@ -39,13 +41,25 @@ export default function App(): JSX.Element {
     selectedDesignId,
     openDesign
   } = useStore()
+  const {
+    open: chatOpen,
+    width: chatWidth,
+    toggleOpen: toggleChat,
+    setWidth: saveChatWidth,
+    unlockContext
+  } = useChatStore()
   const [expandedWidth, setExpandedWidth] = useState(() => {
     const saved = Number(localStorage.getItem(SIDEBAR_KEY))
     return saved >= SIDEBAR_MIN && saved <= SIDEBAR_MAX ? saved : 216
   })
   const [compact, setCompact] = useState(() => localStorage.getItem('sidebar-compact') === 'true')
   const [resizing, setResizing] = useState(false)
+  const [liveChatWidth, setLiveChatWidth] = useState(chatWidth)
+  useEffect(() => {
+    setLiveChatWidth(chatWidth)
+  }, [chatWidth])
   const sidebarW = compact ? 80 : expandedWidth
+  const chatW = chatOpen ? liveChatWidth : 0
   const fitWidth = (width: number) => Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, width))
   const saveWidth = (width: number) => {
     const next = fitWidth(width)
@@ -56,6 +70,22 @@ export default function App(): JSX.Element {
     localStorage.setItem('sidebar-compact', String(!compact))
     setCompact(!compact)
   }
+
+  useEffect(() => {
+    unlockContext()
+  }, [selectedId, unlockContext])
+
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      const mod = navigatorPlatform() === 'darwin' ? event.metaKey : event.ctrlKey
+      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'j') {
+        event.preventDefault()
+        toggleChat()
+      }
+    }
+    window.addEventListener('keydown', onShortcut)
+    return () => window.removeEventListener('keydown', onShortcut)
+  }, [toggleChat])
 
   useEffect(() => {
     void init()
@@ -98,8 +128,14 @@ export default function App(): JSX.Element {
 
   const selected = snapshot?.designs.find((d) => d.id === selectedDesignId)
 
+  const appStyle = {
+    gridTemplateColumns: chatOpen ? `${sidebarW}px minmax(0, 1fr) ${chatW}px` : `${sidebarW}px minmax(0, 1fr)`,
+    gridTemplateAreas: chatOpen ? "'sidebar topbar topbar' 'sidebar main chat'" : "'sidebar topbar' 'sidebar main'",
+    '--chat-w': `${chatW}px`
+  } as CSSProperties
+
   return (
-    <div className={`app${resizing ? ' is-resizing' : ''}`} style={{ gridTemplateColumns: `${sidebarW}px minmax(0, 1fr)` }}>
+    <div className={`app${resizing ? ' is-resizing' : ''}`} style={appStyle}>
       <Sidebar compact={compact} onToggle={toggleSidebar} />
       <TopBar showProjectPicker={compact} />
       <main className="main">
@@ -117,6 +153,51 @@ export default function App(): JSX.Element {
           <div key={selectedId}>{renderView(view)}</div>
         ))}
       </main>
+      {chatOpen && <AiChatPanel />}
+      {chatOpen && (
+        <div
+          className="splitter splitter-chat"
+          style={{ right: chatW }}
+          role="separator"
+          tabIndex={0}
+          aria-orientation="vertical"
+          aria-label={t('chat.resizePanel')}
+          aria-valuemin={CHAT_PANEL_MIN}
+          aria-valuemax={CHAT_PANEL_MAX}
+          aria-valuenow={liveChatWidth}
+          onPointerDown={(event) => {
+            if (event.button !== 0 || !event.isPrimary) return
+            event.currentTarget.setPointerCapture(event.pointerId)
+            setResizing(true)
+          }}
+          onPointerMove={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              setLiveChatWidth(clampChatWidth(window.innerWidth - event.clientX))
+            }
+          }}
+          onPointerUp={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              const next = clampChatWidth(window.innerWidth - event.clientX)
+              setLiveChatWidth(next)
+              saveChatWidth(next)
+            }
+          }}
+          onLostPointerCapture={() => setResizing(false)}
+          onKeyDown={(event) => {
+            const widths: Record<string, number> = {
+              ArrowLeft: liveChatWidth + 16,
+              ArrowRight: liveChatWidth - 16,
+              Home: CHAT_PANEL_MIN,
+              End: CHAT_PANEL_MAX
+            }
+            if (!Object.hasOwn(widths, event.key)) return
+            event.preventDefault()
+            const next = clampChatWidth(widths[event.key])
+            setLiveChatWidth(next)
+            saveChatWidth(next)
+          }}
+        />
+      )}
       {selected && !loadingSnapshot && (
         <DesignDrawer key={selected.id} design={selected} onClose={() => openDesign(null)} />
       )}

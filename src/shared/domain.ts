@@ -938,6 +938,8 @@ export interface AppSettings {
     providers: Partial<Record<LLMProvider, ProviderAccountConfig>>
     tiers: ModelTierConfig
     overrides: AgentModelOverrides
+    /** Optional dedicated model for the context-aware AI research chat assistant (defaults to highTier). */
+    chatModel?: ModelRef
     /** Saved provider/model pairs. Only overrides and tier defaults drive routing. */
     modelPresets?: Partial<Record<AgentRole, ModelRef[]>>
     /** Temperature for generation/evolution (exploration). */

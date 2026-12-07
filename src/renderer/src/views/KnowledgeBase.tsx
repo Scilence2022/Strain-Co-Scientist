@@ -9,6 +9,7 @@ import {
 } from '../knowledgeSearch'
 import { useStore } from '../store/useStore'
 import { EntryStatusBadge, KnowledgeEntriesView } from './KnowledgeEntries'
+import { useAiContext } from '../hooks/useAiContext'
 
 const PAGE_SIZE = 25
 
@@ -17,7 +18,13 @@ export function KnowledgeBase(): JSX.Element {
   const { snapshot, setView } = useStore()
   const tab = useStore((state) => state.knowledgeTab)
   const selectTab = useStore((state) => state.selectKnowledgeTab)
+  const sourceRecordId = useStore((state) => state.sourceRecordId)
   const [proposals, setProposals] = useState<KnowledgeProposal[]>([])
+  useAiContext({
+    subView: tab,
+    ...(tab === 'entries' && sourceRecordId ? { selectedKnowledgeEntryId: sourceRecordId } : {}),
+    summary: `Knowledge base (${tab}, ${proposals.length} pending proposals)`
+  })
 
   useEffect(() => {
     if (!snapshot) return

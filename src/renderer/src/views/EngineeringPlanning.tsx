@@ -15,11 +15,27 @@ import { Empty } from '../components/ui'
 import { HostExplorer } from './HostExplorer'
 import { MetabolicReference } from './MetabolicReference'
 import { PathwayExplorer } from './PathwayExplorer'
+import { useAiContext } from '../hooks/useAiContext'
 
 export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.Element {
   const { t } = useI18n()
   const { snapshot, setView, suggestOptions, planningSuggestions, workspaceTasks, runWorkspaceTask } = useStore()
   const campaign = snapshot?.campaign
+  const currentHostOpt = campaign ? selectedHost(campaign) : undefined
+  const currentPathwayOpt = campaign ? selectedPathway(campaign) : undefined
+  useAiContext(
+    campaign
+      ? {
+          subView: stage,
+          ...(currentHostOpt ? { selectedHostOptionId: currentHostOpt.id } : {}),
+          ...(currentPathwayOpt ? { selectedPathwayId: currentPathwayOpt.id } : {}),
+          summary:
+            stage === 'hosts'
+              ? `Host selection (${formatHost(effectiveHost(campaign))})`
+              : `Pathways (${currentPathwayOpt?.title ?? 'none selected'})`
+        }
+      : { subView: stage, summary: `Engineering planning (${stage})` }
+  )
   if (!campaign) return (
     <div className="page col gap-lg">
       {stage === 'pathways' && <MetabolicReference />}

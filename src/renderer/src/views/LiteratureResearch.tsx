@@ -6,12 +6,22 @@ import { useI18n } from '../i18n'
 import { hostLabel } from '../i18n/display'
 import { useStore } from '../store/useStore'
 import { ProjectLiterature } from './LiteratureWorkspace'
+import { useAiContext } from '../hooks/useAiContext'
 
 export function LiteratureResearch(): JSX.Element {
   const { t } = useI18n()
   const project = useStore((state) => state.snapshot?.campaign)
   const setView = useStore((state) => state.setView)
   const research = project && literatureResearch(project)
+  useAiContext(
+    research && 'pathway' in research
+      ? {
+          selectedPathwayId: research.pathway.id,
+          subView: research.status,
+          summary: `Literature research for ${research.pathway.title} (${research.status})`
+        }
+      : { subView: research?.status ?? 'none', summary: 'Literature research' }
+  )
 
   return (
     <div className="page col gap-lg literature-page">
