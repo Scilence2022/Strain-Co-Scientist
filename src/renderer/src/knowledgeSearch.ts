@@ -104,14 +104,16 @@ export function knowledgeRecords(
 
   for (const meta of metaReviews) {
     if (meta.campaignId !== campaign.id) continue
-    const { summary, areas } = meta.overview
-    if (!(summary.trim() || areas.length || meta.critiquePatterns.length)) continue
+    const { summary, areas, openGaps } = meta.overview
+    if (!(summary.trim() || areas.length || meta.critiquePatterns.length || openGaps?.length)) continue
     records.push({
       kind: 'roadmap', sourceId: meta.id, title: t('knowledge.roadmapCycle', { cycle: meta.cycle }),
-      date: meta.createdAt, details: areas.map(({ title }) => title).join(' · '),
+      date: meta.createdAt, details: areas.map(({ phaseLabel, title }) => phaseLabel ? `${phaseLabel}: ${title}` : title).join(' · '),
       text: lines([
-        summary, ...meta.critiquePatterns,
-        ...areas.flatMap(({ justification, exampleExperiments }) => [justification, ...exampleExperiments]),
+        summary, ...(openGaps ?? []), ...meta.critiquePatterns,
+        ...areas.flatMap(({ phaseLabel, justification, dependsOn, decisionRule, readouts, exampleExperiments }) => [
+          phaseLabel, justification, ...(dependsOn ?? []), decisionRule, ...(readouts ?? []), ...exampleExperiments
+        ]),
         ...meta.suggestedExperts.flatMap(({ name, expertise, rationale }) => [name, expertise, rationale])
       ])
     })

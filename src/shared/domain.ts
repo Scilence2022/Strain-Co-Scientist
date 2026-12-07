@@ -681,9 +681,21 @@ export const EVOLUTION_STRATEGY_LABELS: Record<EvolutionStrategy, string> = {
 // Meta-review agent
 // ---------------------------------------------------------------------------
 
+export type RoadmapStageKind = 'baseline' | 'sequential' | 'parallel' | 'contingency'
+
 export interface ResearchOverviewArea {
+  /** Short stage identifier, e.g. "Phase 0", "Phase 1", "Contingency". */
+  phaseLabel?: string
+  /** Execution role in the DBTL roadmap. */
+  stageKind?: RoadmapStageKind
   title: string
   justification: string
+  /** Prerequisite phases or conditions before entering this stage. */
+  dependsOn?: string[]
+  /** Explicit Go / No-Go gate criterion tied to quantitative readouts. */
+  decisionRule?: string
+  /** Key phenotypic or analytical readouts for this stage. */
+  readouts?: string[]
   exampleExperiments: string[]
   relatedDesignIds: string[]
 }
@@ -708,6 +720,8 @@ export interface MetaReview {
   overview: {
     summary: string
     areas: ResearchOverviewArea[]
+    /** Missing baselines, unverified assumptions, or assay/condition gaps. */
+    openGaps?: string[]
   }
   suggestedExperts: SuggestedExpert[]
 }

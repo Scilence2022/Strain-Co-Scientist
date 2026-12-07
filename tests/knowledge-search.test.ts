@@ -79,7 +79,20 @@ describe('project knowledge search', () => {
       author: 'Team', status: 'recorded'
     }]
     snap.metaReviews = [roadmap('cycle', snap.campaign.id, {
-      critiquePatterns: ['Side products accumulate'], overview: { summary: 'Flux control was overlooked', areas: [] }
+      critiquePatterns: ['Side products accumulate'],
+      overview: {
+        summary: 'Flux control was overlooked',
+        openGaps: ['Missing glucose uptake rate baseline'],
+        areas: [{
+          phaseLabel: 'Phase 1',
+          title: 'Derepress trp operon',
+          justification: 'Remove transcriptional repression',
+          decisionRule: 'Proceed if anthranilate accumulation < 10%',
+          readouts: ['anthranilate'],
+          exampleExperiments: [],
+          relatedDesignIds: []
+        }]
+      }
     })]
     const search = createKnowledgeSearch(knowledgeRecords(snap, [], [], createI18n('en').t))
 
@@ -113,6 +126,8 @@ describe('project knowledge search', () => {
       { text: 'M9 ', match: false }, { text: 'minimal', match: true }, { text: ' medium', match: false }
     ])
     expect(flat(search('accumulate', 'roadmap')[0].excerpt!)).toBe('Side products accumulate')
+    expect(search('glucose uptake rate', 'roadmap')[0].sourceId).toBe('cycle')
+    expect(search('anthranilate accumulation', 'roadmap')[0].sourceId).toBe('cycle')
     expect(search('Cofactor recycling', 'design')[0].excerpt).toBeUndefined()
   })
 

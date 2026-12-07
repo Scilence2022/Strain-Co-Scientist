@@ -4,13 +4,18 @@ import type {
   Campaign,
   MetaReview,
   ResearchOverviewArea,
-  StrainDesign
+  Review,
+  StrainDesign,
+  UiLocale
 } from '@shared/domain'
 import { compareDesigns } from '@shared/domain'
+import { normalizeStageKind } from '@shared/roadmap'
+import { lineageSummaryForPrompts } from '@shared/strainLineage'
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
-import { metaReviewPrompt, resultsToText, SYSTEM_PREAMBLE } from '../prompts'
+import { knowledgeQueries, metaReviewPrompt, resultsToText, SYSTEM_PREAMBLE } from '../prompts'
 import { calibrationNote, computeCalibration } from '../learn/Calibration'
+import { groundingMeta, type Grounding } from './util'
 
 /** True when a meta-review carries no usable research overview (parse/content failure). */
 export function isEmptyOverview(meta: MetaReview): boolean {
@@ -36,6 +41,29 @@ function titleMatches(designTitle: string, candidate: string): boolean {
   return shared.length >= 2
 }
 
+function stringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return raw.map((item) => String(item ?? '').trim()).filter(Boolean)
+}
+
+function buildRejectedSummary(designs: StrainDesign[], reviews: Review[]): string | undefined {
+  const rejected = designs.filter((d) => d.status === 'rejected').slice(-5)
+  if (!rejected.length) return undefined
+  const rejectReasonByDesign = new Map<string, string>()
+  for (const r of reviews) {
+    if (r.verdict === 'reject' && r.narrative.trim()) {
+      rejectReasonByDesign.set(r.designId, r.narrative.trim())
+    }
+  }
+  return rejected
+    .map((d) => {
+      const reason = rejectReasonByDesign.get(d.id)
+      const snippet = reason ? reason.slice(0, 180) + (reason.length > 180 ? '…' : '') : d.summary.slice(0, 140)
+      return `- ${d.title}: ${snippet}`
+    })
+    .join('\n')
+}
+
 /**
  * Meta-review agent. Synthesises recurring critique patterns into feedback
  * appended to other agents' prompts (improvement without backprop), and at the
@@ -44,33 +72,61 @@ function titleMatches(designTitle: string, candidate: string): boolean {
 export class MetaReviewAgent {
   constructor(private ctx: EngineContext) {}
 
-  /** Build a meta-review from the campaign state without persisting it. */
-  async generate(campaign: Campaign, cycle: number): Promise<MetaReview> {
+  private async generateInternal(
+    campaign: Campaign,
+    cycle: number
+  ): Promise<{ meta: MetaReview; knowledge?: Grounding }> {
     const snapshot = this.ctx.store.getSnapshot(campaign.id)
     const designs = (snapshot?.designs ?? []).filter((d) => inEngineeringScope(campaign, d))
     const ids = new Set(designs.map((d) => d.id))
     const top = designs.filter((d) => d.status !== 'rejected').sort(compareDesigns).slice(0, 8)
-    const reviewExcerpts = (snapshot?.reviews ?? [])
-      .filter((r) => ids.has(r.designId))
-      .slice(-30)
+    const scopedReviews = (snapshot?.reviews ?? []).filter((r) => ids.has(r.designId))
+    const reviewExcerpts = scopedReviews
+      .slice(-25)
       .map((r) => `[${r.type}/${r.verdict}] ${r.narrative}`)
     const matchPatterns = (snapshot?.matches ?? [])
-      .filter((m) => ids.has(m.designAId) && ids.has(m.designBId)).slice(-30).map((m) => m.rationale)
+      .filter((m) => ids.has(m.designAId) && ids.has(m.designBId))
+      .slice(-25)
+      .map((m) => m.rationale)
     const results = (snapshot?.results ?? []).filter((r) => r.status === 'recorded' && ids.has(r.designId))
     const resultsSummary = resultsToText(results.slice(-20), designs)
     const calNote = calibrationNote(computeCalibration(campaign.id, cycle, Date.now(), designs, results) ?? undefined)
-    return this.llm(campaign, cycle, top, reviewExcerpts, matchPatterns, calNote, resultsSummary)
+
+    const targetNames = [...new Set(
+      top.flatMap((d) => d.interventions.flatMap((iv) => iv.targets.map((t) => t.trim()))).filter(Boolean)
+    )].slice(0, 8)
+    const knowledge = await this.ctx.knowledgeContext(
+      campaign.id,
+      knowledgeQueries(campaign, targetNames, top.map((d) => d.title))
+    )
+    const lineageSummary = lineageSummaryForPrompts(snapshot?.strains ?? [], results)
+    const rejectedSummary = buildRejectedSummary(designs, scopedReviews)
+
+    const meta = await this.llm(campaign, cycle, top, reviewExcerpts, matchPatterns, calNote, resultsSummary, {
+      knowledge: knowledge?.text,
+      lineageSummary: lineageSummary || undefined,
+      rejectedSummary,
+      locale: this.ctx.settings?.ui?.locale
+    })
+    return { meta, knowledge }
+  }
+
+  /** Build a meta-review from the campaign state without persisting it. */
+  async generate(campaign: Campaign, cycle: number): Promise<MetaReview> {
+    const { meta } = await this.generateInternal(campaign, cycle)
+    return meta
   }
 
   async synthesize(campaign: Campaign, cycle: number): Promise<MetaReview> {
-    const meta = await this.generate(campaign, cycle)
+    const { meta, knowledge } = await this.generateInternal(campaign, cycle)
     if (isEmptyOverview(meta)) throw new Error('Meta-review returned no usable research overview')
     this.ctx.addMetaReview(meta)
     this.ctx.log(
       campaign.id,
       'meta-review',
       'success',
-      `Synthesised meta-review: ${meta.critiquePatterns.length} patterns, ${meta.overview.areas.length} roadmap areas`
+      `Synthesised meta-review: ${meta.critiquePatterns.length} patterns, ${meta.overview.areas.length} roadmap areas`,
+      groundingMeta(knowledge)
     )
     return meta
   }
@@ -99,14 +155,25 @@ export class MetaReviewAgent {
         if (titleCandidates.some((t) => titleMatches(d.title, t))) ids.add(d.id)
       }
     }
-    return {
+
+    const phaseLabel = typeof area.phaseLabel === 'string' && area.phaseLabel.trim() ? area.phaseLabel.trim() : undefined
+    const stageKind = normalizeStageKind(area.stageKind)
+    const dependsOn = stringList(area.dependsOn)
+    const decisionRule = typeof area.decisionRule === 'string' && area.decisionRule.trim() ? area.decisionRule.trim() : undefined
+    const readouts = stringList(area.readouts)
+
+    const resolved: ResearchOverviewArea = {
       title: String(area.title ?? 'Engineering area'),
       justification: String(area.justification ?? ''),
-      exampleExperiments: Array.isArray(area.exampleExperiments)
-        ? area.exampleExperiments.map(String)
-        : [],
+      exampleExperiments: stringList(area.exampleExperiments),
       relatedDesignIds: [...ids]
     }
+    if (phaseLabel) resolved.phaseLabel = phaseLabel
+    if (stageKind) resolved.stageKind = stageKind
+    if (dependsOn.length) resolved.dependsOn = dependsOn
+    if (decisionRule) resolved.decisionRule = decisionRule
+    if (readouts.length) resolved.readouts = readouts
+    return resolved
   }
 
   private async llm(
@@ -116,12 +183,18 @@ export class MetaReviewAgent {
     reviewExcerpts: string[],
     matchPatterns: string[],
     calNote: string,
-    resultsSummary: string
+    resultsSummary: string,
+    extra: {
+      knowledge?: string
+      lineageSummary?: string
+      rejectedSummary?: string
+      locale?: UiLocale
+    }
   ): Promise<MetaReview> {
     const res = await this.ctx.llm.complete({
       agent: 'meta-review',
       system: SYSTEM_PREAMBLE,
-      prompt: metaReviewPrompt(campaign, top, reviewExcerpts, matchPatterns, calNote, resultsSummary),
+      prompt: metaReviewPrompt(campaign, top, reviewExcerpts, matchPatterns, calNote, resultsSummary, extra),
       effort: 'high',
       think: true,
       // The overview is a large structured object; with adaptive thinking the
@@ -146,21 +219,21 @@ export class MetaReviewAgent {
     for (const k of ['generation', 'reflection', 'evolution', 'ranking'] as AgentRole[]) {
       if (data.agentFeedback?.[k]) agentFeedback[k] = String(data.agentFeedback[k])
     }
+    const openGaps = stringList(data.overview?.openGaps)
     return {
       id: this.ctx.newId(),
       campaignId: campaign.id,
       engineeringScopeId: engineeringScopeId(campaign),
       cycle,
       createdAt: Date.now(),
-      critiquePatterns: Array.isArray(data.critiquePatterns)
-        ? data.critiquePatterns.map(String)
-        : [],
+      critiquePatterns: stringList(data.critiquePatterns),
       agentFeedback,
       overview: {
         summary: String(data.overview?.summary ?? ''),
         areas: Array.isArray(data.overview?.areas)
           ? data.overview.areas.map((a: any) => this.resolveAreaIds(a, top))
-          : []
+          : [],
+        ...(openGaps.length ? { openGaps } : {})
       },
       suggestedExperts: Array.isArray(data.suggestedExperts)
         ? data.suggestedExperts.map((e: any) => ({
@@ -171,5 +244,4 @@ export class MetaReviewAgent {
         : []
     }
   }
-
 }
