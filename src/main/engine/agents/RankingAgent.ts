@@ -10,7 +10,7 @@ import type {
 import { CRITERIA_KEYS, DEFAULT_TOURNAMENT_CONFIG } from '@shared/domain'
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
-import { matchPrompt, SYSTEM_PREAMBLE } from '../prompts'
+import { advocatePrompt, judgeDebatePrompt, matchPrompt, SYSTEM_PREAMBLE } from '../prompts'
 import { decideMatch, updateElo, weightedTotal } from '../tournament/Elo'
 
 type Scores = Partial<Record<CriterionKey, number>>
@@ -112,14 +112,48 @@ export class RankingAgent {
     const second = swap ? a : b
     const resultsFirst = swap ? resultsB : resultsA
     const resultsSecond = swap ? resultsA : resultsB
-    const res = await this.ctx.llm.complete({
-      agent: 'ranking',
-      system: SYSTEM_PREAMBLE,
-      prompt: matchPrompt(campaign, first, second, mode, resultsFirst, resultsSecond, metaFeedback),
-      effort: mode === 'debate' ? 'medium' : 'low',
-      think: mode === 'debate',
-      maxTokens: 2000
-    })
+
+    let res
+    let transcriptOverride: string | undefined
+    if (mode === 'debate' && cfg.debateStyle === 'multi-agent') {
+      // Separated-context 3-stage debate: Advocate A -> Advocate B rebuttal -> Independent Judge.
+      const advA = await this.ctx.llm.complete({
+        agent: 'ranking',
+        system: SYSTEM_PREAMBLE,
+        prompt: advocatePrompt(campaign, first, second, 'Design A', undefined, resultsFirst, resultsSecond),
+        effort: 'low',
+        maxTokens: 900
+      })
+      const advB = await this.ctx.llm.complete({
+        agent: 'ranking',
+        system: SYSTEM_PREAMBLE,
+        prompt: advocatePrompt(campaign, second, first, 'Design B', advA.text, resultsSecond, resultsFirst),
+        effort: 'low',
+        maxTokens: 900
+      })
+      res = await this.ctx.llm.complete({
+        agent: 'ranking',
+        system: SYSTEM_PREAMBLE,
+        prompt: judgeDebatePrompt(campaign, first, second, advA.text, advB.text, resultsFirst, resultsSecond, metaFeedback),
+        effort: 'medium',
+        think: true,
+        maxTokens: 2000
+      })
+      transcriptOverride = [
+        `[Advocate for ${first.title}]\n${advA.text.trim()}`,
+        `[Advocate for ${second.title} — Rebuttal]\n${advB.text.trim()}`
+      ].join('\n\n')
+    } else {
+      res = await this.ctx.llm.complete({
+        agent: 'ranking',
+        system: SYSTEM_PREAMBLE,
+        prompt: matchPrompt(campaign, first, second, mode, resultsFirst, resultsSecond, metaFeedback),
+        effort: mode === 'debate' ? 'medium' : 'low',
+        think: mode === 'debate',
+        maxTokens: 2000
+      })
+    }
+
     const parsed = parseJsonLoose<any>(res.text)
     for (const scores of [parsed?.scoresA, parsed?.scoresB]) {
       if (!scores || !CRITERIA_KEYS.some((key) => (cfg.weights[key] ?? 0) > 0 && typeof scores[key] === 'number' && Number.isFinite(scores[key]))) {
@@ -131,7 +165,7 @@ export class RankingAgent {
     return {
       scoresA: swap ? sSecond : sFirst,
       scoresB: swap ? sFirst : sSecond,
-      transcript: String(parsed.transcript ?? ''),
+      transcript: transcriptOverride ?? String(parsed.transcript ?? ''),
       rationale: String(parsed.rationale ?? '')
     }
   }

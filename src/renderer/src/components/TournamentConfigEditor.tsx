@@ -115,6 +115,16 @@ export function TournamentConfigEditor({
             />{t('scoring.randomizeABOrder')}</label>
         </div>
       </div>
+      <div className="field">
+        <label>{t('scoring.debateStyle')}</label>
+        <select
+          value={value.debateStyle ?? 'single-call'}
+          onChange={(e) => set({ debateStyle: e.target.value as TournamentConfig['debateStyle'] })}
+        >
+          <option value="single-call">{t('scoring.debateSingleCall')}</option>
+          <option value="multi-agent">{t('scoring.debateMultiAgent')}</option>
+        </select>
+      </div>
     </div>
   )
 }

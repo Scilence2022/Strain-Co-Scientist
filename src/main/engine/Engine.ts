@@ -44,6 +44,7 @@ import { decideMatch, INITIAL_ELO, updateElo, weightedTotal } from './tournament
 import { LiteratureLibrary } from '../reference/LiteratureLibrary'
 import { LiteratureFullText } from '../reference/LiteratureFullText'
 import { verifyCitationsForDesign } from '../reference/citationVerifier'
+import { verifyDesignWithFallback } from '../simulation/MetabolicVerifier'
 import { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
 import { KnowledgeRetrieval } from '../knowledge/KnowledgeRetrieval'
 import { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
@@ -108,7 +109,8 @@ export class Engine {
       async (campaignId, design, signal) => {
         const libraryRecords = await this.literature.list(campaignId).catch(() => [])
         return verifyCitationsForDesign(design, { libraryRecords, signal })
-      }
+      },
+      (campaign, design, signal) => verifyDesignWithFallback(campaign, design, settings.simulation, signal)
     )
   }
 
@@ -153,6 +155,21 @@ export class Engine {
     this.emit({ kind: 'campaign-upsert', campaignId: imported.campaign.id, campaign: imported.campaign })
     this.ctx.log(imported.campaign.id, 'system', 'info', 'Project imported from archive')
     return imported
+  }
+
+  async runDesignSimulation(campaignId: string, designId: string) {
+    const campaign = this.store.getCampaign(campaignId)
+    if (!campaign) throw new Error('campaign not found')
+    const design = this.store.getDesign(campaignId, designId)
+    if (!design) throw new Error('design not found')
+    const sim = await verifyDesignWithFallback(campaign, design, this.store.getSettings().simulation)
+    design.simulation = sim
+    this.ctx.upsertDesign(design)
+    this.ctx.log(campaignId, 'reflection', sim.verdict === 'infeasible' ? 'warning' : 'info',
+      `Simulation (${sim.backend}) for "${design.title}" → ${sim.verdict}`,
+      { designId, backend: sim.backend, verdict: sim.verdict })
+    await this.store.flush()
+    return sim
   }
 
   async pingLlm(draft?: ProviderModelProbe): Promise<LlmPingResult> {

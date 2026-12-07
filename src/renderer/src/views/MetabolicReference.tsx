@@ -1,17 +1,25 @@
 import { useI18n } from '../i18n'
-import { useMemo } from 'react'
-import { METABOLIC_REFERENCE_PATHWAYS } from '@shared/metabolicReference'
+import { useMemo, useState } from 'react'
+import { METABOLIC_REFERENCE_PATHWAYS, type MetabolicSearchHit } from '@shared/metabolicReference'
+import { selectedPathway } from '@shared/engineering'
 import { MetabolicNetwork } from '../components/MetabolicNetwork'
 import { REFERENCE_TASK, useStore } from '../store/useStore'
 
 export function MetabolicReference(): JSX.Element {
   const { t } = useI18n()
   const { query, result } = useStore((state) => state.referenceLookup)
+  const snapshot = useStore((state) => state.snapshot)
+  const refreshSnapshot = useStore((state) => state.refreshSnapshot)
   const task = useStore((state) => state.workspaceTasks.get(REFERENCE_TASK))
   const setQuery = useStore((state) => state.setReferenceQuery)
   const lookup = useStore((state) => state.lookupReference)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [hits, setHits] = useState<MetabolicSearchHit[]>([])
+  const [searching, setSearching] = useState(false)
+  const [importNote, setImportNote] = useState('')
   const loading = task?.status === 'running'
   const error = task?.status === 'failed' ? task.message : ''
+  const activePathway = snapshot ? selectedPathway(snapshot.campaign) : undefined
   const network = useMemo(() => result && result.kind !== 'enzyme'
     ? result.reactions.map(({ networkReaction }) => networkReaction)
     : undefined, [result])
@@ -38,6 +46,50 @@ export function MetabolicReference(): JSX.Element {
           <a href="https://www.kegg.jp/kegg/rest/" target="_blank" rel="noreferrer">{t('database.terms')}</a>
         </p>
       </form>
+      <div className="row wrap gap-sm">
+        <input
+          type="search"
+          style={{ flex: 1, minWidth: 220 }}
+          value={searchQuery}
+          disabled={searching}
+          placeholder={t('database.searchKeywordPlaceholder')}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+        <button
+          className="btn"
+          type="button"
+          disabled={!searchQuery.trim() || searching}
+          onClick={async () => {
+            setSearching(true)
+            try {
+              setHits(await window.api.searchMetabolicDatabase(searchQuery.trim()))
+            } catch {
+              setHits([])
+            } finally {
+              setSearching(false)
+            }
+          }}
+        >
+          {t('database.searchCatalog')}
+        </button>
+      </div>
+      {hits.length > 0 && (
+        <div className="row wrap gap-sm">
+          {hits.slice(0, 10).map((hit) => (
+            <button
+              key={`${hit.kind}:${hit.id}`}
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setQuery(hit.id)
+                void lookup(hit.id)
+              }}
+            >
+              {hit.id} · {hit.name.slice(0, 48)}
+            </button>
+          ))}
+        </div>
+      )}
       {loading && <p className="hint" role="status">{t('database.retrievingDatabaseRecords')}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {result && (
@@ -47,7 +99,26 @@ export function MetabolicReference(): JSX.Element {
             <a href={result.url} target="_blank" rel="noreferrer">
               {result.kind === 'enzyme' ? t('database.expasyEnzymeEc', { ec: result.id }) : t('database.kegg', { id: result.id })}
             </a>
+            {result.kind !== 'enzyme' && snapshot && activePathway && snapshot.campaign.status !== 'running' && result.reactions.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={async () => {
+                  const merged = [...(activePathway.reactions ?? []), ...result.reactions.map((r) => r.networkReaction)].slice(0, 40)
+                  await window.api.updateEngineeringPlan(snapshot.campaign.id, {
+                    action: 'set-pathway-reactions',
+                    optionId: activePathway.id,
+                    reactions: merged
+                  })
+                  await refreshSnapshot()
+                  setImportNote(t('database.importedToPathway', { count: result.reactions.length, pathway: activePathway.title }))
+                }}
+              >
+                {t('database.importToPathway')}
+              </button>
+            )}
           </div>
+          {importNote && <p className="hint">{importNote}</p>}
           {result.kind === 'enzyme' ? (
             <p className="prose">{result.activity || t('database.thisEntryHasNoCatalyticActivity')}</p>
           ) : (

@@ -32,7 +32,8 @@ export const tournamentConfigSchema = z.object({
   maxPairsPerCycle: integer(1, 20),
   randomizeOrder: z.boolean(),
   tieHandling: z.enum(['higher-elo', 'draw']),
-  kFactor: finite.min(8).max(64)
+  kFactor: finite.min(8).max(64),
+  debateStyle: z.enum(['single-call', 'multi-agent']).optional()
 })
 
 const httpUrl = z.string().max(4096).refine((value) => {
@@ -87,6 +88,12 @@ export const settingsSchema = z.object({
   }),
   run: z.object({ concurrency: integer(1, 32) }),
   safety: z.object({ enforceBiosafety: z.boolean() }),
+  simulation: z.object({
+    enabled: z.boolean(),
+    pythonCommand: z.string().trim().max(300).optional(),
+    sidecarScriptPath: z.string().trim().max(500).optional(),
+    modelPaths: z.record(z.string().max(40), z.string().max(1000)).optional()
+  }).optional(),
   ui: z.object({ theme: z.enum(['dark', 'light']), locale: z.enum(['en', 'zh-CN']).optional() })
 })
 
@@ -213,7 +220,9 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   updateTournamentConfig: z.tuple([id, tournamentConfigSchema]),
   suggestEngineeringOptions: z.tuple([id, z.enum(['hosts', 'pathways'])]),
   updateEngineeringPlan: z.tuple([id, engineeringDecisionSchema]),
-  lookupMetabolicReference: z.tuple([z.string().trim().min(1).max(32)]),
+  lookupMetabolicReference: z.tuple([z.string().trim().min(1).max(64)]),
+  searchMetabolicDatabase: z.tuple([z.string().trim().min(1).max(160)]),
+  runDesignSimulation: z.tuple([id, id]),
   startCampaign: z.tuple([id]), pauseCampaign: z.tuple([id]), resumeCampaign: z.tuple([id]), stopCampaign: z.tuple([id]), reopenCampaign: z.tuple([id]),
   updateLabContext: z.tuple([id, labContextSchema]),
   regenerateOverview: z.tuple([id]), refineGoal: z.tuple([id, required]), flagDesign: z.tuple([id, z.boolean()]),

@@ -22,6 +22,8 @@ import { parseGoalPrompt, resultsToText, SYSTEM_PREAMBLE, type GenerationStrateg
 import { calibrationNote, computeCalibration, resultFingerprint } from './learn/Calibration'
 import { parseJsonLoose } from '../llm'
 import { uniqueTargets } from './agents/util'
+import { computeCoverageGrid, underexploredPromptHint } from './CoverageGrid'
+import { selectInformationGainPairs } from './tournament/Rating'
 
 const GEN_STRATEGIES: GenerationStrategy[] = ['literature', 'debate', 'assumptions', 'expansion']
 const DEEP_REVIEW_TYPES: ReviewType[] = ['deep-verification', 'simulation', 'observation', 'tournament']
@@ -204,12 +206,13 @@ export class Supervisor {
     // 0) First cycle (or empty): seed the initial generation.
     if (designs.length === 0) {
       const n = campaign.computeBudget.initialGeneration
+      const seedHint = underexploredPromptHint(computeCoverageGrid(campaign, designs))
       tasks.push({
         agent: 'generation',
         label: `Seed generation (${n} designs)`,
         cycle,
         run: async () => {
-          const created = await this.generation.generate(campaign, 'literature', n, cycle, feedback?.generation, priors)
+          const created = await this.generation.generate(campaign, 'literature', n, cycle, feedback?.generation, priors, seedHint)
           return created.map((d) => d.id)
         }
       })
@@ -308,8 +311,10 @@ export class Supervisor {
       }
     }
 
-    // 6) Generation expansion if under the design budget.
-    if (nonRejected.length < campaign.computeBudget.targetDesigns && scopeCycle % 3 === 0) {
+    // 6) Coverage-guided generation expansion if under the design budget or coverage gaps remain (from cycle 3+).
+    const coverage = computeCoverageGrid(campaign, nonRejected)
+    const underexploredHint = underexploredPromptHint(coverage)
+    if (nonRejected.length < campaign.computeBudget.targetDesigns && (scopeCycle % 3 === 0 || (scopeCycle >= 3 && coverage.emptyCategories.length > 0 && scopeCycle % 2 === 1))) {
       const strat = GEN_STRATEGIES[scopeCycle % GEN_STRATEGIES.length]
       tasks.push({
         agent: 'generation',
@@ -322,7 +327,8 @@ export class Supervisor {
             3,
             cycle,
             feedback?.generation,
-            priors
+            priors,
+            underexploredHint
           )
           return created.map((d) => d.id)
         }
@@ -388,62 +394,22 @@ export class Supervisor {
   }
 
   /**
-   * Pick disjoint tournament pairs for a cycle: top designs debate each other,
-   * and newest unused designs get a proximity-close single-turn match. Every
-   * design participates in at most one match per batch so concurrent workers
-   * never race on Elo updates.
+   * Pick disjoint tournament pairs for a cycle via uncertainty-aware OpenSkill
+   * + proximity information-gain matching. Every design participates in at most
+   * one match per batch so concurrent workers never race on Elo updates.
    */
   private selectMatchPairs(
     campaign: Campaign,
     active: StrainDesign[],
     cfg: TournamentConfig
   ): [StrainDesign, StrainDesign, 'debate' | 'single-turn'][] {
-    if (active.length < 2) return []
-    const pairs: [StrainDesign, StrainDesign, 'debate' | 'single-turn'][] = []
-    const used = new Set<string>()
-    const paired = new Set<string>()
-    const priorPairs = new Set(
-      this.ctx.store.getMatches(campaign.id).map((m) => [m.designAId, m.designBId].sort().join(':'))
+    return selectInformationGainPairs(
+      campaign,
+      active,
+      this.ctx.store.getMatches(campaign.id),
+      cfg,
+      this.proximity
     )
-    const byElo = [...active].sort((a, b) => b.elo - a.elo)
-    const byRecency = [...active].sort((a, b) => b.createdAt - a.createdAt)
-
-    // Top-vs-top debates (config: topDebates pairs). Mark participants used so
-    // the same design is never concurrently mutated by a second match in this batch.
-    let debates = 0
-    for (let i = 0; i + 1 < byElo.length && debates < cfg.topDebates; i += 2) {
-      const a = byElo[i]
-      const b = byElo[i + 1]
-      pairs.push([a, b, 'debate'])
-      used.add(a.id)
-      used.add(b.id)
-      paired.add([a.id, b.id].sort().join(':'))
-      debates++
-    }
-    // Newest unused designs get a proximity-close single-turn match to find their level,
-    // preferring a close partner they have not already faced in a prior cycle.
-    for (const d of byRecency) {
-      if (pairs.length >= Math.max(1, cfg.maxPairsPerCycle)) break
-      if (pairs.length - debates >= Math.max(0, cfg.singleTurnMatches)) break
-      if (used.has(d.id)) continue
-      const alreadyFaced = new Set<string>([d.id, ...used])
-      for (const other of active) {
-        if (other.id !== d.id && priorPairs.has([d.id, other.id].sort().join(':'))) {
-          alreadyFaced.add(other.id)
-        }
-      }
-      const partner =
-        this.proximity.closest(campaign, d, alreadyFaced) ??
-        this.proximity.closest(campaign, d, new Set([d.id, ...used]))
-      const pairKey = partner ? [d.id, partner.id].sort().join(':') : ''
-      if (partner && !paired.has(pairKey)) {
-        pairs.push([d, partner, 'single-turn'])
-        paired.add(pairKey)
-        used.add(d.id)
-        used.add(partner.id)
-      }
-    }
-    return pairs.slice(0, Math.max(1, cfg.maxPairsPerCycle))
   }
 
   private async augmentConstructs(_campaign: Campaign, design: StrainDesign): Promise<void> {

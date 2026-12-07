@@ -5,7 +5,7 @@ import type { CitationReviewInput } from '@shared/citationReview'
 import type { Engine } from '../engine/Engine'
 import { ipcArguments } from '@shared/validation'
 import type { IpcMainInvokeEvent } from 'electron'
-import { lookupMetabolicReference } from '../reference/metabolicReference'
+import { lookupMetabolicReference, searchMetabolicDatabase } from '../reference/metabolicReference'
 import { runCitationReview } from '../reference/citationReview'
 
 /** Show a native save dialog and write the supplied contents to disk. */
@@ -127,6 +127,8 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     suggestEngineeringOptions: (id, stage) => engine.suggestEngineeringOptions(id, stage),
     updateEngineeringPlan: (id, decision) => engine.updateEngineeringPlan(id, decision),
     lookupMetabolicReference,
+    searchMetabolicDatabase,
+    runDesignSimulation: (campaignId, designId) => engine.runDesignSimulation(campaignId, designId),
 
     startCampaign: (id) => engine.startCampaign(id),
     pauseCampaign: (id) => engine.pauseCampaign(id),

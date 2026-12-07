@@ -27,6 +27,7 @@ import {
   exportName,
   hasConflictingResults
 } from '@shared/workbench'
+import { recommendLabBatch, type LabBatchRecommendation } from '@shared/pareto'
 
 const RelatedEvidence = lazy(() => import('../components/RelatedEvidence'))
 
@@ -77,7 +78,7 @@ export function ShortlistButton({ design }: { design: StrainDesign }): JSX.Eleme
 
 export function DesignsExplorer(): JSX.Element {
   const { t, locale, number } = useI18n()
-  const { snapshot, selectedDesignId, openDesign } = useStore()
+  const { snapshot, selectedDesignId, openDesign, refreshSnapshot } = useStore()
   const [filter, setFilter] = useState<Filter>('active')
   const [search, setSearch] = useState('')
   const [evidence, setEvidence] = useState('all')
@@ -85,6 +86,8 @@ export function DesignsExplorer(): JSX.Element {
   const [scope, setScope] = useState('current')
   const [compareIds, setCompareIds] = useState<string[]>([])
   const [comparing, setComparing] = useState(false)
+  const [batchRec, setBatchRec] = useState<LabBatchRecommendation | null>(null)
+  const [batchBusy, setBatchBusy] = useState(false)
   const designs = useMemo(() => {
     let list = snapshot?.designs ?? []
     if (scope === 'current' && snapshot) list = list.filter((d) => inEngineeringScope(snapshot.campaign, d))
@@ -181,8 +184,57 @@ export function DesignsExplorer(): JSX.Element {
           </button>
         ))}
         <span className="spacer" />
+        <button
+          className="btn btn-sm"
+          onClick={() => {
+            const scoped = snapshot.designs.filter((d) => inEngineeringScope(snapshot.campaign, d))
+            setBatchRec(recommendLabBatch(scoped, snapshot.reviews, snapshot.matches, 4))
+          }}
+        >
+          {t('designs.paretoBatchButton')}
+        </button>
         <span className="hint">{t('designs.designCount', { count: designs.length })}</span>
       </div>
+      {batchRec && batchRec.designIds.length > 0 && (
+        <div className="card col gap-sm" role="region" aria-label={t('designs.paretoBatchHeading')}>
+          <div className="row wrap gap-sm">
+            <strong>{t('designs.paretoBatchHeading')}</strong>
+            <span className="hint">{batchRec.coverageSummary}</span>
+            <span className="spacer" />
+            <button
+              className="btn btn-sm btn-primary"
+              disabled={batchBusy}
+              onClick={async () => {
+                setBatchBusy(true)
+                try {
+                  for (const id of batchRec.designIds) {
+                    const target = snapshot.designs.find((d) => d.id === id)
+                    if (target && target.status === 'active') await window.api.flagDesign(id, true)
+                  }
+                  await refreshSnapshot()
+                } finally {
+                  setBatchBusy(false)
+                }
+              }}
+            >
+              {t('designs.paretoShortlistAll', { count: batchRec.designIds.length })}
+            </button>
+            <button className="btn btn-sm btn-ghost" onClick={() => setBatchRec(null)}>{t('designs.clear')}</button>
+          </div>
+          <div className="col" style={{ gap: 4 }}>
+            {batchRec.designIds.map((id) => {
+              const item = snapshot.designs.find((d) => d.id === id)
+              if (!item) return null
+              return (
+                <div className="row wrap gap-sm" key={id}>
+                  <button className="text-button" onClick={() => openDesign(id)}>{item.title}</button>
+                  <span className="hint">{batchRec.rationaleById[id]}</span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
       <div className="hint">{t('designs.orderedByLabEvidenceThenAi')}</div>
       {compared.length > 0 && (
         <div className="compare-bar" role="status">
@@ -418,6 +470,8 @@ export function DesignDrawer({
   const { snapshot, refreshSnapshot } = useStore()
   const [tab, setTab] = useState<'proposal' | 'evidence' | 'experiment'>('proposal')
   const [recordTargetId, setRecordTargetId] = useState<string>()
+  const [simBusy, setSimBusy] = useState(false)
+  const [simError, setSimError] = useState('')
   const resultFormRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (tab !== 'experiment' || !recordTargetId) return
@@ -527,6 +581,56 @@ export function DesignDrawer({
                 {design.quantPrediction?.baselineNote ||
                   t('designs.unspecifiedReferenceClarifyBeforeComparingResults')}
               </p>
+            </div>
+            <div className="detail-block">
+              <div className="row wrap gap-sm" style={{ marginBottom: 6 }}>
+                <h3 style={{ margin: 0 }}>{t('designs.simulationHeading')}</h3>
+                <span className="spacer" />
+                <button
+                  className="btn btn-sm"
+                  disabled={simBusy}
+                  onClick={async () => {
+                    setSimBusy(true)
+                    setSimError('')
+                    try {
+                      await window.api.runDesignSimulation(snapshot.campaign.id, design.id)
+                      await refreshSnapshot()
+                    } catch (err) {
+                      setSimError(err instanceof Error ? err.message : String(err))
+                    } finally {
+                      setSimBusy(false)
+                    }
+                  }}
+                >
+                  {simBusy ? t('designs.runningSimulation') : t('designs.runSimulation')}
+                </button>
+              </div>
+              {simError && <p className="form-error" role="alert">{simError}</p>}
+              {design.simulation && (
+                <div className="lineage-node col gap-sm">
+                  <div className="row wrap gap-sm">
+                    <span className={`badge ${design.simulation.verdict === 'feasible' ? 'ok' : design.simulation.verdict === 'infeasible' ? 'err' : 'warn'}`}>
+                      {t(`designs.simulationVerdict.${design.simulation.verdict}`)}
+                    </span>
+                    <span className="badge mono">{design.simulation.backend} · {design.simulation.modelId}</span>
+                    {typeof design.simulation.growthRatio === 'number' && (
+                      <span className="hint mono">FBA μ/μ₀ = {(design.simulation.growthRatio * 100).toFixed(1)}%</span>
+                    )}
+                    {typeof design.simulation.mdfKjMol === 'number' && (
+                      <span className="hint mono">MDF = {design.simulation.mdfKjMol.toFixed(2)} kJ/mol</span>
+                    )}
+                  </div>
+                  {design.simulation.cofactorBalance && (
+                    <div className="hint mono">{design.simulation.cofactorBalance.summary}</div>
+                  )}
+                  {design.simulation.essentialityAlerts.map((alert, idx) => (
+                    <div className="form-error" key={idx}>{alert}</div>
+                  ))}
+                  {design.simulation.notes.map((note, idx) => (
+                    <div className="hint" key={idx}>{note}</div>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="detail-block">
               <h3>{t('designs.tradeoffsFailureModes')}</h3>

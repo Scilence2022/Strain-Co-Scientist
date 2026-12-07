@@ -1,9 +1,11 @@
 import {
-  METABOLIC_REFERENCE_PATHWAYS, type MetabolicReference, type ReferenceReaction
+  METABOLIC_REFERENCE_PATHWAYS,
+  type MetabolicReference,
+  type MetabolicSearchHit,
+  type ReferenceReaction
 } from '@shared/metabolicReference'
 
-// Representative reactions for the two reference networks. EC numbers also
-// define the enzyme entries available for independent nomenclature lookup.
+// Curated representative reactions for the two quick-access reference networks.
 const pathwayReactions = {
   map00010: {
     R01786: ['2.7.1.1', '2.7.1.2'],
@@ -29,24 +31,33 @@ const pathwayReactions = {
     R00342: ['1.1.1.37', '1.1.1.299']
   }
 }
-const reactionCatalog = new Map(Object.values(pathwayReactions).flatMap((reactions) => Object.entries(reactions)))
-const enzymeCatalog = new Set([...reactionCatalog.values()].flat())
+const curatedReactionCatalog = new Map(Object.values(pathwayReactions).flatMap((reactions) => Object.entries(reactions)))
+const curatedEnzymeCatalog = new Set([...curatedReactionCatalog.values()].flat())
 
 const compoundNames: Record<string, string> = {
-  C00001: 'Water', C00002: 'ATP', C00003: 'NAD⁺', C00004: 'NADH', C00008: 'ADP',
-  C00009: 'Phosphate', C00010: 'CoA', C00011: 'CO₂', C00022: 'Pyruvate', C00024: 'Acetyl-CoA',
-  C00026: '2-Oxoglutarate', C00036: 'Oxaloacetate', C00042: 'Succinate', C00074: 'Phosphoenolpyruvate',
-  C00080: 'H⁺', C00085: 'D-Fructose 6-phosphate', C00091: 'Succinyl-CoA',
-  C00111: 'Glycerone phosphate', C00118: 'D-Glyceraldehyde 3-phosphate', C00122: 'Fumarate',
-  C00149: '(S)-Malate', C00158: 'Citrate', C00197: '3-Phospho-D-glycerate',
+  C00001: 'Water', C00002: 'ATP', C00003: 'NAD⁺', C00004: 'NADH', C00005: 'NADPH',
+  C00006: 'NADP⁺', C00007: 'O₂', C00008: 'ADP', C00009: 'Phosphate', C00010: 'CoA',
+  C00011: 'CO₂', C00014: 'NH₃', C00020: 'AMP', C00022: 'Pyruvate', C00024: 'Acetyl-CoA',
+  C00026: '2-Oxoglutarate', C00031: 'D-Glucose', C00033: 'Acetate', C00036: 'Oxaloacetate',
+  C00042: 'Succinate', C00074: 'Phosphoenolpyruvate', C00080: 'H⁺',
+  C00085: 'D-Fructose 6-phosphate', C00091: 'Succinyl-CoA', C00111: 'Glycerone phosphate',
+  C00116: 'Glycerol', C00118: 'D-Glyceraldehyde 3-phosphate', C00122: 'Fumarate',
+  C00149: '(S)-Malate', C00158: 'Citrate', C00186: '(S)-Lactate', C00197: '3-Phospho-D-glycerate',
   C00236: '3-Phospho-D-glyceroyl phosphate', C00267: 'α-D-Glucose', C00311: 'Isocitrate',
-  C00354: 'D-Fructose 1,6-bisphosphate', C00417: 'cis-Aconitate', C00631: '2-Phospho-D-glycerate',
-  C00668: 'α-D-Glucose 6-phosphate', C15602: 'Quinone', C15603: 'Hydroquinone'
+  C00332: 'Acetoacetyl-CoA', C00354: 'D-Fructose 1,6-bisphosphate', C00356: '(S)-3-Hydroxy-3-methylglutaryl-CoA',
+  C00417: 'cis-Aconitate', C00418: '(R)-Mevalonate', C00469: 'Ethanol',
+  C00631: '2-Phospho-D-glycerate', C00668: 'α-D-Glucose 6-phosphate',
+  C15602: 'Quinone', C15603: 'Hydroquinone'
 }
 
 const keggEntryUrl = (id: string) => `https://www.kegg.jp/entry/${id}`
 let keggQueue: Promise<unknown> = Promise.resolve()
 let lastKeggRequest = 0
+
+const MAP_PATTERN = /^map\d{5}$/i
+const REACTION_PATTERN = /^R\d{5}$/i
+const EC_PATTERN = /^\d+\.\d+\.\d+\.\d+$/
+const MAX_DYNAMIC_PATHWAY_REACTIONS = 25
 
 async function retrieve(url: string, source: string): Promise<string> {
   let response: Response
@@ -63,19 +74,41 @@ async function retrieve(url: string, source: string): Promise<string> {
   }
 }
 
-function retrieveKegg(ids: string[]): Promise<string> {
+function enqueueKegg<T>(fn: () => Promise<T>): Promise<T> {
   const request = keggQueue.then(async () => {
     // KEGG permits up to three requests per second across the application.
     const wait = lastKeggRequest + 350 - Date.now()
     if (wait > 0) await new Promise<void>((resolve) => setTimeout(resolve, wait))
     lastKeggRequest = Date.now()
-    return retrieve(`https://rest.kegg.jp/get/${ids.join('+')}`, 'KEGG')
+    return fn()
   })
   keggQueue = request.catch(() => undefined)
   return request
 }
 
-function parseKeggReactions(text: string, ids: string[]): ReferenceReaction[] {
+function retrieveKegg(ids: string[]): Promise<string> {
+  return enqueueKegg(() => retrieve(`https://rest.kegg.jp/get/${ids.join('+')}`, 'KEGG'))
+}
+
+function resolveCompoundLabelsFromDefinition(equation: string, definition: string): Map<string, string> {
+  const labels = new Map<string, string>()
+  const eqSides = equation.split(/\s+(?:<=>|=>|<=)\s+/)
+  const defSides = definition.split(/\s+(?:<=>|=>|<=)\s+/)
+  if (eqSides.length !== 2 || defSides.length !== 2) return labels
+  for (let side = 0; side < 2; side++) {
+    const eqTerms = eqSides[side].split(/\s+\+\s+/)
+    const defTerms = defSides[side].split(/\s+\+\s+/)
+    if (eqTerms.length !== defTerms.length) continue
+    for (let i = 0; i < eqTerms.length; i++) {
+      const code = /^(?:\d+\s+)?(C\d{5})$/.exec(eqTerms[i])?.[1]
+      const name = defTerms[i].replace(/^\d+\s+/, '').trim()
+      if (code && name) labels.set(code, name)
+    }
+  }
+  return labels
+}
+
+function parseKeggReactions(text: string, ids: string[], restrictToCuratedEc = false): ReferenceReaction[] {
   const records = new Map<string, Map<string, string>>()
   for (const block of text.split(/^\/\/\/\s*$/m)) {
     const fields = new Map<string, string>()
@@ -97,14 +130,19 @@ function parseKeggReactions(text: string, ids: string[]): ReferenceReaction[] {
     if (!equation || !name) throw new Error(`KEGG did not return a complete record for ${id}.`)
     const [left, arrow, right] = equation.split(/\s+(<=>|=>|<=)\s+/)
     if (!left || !right) throw new Error(`KEGG returned an unsupported equation for ${id}.`)
+    const definition = fields?.get('DEFINITION') ?? equation
+    const dynamicLabels = resolveCompoundLabelsFromDefinition(equation, definition)
+
     const compounds = (side: string) => side.split(/\s+\+\s+/).map((term) => {
-      const compound = /^(?:\d+\s+)?(C\d{5})$/.exec(term)?.[1]
+      const compound = /^(?:\d+\s+)?([CGD]\d{5})$/.exec(term)?.[1]
       if (!compound) throw new Error(`KEGG returned an unsupported compound in ${id}.`)
-      return compoundNames[compound] ?? compound
+      return compoundNames[compound] ?? dynamicLabels.get(compound) ?? compound
     })
-    const ecNumbers = (fields?.get('ENZYME') ?? '').split(/\s+/).filter((ec) => enzymeCatalog.has(ec))
+    const ecNumbers = (fields?.get('ENZYME') ?? '')
+      .split(/\s+/)
+      .filter((ec) => EC_PATTERN.test(ec) && (!restrictToCuratedEc || curatedEnzymeCatalog.has(ec)))
     return {
-      id, name, definition: fields?.get('DEFINITION') ?? equation, equation, ecNumbers,
+      id, name, definition, equation, ecNumbers,
       url: keggEntryUrl(id),
       networkReaction: {
         name: id,
@@ -126,19 +164,87 @@ async function retrieveEnzyme(id: string): Promise<MetabolicReference> {
   return { kind: 'enzyme', id, name, activity: fields('CA').join(' '), url }
 }
 
+async function retrieveDynamicPathway(mapId: string): Promise<MetabolicReference> {
+  const id = mapId.toLowerCase()
+  const [infoText, linksText] = await Promise.all([
+    retrieveKegg([id]),
+    enqueueKegg(() => retrieve(`https://rest.kegg.jp/link/rn/${id}`, 'KEGG'))
+  ])
+  const titleMatch = infoText.match(/^NAME\s+(.+)$/m)
+  const title = titleMatch?.[1]?.trim() || id
+  const reactionIds = [...new Set(
+    linksText
+      .split(/\r?\n/)
+      .map((line) => line.split('\t')[1]?.replace(/^rn:/i, '').trim())
+      .filter((rid): rid is string => !!rid && REACTION_PATTERN.test(rid))
+  )].slice(0, MAX_DYNAMIC_PATHWAY_REACTIONS)
+  if (!reactionIds.length) throw new Error(`KEGG did not list reactions for ${id}.`)
+
+  // KEGG /get accepts up to 10 entries per call; chunk in batches of 10.
+  const reactions: ReferenceReaction[] = []
+  for (let i = 0; i < reactionIds.length; i += 10) {
+    const chunk = reactionIds.slice(i, i + 10)
+    reactions.push(...parseKeggReactions(await retrieveKegg(chunk), chunk))
+  }
+  return { kind: 'pathway', id, name: title, url: keggEntryUrl(id), reactions }
+}
+
 export async function lookupMetabolicReference(query: string): Promise<MetabolicReference> {
   const input = query.trim().replace(/^ec[:\s]+/i, '')
   const pathway = METABOLIC_REFERENCE_PATHWAYS.find(({ id }) => id === input.toLowerCase())
   if (pathway) {
     const ids = Object.keys(pathwayReactions[pathway.id])
-    const reactions = parseKeggReactions(await retrieveKegg(ids), ids)
+    const reactions = parseKeggReactions(await retrieveKegg(ids), ids, true)
     return { kind: 'pathway', id: pathway.id, name: pathway.title, url: keggEntryUrl(pathway.id), reactions }
   }
   const reactionId = input.toUpperCase()
-  if (reactionCatalog.has(reactionId)) {
+  if (curatedReactionCatalog.has(reactionId)) {
+    const [reaction] = parseKeggReactions(await retrieveKegg([reactionId]), [reactionId], true)
+    return { kind: 'reaction', id: reactionId, name: reaction.name, url: reaction.url, reactions: [reaction] }
+  }
+  if (curatedEnzymeCatalog.has(input)) return retrieveEnzyme(input)
+
+  // Dynamic lookup for general KEGG reference pathways (mapXXXXX), reactions (RXXXXX), and EC numbers.
+  if (MAP_PATTERN.test(input)) return retrieveDynamicPathway(input)
+  if (REACTION_PATTERN.test(reactionId)) {
     const [reaction] = parseKeggReactions(await retrieveKegg([reactionId]), [reactionId])
     return { kind: 'reaction', id: reactionId, name: reaction.name, url: reaction.url, reactions: [reaction] }
   }
-  if (enzymeCatalog.has(input)) return retrieveEnzyme(input)
+  if (EC_PATTERN.test(input)) return retrieveEnzyme(input)
+
   throw new Error('Choose a listed pathway, or enter a reaction ID or EC number from its network.')
+}
+
+/**
+ * Search KEGG pathways, reactions, and enzymes by free-text product/enzyme name.
+ */
+export async function searchMetabolicDatabase(query: string): Promise<MetabolicSearchHit[]> {
+  const clean = query.trim().replace(/[^\p{L}\p{N}\s._+-]/gu, ' ').replace(/\s+/g, ' ').trim()
+  if (!clean) throw new Error('Enter a pathway, reaction, or enzyme keyword.')
+  const encoded = encodeURIComponent(clean)
+
+  const [pathwaysRaw, reactionsRaw, enzymesRaw] = await Promise.all([
+    enqueueKegg(() => retrieve(`https://rest.kegg.jp/find/pathway/${encoded}`, 'KEGG').catch(() => '')),
+    enqueueKegg(() => retrieve(`https://rest.kegg.jp/find/reaction/${encoded}`, 'KEGG').catch(() => '')),
+    enqueueKegg(() => retrieve(`https://rest.kegg.jp/find/enzyme/${encoded}`, 'KEGG').catch(() => ''))
+  ])
+
+  const hits: MetabolicSearchHit[] = []
+  const parseLines = (text: string, kind: MetabolicSearchHit['kind'], stripPrefix: RegExp, limit: number) => {
+    let added = 0
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.trim() || added >= limit) continue
+      const [rawId, ...rest] = line.split('\t')
+      const id = rawId?.replace(stripPrefix, '').trim()
+      const name = rest.join('\t').trim()
+      if (id && name) {
+        hits.push({ id, kind, name })
+        added++
+      }
+    }
+  }
+  parseLines(pathwaysRaw, 'pathway', /^(?:path:)?/i, 6)
+  parseLines(reactionsRaw, 'reaction', /^rn:/i, 8)
+  parseLines(enzymesRaw, 'enzyme', /^ec:/i, 6)
+  return hits
 }

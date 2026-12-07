@@ -50,6 +50,8 @@ const api: PreloadBridge = {
   suggestEngineeringOptions: (id, stage) => ipcRenderer.invoke('suggestEngineeringOptions', id, stage),
   updateEngineeringPlan: (id, decision) => ipcRenderer.invoke('updateEngineeringPlan', id, decision),
   lookupMetabolicReference: (id) => ipcRenderer.invoke('lookupMetabolicReference', id),
+  searchMetabolicDatabase: (query) => ipcRenderer.invoke('searchMetabolicDatabase', query),
+  runDesignSimulation: (campaignId, designId) => ipcRenderer.invoke('runDesignSimulation', campaignId, designId),
 
   startCampaign: (id) => ipcRenderer.invoke('startCampaign', id),
   pauseCampaign: (id) => ipcRenderer.invoke('pauseCampaign', id),

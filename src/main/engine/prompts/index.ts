@@ -19,6 +19,7 @@ import { effectiveHost, engineeringScope, formatHost, hostKey, resultScopeLabel,
   METABOLIC_TARGET_CATEGORIES, METABOLIC_TARGET_LABELS, COFACTORS, PATHWAY_EVIDENCE_LABELS } from '@shared/engineering'
 import { hostDisplayName } from '@shared/hosts'
 import { labContextLines } from '@shared/workbench'
+import { formatSimulationEvidence } from '../../simulation/MetabolicVerifier'
 
 /**
  * Strain-engineering-adapted prompt library. Each builder mirrors a strategy
@@ -208,6 +209,7 @@ export function generationPrompt(
     empiricalPriors?: string
     knowledge?: string
     toolEvidence?: string
+    underexploredHint?: string
   }
 ): string {
   const strategyInstructions: Record<GenerationStrategy, string> = {
@@ -223,6 +225,7 @@ ${strategyInstructions[strategy]}
 ${opts.knowledge ? `\n${KNOWLEDGE_BLOCK}\n${opts.knowledge}\n` : ''}
 ${opts.literature ? `\nLITERATURE EVIDENCE:\n${opts.literature}\n` : ''}
 ${opts.toolEvidence ? `\nEXTERNAL MCP TOOL EVIDENCE:\n${opts.toolEvidence}\n` : ''}
+${opts.underexploredHint ? `\nCOVERAGE GAPS TO EXPLORE (MAP-Elites / focus areas):\n${opts.underexploredHint}\n` : ''}
 ${opts.metaFeedback ? `\nMETA-REVIEW FEEDBACK (apply selectively, do not overfit):\n${opts.metaFeedback}\n` : ''}
 ${opts.empiricalPriors ? `\nEMPIRICAL PRIORS FROM THIS CAMPAIGN'S WET-LAB RESULTS (compare controls and conditions before generalizing):\n${opts.empiricalPriors}\n` : ''}
 ${opts.existingTitles?.length ? `\nEXISTING DESIGN TITLES (avoid duplicating these):\n- ${opts.existingTitles.join('\n- ')}\n` : ''}
@@ -246,7 +249,7 @@ export function reviewPrompt(
   geneEvidence?: string,
   results?: ExperimentalResult[],
   knowledge?: string,
-  extra?: { citationEvidence?: string; relatedEvidence?: string; toolEvidence?: string }
+  extra?: { citationEvidence?: string; relatedEvidence?: string; toolEvidence?: string; simulationEvidence?: string }
 ): string {
   const modeInstructions: Record<ReviewType, string> = {
     initial: `INITIAL REVIEW (no external tools). Quickly assess correctness, quality, novelty, and a preliminary safety check. Aim to discard flawed, trivial, or unsafe designs. Be decisive.`,
@@ -270,6 +273,7 @@ ${designToText(design, results)}
 ${knowledge ? `\n${KNOWLEDGE_BLOCK}\n${knowledge}\n` : ''}
 ${extra?.relatedEvidence ? `\nRELATED DESIGNS & MEASURED NEIGHBOR EVIDENCE (evidence graph):\n${extra.relatedEvidence}\n` : ''}
 ${extra?.citationEvidence ? `\nAUTOMATED CITATION VERIFICATION (penalise fabricated or mismatched citations; treat unverified references with caution):\n${extra.citationEvidence}\n` : ''}
+${extra?.simulationEvidence ? `\nDETERMINISTIC METABOLIC & THERMODYNAMIC SIMULATION (treat essentiality/thermodynamic alerts as hard constraints):\n${extra.simulationEvidence}\n` : ''}
 ${literature ? `\nLITERATURE EVIDENCE:\n${literature}\n` : ''}
 ${geneEvidence ? `\nGENOMIC EVIDENCE (CodeXomics):\n${geneEvidence}\n` : ''}
 ${extra?.toolEvidence ? `\nEXTERNAL MCP TOOL EVIDENCE:\n${extra.toolEvidence}\n` : ''}
@@ -348,6 +352,80 @@ Return STRICT JSON:
   "scoresB": ${scoresExample},
   "transcript": "the debate / comparison reasoning",
   "rationale": "one-paragraph justification grounded in the per-criterion scores"
+}`
+}
+
+/**
+ * Separated-context Advocate prompt for Stage 1 / Stage 2 of a 3-stage
+ * multi-agent debate (`debateStyle === 'multi-agent'`).
+ */
+export function advocatePrompt(
+  campaign: Campaign,
+  own: StrainDesign,
+  opponent: StrainDesign,
+  ownLabel: 'Design A' | 'Design B',
+  opponentBrief?: string,
+  ownResults?: ExperimentalResult[],
+  opponentResults?: ExperimentalResult[]
+): string {
+  return `${goalContext(campaign)}
+
+You are the dedicated scientific advocate for ${ownLabel}. Present the strongest mechanistic case for ${ownLabel} AND expose the concrete metabolic, thermodynamic, genetic-tractability, or evidence flaws of the competing design. Anchor every claim in stoichiometry, cofactors, simulation facts, and recorded wet-lab results (if any). Do NOT invent assay data.
+
+${ownLabel.toUpperCase()} (YOUR CANDIDATE):
+${designToText(own, ownResults)}
+
+COMPETING DESIGN:
+${designToText(opponent, opponentResults)}
+${opponentBrief ? `\nOPPONENT ADVOCATE'S BRIEF TO REBUT:\n${opponentBrief}\n` : ''}
+Write a crisp 2-3 paragraph scientific argument (no JSON required).`
+}
+
+/**
+ * Stage 3 Independent Judge prompt for a 3-stage multi-agent debate.
+ */
+export function judgeDebatePrompt(
+  campaign: Campaign,
+  a: StrainDesign,
+  b: StrainDesign,
+  advocateABrief: string,
+  advocateBBrief: string,
+  resultsA?: ExperimentalResult[],
+  resultsB?: ExperimentalResult[],
+  metaFeedback?: string
+): string {
+  const cfg = campaign.tournamentConfig ?? DEFAULT_TOURNAMENT_CONFIG
+  const weights = cfg.weights
+  const judged = CRITERIA_KEYS.filter((k) => (weights[k] ?? 0) > 0)
+  const rubric = judged
+    .map((k) => `  - ${CRITERION_LABELS[k]} (weight ${weights[k]}): ${CRITERION_GUIDANCE[k]}`)
+    .join('\n')
+  const scoresExample = `{ ${judged.map((k) => `"${k}": <integer 0-10>`).join(', ')} }`
+
+  return `${goalContext(campaign)}
+
+You are the Independent Tournament Judge. You have received advocacy and rebuttal briefs from separate agents defending Design A and Design B. Weigh both arguments critically against the raw designs, deterministic metabolic simulations, and any measured wet-lab results. Avoid positional or rhetorical bias — penalise unsubstantiated claims exposed in rebuttal.
+
+WEIGHTED CRITERIA:
+${rubric}
+
+DESIGN A:
+${designToText(a, resultsA)}
+
+DESIGN B:
+${designToText(b, resultsB)}
+
+ADVOCATE FOR DESIGN A:
+${advocateABrief}
+
+ADVOCATE FOR DESIGN B (WITH REBUTTAL):
+${advocateBBrief}${metaFeedback ? `\n\nMETA-REVIEW FEEDBACK TO HONOUR:\n${metaFeedback}` : ''}
+
+Return STRICT JSON:
+{
+  "scoresA": ${scoresExample},
+  "scoresB": ${scoresExample},
+  "rationale": "one-paragraph independent verdict grounded in the weighted criteria"
 }`
 }
 
@@ -471,6 +549,8 @@ export function designToText(d: StrainDesign, results?: ExperimentalResult[]): s
       ? `\nEvidence grade: ${EVIDENCE_GRADE_LABELS[d.evidence]} (measured — outranks prediction)`
       : ''
   const measured = results?.length ? `\n${resultsToText(results, [d])}` : ''
+  const simBlock = formatSimulationEvidence(d.simulation)
+  const simLine = simBlock ? `\nDeterministic simulation:\n${simBlock}` : ''
   const targets = (d.metabolicTargets ?? []).map((target) =>
     `- ${target.name} (${METABOLIC_TARGET_LABELS[target.category]}${target.cofactors?.length ? `; ${target.cofactors.join(', ')}` : ''}): ${target.hypothesis} Readout: ${target.readout} Limitation: ${target.limitation}`
   )
@@ -485,7 +565,7 @@ ${interventions || '  (none)'}
 Mechanism: ${d.mechanism}
 Predicted effect: ${d.predictedEffect}${prediction}
 Risks: ${d.risks.join('; ') || 'none noted'}
-Novelty (self/assessed): ${d.novelty}/10${evidenceLine}${measured}`
+Novelty (self/assessed): ${d.novelty}/10${evidenceLine}${simLine}${measured}`
 }
 
 /** Render a design's wet-lab results as decisive, ground-truth evidence. */
