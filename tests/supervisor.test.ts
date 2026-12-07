@@ -394,8 +394,9 @@ describe('supervisor orchestration', () => {
     })
     store.upsertDesign({ ...design('d1'), reviewCount: 2, elo: 1300 })
     store.upsertDesign({ ...design('d2'), reviewCount: 2, elo: 1250 })
-    c.computeBudget.targetDesigns = 2
+    c.computeBudget.targetDesigns = 20
     c.computeBudget.maxCycles = 6
+    c.tournamentConfig.randomizeOrder = false
     await supervisor.run()
 
     const reviewTypes = new Set(store.getSnapshot(c.id)!.reviews.map((r) => r.type))
