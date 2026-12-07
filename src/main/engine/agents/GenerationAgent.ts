@@ -3,6 +3,7 @@ import { effectiveHost, formatHost, inEngineeringScope } from '@shared/engineeri
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
 import { generationPrompt, knowledgeQueries, SYSTEM_PREAMBLE, type GenerationStrategy } from '../prompts'
+import { gatherToolEvidence } from '../ToolLoop'
 import { coerceDesign, groundingMeta, toDesignObjects } from './util'
 
 /**
@@ -36,11 +37,19 @@ export class GenerationAgent {
     }
     // What the project has already recorded about this goal.
     const knowledge = await this.ctx.knowledgeContext(campaign.id, knowledgeQueries(campaign))
+    // Optional ReAct grounding via user-registered MCP servers.
+    const toolEvidence = await gatherToolEvidence(
+      this.ctx,
+      campaign.id,
+      'generation',
+      `Generate ${count} strain designs (${strategy}) to ${campaign.objective} ${campaign.productTarget} in ${formatHost(effectiveHost(campaign))}. Goal: ${campaign.goal.slice(0, 600)}`
+    )
 
     const prompt = generationPrompt(campaign, strategy, {
       count,
       literature,
       knowledge: knowledge?.text,
+      toolEvidence,
       metaFeedback,
       empiricalPriors,
       existingTitles: existingTitles.slice(-20)

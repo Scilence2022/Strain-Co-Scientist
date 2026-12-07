@@ -580,12 +580,36 @@ export function DesignDrawer({
               {design.citations.length ? (
                 design.citations.map((c, i) => (
                   <div className="reference-item" key={i}>
-                    {c.url ? (
-                      <a href={c.url} target="_blank" rel="noreferrer">
-                        {c.title} ↗
-                      </a>
-                    ) : (
-                      <b>{c.title}</b>
+                    <div className="row wrap gap-sm">
+                      {c.url ? (
+                        <a href={c.url} target="_blank" rel="noreferrer">
+                          {c.title} ↗
+                        </a>
+                      ) : (
+                        <b>{c.title}</b>
+                      )}
+                      {c.verification && (
+                        <span
+                          className={`badge ${
+                            c.verification.status === 'verified'
+                              ? 'ok'
+                              : c.verification.status === 'contradicted'
+                                ? 'err'
+                                : c.verification.status === 'metadata-mismatch'
+                                  ? 'warn'
+                                  : ''
+                          }`}
+                          title={c.verification.note}
+                        >
+                          {t(`designs.citationStatus.${c.verification.status}`)}
+                        </span>
+                      )}
+                    </div>
+                    {c.verification?.note && (
+                      <div className="hint" style={{ fontSize: 'var(--fs-xs)' }}>
+                        {c.verification.resolvedDoi ? `DOI: ${c.verification.resolvedDoi} · ` : ''}
+                        {c.verification.note}
+                      </div>
                     )}
                     {c.note && <p className="prose">{c.note}</p>}
                   </div>

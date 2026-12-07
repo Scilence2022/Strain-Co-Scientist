@@ -9,6 +9,7 @@ const api: PreloadBridge = {
   getSettings: () => ipcRenderer.invoke('getSettings'),
   saveSettings: (settings) => ipcRenderer.invoke('saveSettings', settings),
   testMcp: (...args) => ipcRenderer.invoke('testMcp', ...args),
+  testRegistryMcp: (server) => ipcRenderer.invoke('testRegistryMcp', server),
   pingLlm: (...args) => ipcRenderer.invoke('pingLlm', ...args),
   listProviderModels: (...args) => ipcRenderer.invoke('listProviderModels', ...args),
   runCitationReview: (input) => ipcRenderer.invoke('runCitationReview', input),
@@ -26,8 +27,15 @@ const api: PreloadBridge = {
   listKnowledgeEntries: (...args) => ipcRenderer.invoke('listKnowledgeEntries', ...args),
   saveKnowledgeEntry: (...args) => ipcRenderer.invoke('saveKnowledgeEntry', ...args),
   removeKnowledgeEntry: (...args) => ipcRenderer.invoke('removeKnowledgeEntry', ...args),
+  listSharedKnowledgeEntries: () => ipcRenderer.invoke('listSharedKnowledgeEntries'),
+  saveSharedKnowledgeEntry: (...args) => ipcRenderer.invoke('saveSharedKnowledgeEntry', ...args),
+  removeSharedKnowledgeEntry: (entryId) => ipcRenderer.invoke('removeSharedKnowledgeEntry', entryId),
+  promoteKnowledgeEntry: (...args) => ipcRenderer.invoke('promoteKnowledgeEntry', ...args),
+  searchGlobalKnowledge: (...args) => ipcRenderer.invoke('searchGlobalKnowledge', ...args),
   listKnowledgeProposals: (...args) => ipcRenderer.invoke('listKnowledgeProposals', ...args),
   removeKnowledgeProposal: (...args) => ipcRenderer.invoke('removeKnowledgeProposal', ...args),
+  exportProjectArchive: (campaignId) => ipcRenderer.invoke('exportProjectArchive', campaignId),
+  importProjectArchive: (...args) => ipcRenderer.invoke('importProjectArchive', ...args),
 
   regenerateOverview: (id) => ipcRenderer.invoke('regenerateOverview', id),
 

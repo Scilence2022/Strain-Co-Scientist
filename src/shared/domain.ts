@@ -330,10 +330,24 @@ export interface ConstructSuggestion {
   source: 'codexomics' | 'model'
 }
 
+export type CitationVerificationStatus = 'verified' | 'metadata-mismatch' | 'unverified' | 'contradicted'
+
+export interface CitationVerification {
+  status: CitationVerificationStatus
+  checkedAt: number
+  resolvedDoi?: string
+  canonicalTitle?: string
+  venue?: string
+  year?: number
+  source: 'crossref' | 'europepmc' | 'library'
+  note?: string
+}
+
 export interface Citation {
   title: string
   url?: string
   note?: string
+  verification?: CitationVerification
 }
 
 export type DesignOrigin = 'generated' | 'evolved' | 'expert'
@@ -824,6 +838,34 @@ export interface McpServerConfig {
   accessToken?: string
 }
 
+export type McpTransportKind = 'streamable-http' | 'stdio'
+
+/**
+ * Generic user-configured MCP server entry in the extensible tool registry.
+ * Supports both remote Streamable HTTP servers and local stdio subprocesses,
+ * with explicit per-agent and per-tool allowlists for controlled Tool-Use.
+ */
+export interface McpRegistryServerConfig {
+  id: string
+  name: string
+  enabled: boolean
+  transport: McpTransportKind
+  /** Required when transport === 'streamable-http'. */
+  url?: string
+  /** Optional bearer token for HTTP servers (encrypted via safeStorage). */
+  accessToken?: string
+  /** Executable path or command when transport === 'stdio'. */
+  command?: string
+  /** CLI arguments for stdio servers. */
+  args?: string[]
+  /** Extra environment variables for stdio servers. */
+  env?: Record<string, string>
+  /** Which agents may discover and call tools on this server (defaults to generation/reflection/evolution). */
+  allowedAgents?: AgentRole[]
+  /** Optional explicit tool-name allowlist; omitted allows all discovered tools on this server. */
+  allowedTools?: string[]
+}
+
 export interface AppSettings {
   llm: {
     /** Default/active provider — seeds new model selections in the UI. */
@@ -841,6 +883,8 @@ export interface AppSettings {
   mcp: {
     deepResearch: McpServerConfig
     codexomics: McpServerConfig
+    /** Extensible registry of additional HTTP/stdio MCP servers for agent tool-use. */
+    servers?: McpRegistryServerConfig[]
   }
   run: {
     /** Max concurrent worker tasks. */

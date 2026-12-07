@@ -80,6 +80,11 @@ function mapSecrets(settings: AppSettings, transform: (value: string) => string)
   if (copy.mcp.codexomics.accessToken) {
     copy.mcp.codexomics.accessToken = transform(copy.mcp.codexomics.accessToken)
   }
+  if (copy.mcp.servers) {
+    for (const srv of copy.mcp.servers) {
+      if (srv?.accessToken) srv.accessToken = transform(srv.accessToken)
+    }
+  }
   return copy
 }
 

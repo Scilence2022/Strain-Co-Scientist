@@ -207,6 +207,7 @@ export function generationPrompt(
     existingTitles?: string[]
     empiricalPriors?: string
     knowledge?: string
+    toolEvidence?: string
   }
 ): string {
   const strategyInstructions: Record<GenerationStrategy, string> = {
@@ -221,6 +222,7 @@ export function generationPrompt(
 ${strategyInstructions[strategy]}
 ${opts.knowledge ? `\n${KNOWLEDGE_BLOCK}\n${opts.knowledge}\n` : ''}
 ${opts.literature ? `\nLITERATURE EVIDENCE:\n${opts.literature}\n` : ''}
+${opts.toolEvidence ? `\nEXTERNAL MCP TOOL EVIDENCE:\n${opts.toolEvidence}\n` : ''}
 ${opts.metaFeedback ? `\nMETA-REVIEW FEEDBACK (apply selectively, do not overfit):\n${opts.metaFeedback}\n` : ''}
 ${opts.empiricalPriors ? `\nEMPIRICAL PRIORS FROM THIS CAMPAIGN'S WET-LAB RESULTS (compare controls and conditions before generalizing):\n${opts.empiricalPriors}\n` : ''}
 ${opts.existingTitles?.length ? `\nEXISTING DESIGN TITLES (avoid duplicating these):\n- ${opts.existingTitles.join('\n- ')}\n` : ''}
@@ -243,7 +245,8 @@ export function reviewPrompt(
   literature?: string,
   geneEvidence?: string,
   results?: ExperimentalResult[],
-  knowledge?: string
+  knowledge?: string,
+  extra?: { citationEvidence?: string; relatedEvidence?: string; toolEvidence?: string }
 ): string {
   const modeInstructions: Record<ReviewType, string> = {
     initial: `INITIAL REVIEW (no external tools). Quickly assess correctness, quality, novelty, and a preliminary safety check. Aim to discard flawed, trivial, or unsafe designs. Be decisive.`,
@@ -265,8 +268,11 @@ export function reviewPrompt(
 DESIGN UNDER REVIEW:
 ${designToText(design, results)}
 ${knowledge ? `\n${KNOWLEDGE_BLOCK}\n${knowledge}\n` : ''}
+${extra?.relatedEvidence ? `\nRELATED DESIGNS & MEASURED NEIGHBOR EVIDENCE (evidence graph):\n${extra.relatedEvidence}\n` : ''}
+${extra?.citationEvidence ? `\nAUTOMATED CITATION VERIFICATION (penalise fabricated or mismatched citations; treat unverified references with caution):\n${extra.citationEvidence}\n` : ''}
 ${literature ? `\nLITERATURE EVIDENCE:\n${literature}\n` : ''}
 ${geneEvidence ? `\nGENOMIC EVIDENCE (CodeXomics):\n${geneEvidence}\n` : ''}
+${extra?.toolEvidence ? `\nEXTERNAL MCP TOOL EVIDENCE:\n${extra.toolEvidence}\n` : ''}
 
 You are the Reflection agent acting as a rigorous peer reviewer.
 ${modeInstructions[type]}
@@ -359,6 +365,8 @@ export function evolutionPrompt(
     empiricalPriors?: string
     parentResults?: ExperimentalResult[]
     knowledge?: string
+    relatedEvidence?: string
+    toolEvidence?: string
   }
 ): string {
   const strategyInstructions: Record<EvolutionStrategy, string> = {
@@ -376,7 +384,9 @@ export function evolutionPrompt(
 You are the Evolution agent. ${EVOLUTION_STRATEGY_LABELS[strategy]}: ${strategyInstructions[strategy]}
 Produce a distinct design. Reassess the target hypotheses, their expected effects, and the readouts and limitations for the revised interventions.
 ${opts.knowledge ? `\n${KNOWLEDGE_BLOCK}\n${opts.knowledge}\n` : ''}
+${opts.relatedEvidence ? `\nRELATED DESIGNS & MEASURED NEIGHBOR EVIDENCE (evidence graph):\n${opts.relatedEvidence}\n` : ''}
 ${opts.literature ? `\nLITERATURE EVIDENCE:\n${opts.literature}\n` : ''}
+${opts.toolEvidence ? `\nEXTERNAL MCP TOOL EVIDENCE:\n${opts.toolEvidence}\n` : ''}
 ${opts.metaFeedback ? `\nMETA-REVIEW FEEDBACK:\n${opts.metaFeedback}\n` : ''}
 ${opts.empiricalPriors ? `\nEMPIRICAL PRIORS FROM WET-LAB RESULTS (compare controls and conditions before generalizing):\n${opts.empiricalPriors}\n` : ''}
 

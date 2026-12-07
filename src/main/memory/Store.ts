@@ -43,6 +43,9 @@ import {
   encryptSettingsSecrets,
   type SecretCipher
 } from './SecretStore'
+import { SqliteStorage } from './SqliteStorage'
+import type { GlobalSearchHit } from '@shared/ipc'
+import type { KnowledgeEntry } from '@shared/knowledge'
 
 const MAX_EVENTS = 2000
 
@@ -115,6 +118,7 @@ export class Store {
   private settings: AppSettings = structuredClone(DEFAULT_SETTINGS)
   private writes: Promise<unknown> = Promise.resolve()
   private cipher: SecretCipher
+  private sqlite: SqliteStorage | null
 
   constructor(rootOverride?: string, cipher: SecretCipher = electronSecretCipher()) {
     this.cipher = cipher
@@ -122,7 +126,13 @@ export class Store {
     this.campaignsDir = join(this.root, 'campaigns')
     this.settingsPath = join(this.root, 'settings.json')
     mkdirSync(this.campaignsDir, { recursive: true })
+    this.sqlite = SqliteStorage.open(this.root)
     this.loadAll()
+  }
+
+  /** Whether the embedded SQLite (WAL + FTS5) backend is active. */
+  get sqliteEnabled(): boolean {
+    return this.sqlite !== null
   }
 
   // -- Settings -------------------------------------------------------------
@@ -156,6 +166,39 @@ export class Store {
         this.settings = structuredClone(DEFAULT_SETTINGS)
       }
     }
+    // 1) Load campaigns persisted in SQLite (primary indexed store when available).
+    const recoverInterrupted = (snap: CampaignSnapshot): boolean => {
+      let recovered = false
+      if (snap.campaign.status === 'running') {
+        snap.campaign.status = 'paused'
+        recovered = true
+      }
+      for (const task of snap.tasks) {
+        if (task.state === 'queued' || task.state === 'running') {
+          task.state = 'cancelled'
+          task.finishedAt = Date.now()
+          task.error = 'Interrupted by application shutdown or restart'
+          recovered = true
+        }
+      }
+      return recovered
+    }
+
+    if (this.sqlite) {
+      for (const rawSnap of this.sqlite.listCampaignSnapshots()) {
+        try {
+          const snap = normalizeSnapshot(rawSnap)
+          this.assertId(snap.campaign.id)
+          const recovered = recoverInterrupted(snap)
+          this.cache.set(snap.campaign.id, snap)
+          if (recovered) this.markDirty(snap.campaign.id)
+        } catch (err) {
+          console.error('Could not load campaign snapshot from SQLite', err)
+        }
+      }
+    }
+
+    // 2) Scan legacy snapshot.json directories and migrate any missing or newer snapshots into SQLite.
     if (!existsSync(this.campaignsDir)) return
     for (const dir of readdirSync(this.campaignsDir)) {
       const file = join(this.campaignsDir, dir, 'snapshot.json')
@@ -164,22 +207,13 @@ export class Store {
         const snap = normalizeSnapshot(JSON.parse(readFileSync(file, 'utf8')) as CampaignSnapshot)
         this.assertId(snap.campaign.id)
         if (snap.campaign.id !== dir) throw new Error('Campaign directory does not match its id')
+        const existing = this.cache.get(snap.campaign.id)
+        if (existing && existing.campaign.updatedAt >= snap.campaign.updatedAt) continue
         // Workers cannot survive a process restart. Keep their results, but
         // expose an honest, resumable state instead of a permanent Running badge.
-        let recovered = false
-        if (snap.campaign.status === 'running') {
-          snap.campaign.status = 'paused'
-          recovered = true
-        }
-        for (const task of snap.tasks) {
-          if (task.state === 'queued' || task.state === 'running') {
-            task.state = 'cancelled'
-            task.finishedAt = Date.now()
-            task.error = 'Interrupted by application shutdown or restart'
-            recovered = true
-          }
-        }
+        const recovered = recoverInterrupted(snap)
         this.cache.set(snap.campaign.id, snap)
+        this.sqlite?.upsertCampaignSnapshot(snap)
         if (recovered) this.markDirty(snap.campaign.id)
       } catch (err) {
         console.error(`Could not load campaign snapshot: ${file}`, err)
@@ -222,9 +256,65 @@ export class Store {
     const dir = join(this.campaignsDir, id)
     await this.enqueue(async () => {
       await fs.rm(dir, { recursive: true, force: true })
+      this.sqlite?.deleteCampaign(id)
       this.cache.delete(id)
       this.dirty.delete(id)
     })
+  }
+
+  /** Serialized access to the cross-project shared knowledge folder (chassis + lab tiers). */
+  withSharedKnowledgeDirectory<T>(
+    operation: (directory: string, write: (name: string, value: unknown) => Promise<void>) => Promise<T>
+  ): Promise<T> {
+    return this.enqueue(async () => {
+      const directory = join(this.root, 'shared-knowledge')
+      return operation(directory, async (name, value) => {
+        await fs.mkdir(directory, { recursive: true, mode: 0o700 })
+        await this.atomicWrite(join(directory, name), value)
+      })
+    })
+  }
+
+  /** Mirror knowledge entries into the SQLite FTS5 index for cross-project search. */
+  syncKnowledgeIndex(tierScope: 'project' | 'shared', campaignId: string, entries: KnowledgeEntry[]): void {
+    const title = tierScope === 'shared'
+      ? 'Shared knowledge'
+      : this.cache.get(campaignId)?.campaign.title ?? campaignId
+    try {
+      this.sqlite?.syncKnowledgeEntries(tierScope, campaignId, title, entries)
+    } catch (err) {
+      console.error('Could not sync knowledge index to SQLite', err)
+    }
+  }
+
+  /** Cross-project full-text search via SQLite FTS5 (falls back to in-memory scan). */
+  searchGlobal(query: string, opts: { campaignId?: string; limit?: number } = {}): GlobalSearchHit[] {
+    if (this.sqlite) {
+      return this.sqlite.searchGlobal(query, opts)
+    }
+    const needle = query.trim().toLowerCase()
+    if (!needle) return []
+    const limit = Math.max(1, Math.min(100, opts.limit ?? 30))
+    const hits: GlobalSearchHit[] = []
+    for (const snap of this.cache.values()) {
+      if (opts.campaignId && snap.campaign.id !== opts.campaignId) continue
+      for (const d of snap.designs) {
+        const text = `${d.title}\n${d.summary}\n${d.mechanism}`
+        if (text.toLowerCase().includes(needle)) {
+          hits.push({
+            recordId: d.id,
+            kind: 'design',
+            campaignId: snap.campaign.id,
+            campaignTitle: snap.campaign.title,
+            title: d.title,
+            snippet: d.summary.slice(0, 200),
+            score: 1
+          })
+          if (hits.length >= limit) return hits
+        }
+      }
+    }
+    return hits
   }
 
   /** Keep library file operations ordered with project deletion and snapshot writes. */
@@ -447,12 +537,19 @@ export class Store {
           const contents = structuredClone(snap)
           await fs.mkdir(dir, { recursive: true, mode: 0o700 })
           await this.atomicWrite(join(dir, 'snapshot.json'), contents)
+          this.sqlite?.upsertCampaignSnapshot(contents)
         } catch (err) {
           this.dirty.add(id)
           throw err
         }
       }
     })
+  }
+
+  /** Flush pending writes and close the SQLite handle cleanly. */
+  async close(): Promise<void> {
+    await this.flush()
+    this.sqlite?.close()
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -482,7 +579,8 @@ function mergeSettings(base: AppSettings, raw: Partial<AppSettings>): AppSetting
     llm: migrateLlm(base.llm, (raw.llm ?? {}) as Record<string, unknown>),
     mcp: {
       deepResearch: { ...base.mcp.deepResearch, ...raw.mcp?.deepResearch },
-      codexomics: { ...base.mcp.codexomics, ...raw.mcp?.codexomics }
+      codexomics: { ...base.mcp.codexomics, ...raw.mcp?.codexomics },
+      ...(Array.isArray(raw.mcp?.servers) ? { servers: raw.mcp.servers } : {})
     },
     run: { ...base.run, ...raw.run },
     safety: { ...base.safety, ...raw.safety },

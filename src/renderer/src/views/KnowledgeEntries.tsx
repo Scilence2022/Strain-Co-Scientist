@@ -34,6 +34,7 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
   const openSource = useStore((state) => state.openKnowledgeSource)
   const openDesign = useStore((state) => state.openDesign)
   const [entries, setEntries] = useState<KnowledgeEntry[] | null>(null)
+  const [sharedEntries, setSharedEntries] = useState<KnowledgeEntry[]>([])
   const [literature, setLiterature] = useState<LiteratureRecord[]>([])
   const [failed, setFailed] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -50,8 +51,12 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
   useEffect(() => {
     let cancelled = false
     setFailed(false)
-    void Promise.all([window.api.listKnowledgeEntries(campaign.id), window.api.listLiterature(campaign.id)]).then(
-      ([list, papers]) => { if (!cancelled) { setEntries(list); setLiterature(papers) } },
+    void Promise.all([
+      window.api.listKnowledgeEntries(campaign.id),
+      window.api.listLiterature(campaign.id),
+      window.api.listSharedKnowledgeEntries().catch(() => [] as KnowledgeEntry[])
+    ]).then(
+      ([list, papers, shared]) => { if (!cancelled) { setEntries(list); setLiterature(papers); setSharedEntries(shared) } },
       () => { if (!cancelled) setFailed(true) }
     )
     return () => { cancelled = true }
@@ -194,6 +199,24 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
             <div className="row gap-sm wrap">
               <span className="hint">{entry.author} · {t('knowledge.updatedAt', { date: date(entry.updatedAt) })}</span>
               <span className="spacer" />
+              {entry.status === 'active' && (entry.host || campaign.host.preset !== 'agnostic') && (
+                <button
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={() => void run(async () => setSharedEntries(await window.api.promoteKnowledgeEntry(campaign.id, entry.id, 'chassis')))}
+                >
+                  {t('knowledge.promoteToChassis')}
+                </button>
+              )}
+              {entry.status === 'active' && (
+                <button
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={() => void run(async () => setSharedEntries(await window.api.promoteKnowledgeEntry(campaign.id, entry.id, 'lab')))}
+                >
+                  {t('knowledge.promoteToLab')}
+                </button>
+              )}
               {entry.status === 'active' && <button className="btn btn-sm" disabled={busy}
                 onClick={() => setEditor({ entry, status: 'refuted' })}>{t('knowledge.refuteEntry')}</button>}
               <button className="btn btn-sm" disabled={busy} onClick={() => setEditor({ entry })}>{t('workbench.edit')}</button>
@@ -202,6 +225,41 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
           </article>
         ))}
       </section>
+      {sharedEntries.length > 0 && (
+        <section className="col gap-sm">
+          <div className="col" style={{ gap: 2 }}>
+            <h3>{t('knowledge.sharedHeading', { count: sharedEntries.length })}</h3>
+            <p className="hint">{t('knowledge.sharedHelp')}</p>
+          </div>
+          {sharedEntries.map((entry) => (
+            <article className="card knowledge-entry col gap-sm" key={entry.id}>
+              <div className="row gap-sm wrap">
+                <span className="badge">{t(`knowledge.tier.${entry.tier ?? 'chassis'}`)}</span>
+                <span className="badge accent">{t(`knowledge.entryKind.${entry.kind}`)}</span>
+                <EntryStatusBadge status={entry.status} />
+                {scopeLabel(entry)}
+              </div>
+              <p className="knowledge-entry-statement">{entry.statement}</p>
+              {entry.notes && <p className="muted knowledge-entry-notes">{entry.notes}</p>}
+              <div className="row gap-sm wrap">
+                <span className="hint">
+                  {entry.author}
+                  {entry.originProjectTitle ? ` · ${entry.originProjectTitle}` : ''}
+                  {' · '}{t('knowledge.updatedAt', { date: date(entry.updatedAt) })}
+                </span>
+                <span className="spacer" />
+                <button
+                  className="btn btn-sm btn-ghost"
+                  disabled={busy}
+                  onClick={() => void run(async () => setSharedEntries(await window.api.removeSharedKnowledgeEntry(entry.id)))}
+                >
+                  {t('projects.delete')}
+                </button>
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
       {editor && <EntryEditor key={editor.entry?.id ?? editor.proposal?.id ?? 'new'} entry={editor.entry} proposal={editor.proposal}
         status={editor.status} sourceOptions={options} pathways={pathways} disabled={busy}
         onSave={(input, id) => void run(async () => {

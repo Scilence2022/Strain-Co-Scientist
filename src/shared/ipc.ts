@@ -26,6 +26,7 @@ import type {
   Match,
   TournamentConfig,
   LLMProvider,
+  McpRegistryServerConfig,
   McpServerConfig,
   ModelRef,
   ProviderAccountConfig,
@@ -145,12 +146,32 @@ export interface ExportFileResult {
   message?: string
 }
 
+export interface GlobalSearchHit {
+  recordId: string
+  kind: 'design' | 'review' | 'result' | 'roadmap' | 'knowledge'
+  campaignId: string
+  campaignTitle: string
+  title: string
+  snippet: string
+  score: number
+}
+
+export interface ProjectArchiveImportResult {
+  ok: boolean
+  cancelled?: boolean
+  campaign?: Campaign
+  knowledgeEntries?: number
+  literatureRecords?: number
+  message?: string
+}
+
 /** Invoke channels: renderer → main, request/response. */
 export interface IpcApi {
   // Settings
   getSettings(): Promise<AppSettings>
   saveSettings(settings: AppSettings): Promise<AppSettings>
   testMcp(server: 'deepResearch' | 'codexomics', draft?: McpServerConfig): Promise<McpTestResult>
+  testRegistryMcp(server: McpRegistryServerConfig): Promise<Omit<McpTestResult, 'server'> & { serverId: string }>
   pingLlm(draft?: ProviderModelProbe): Promise<LlmPingResult>
   /** Discover models for the supplied credentials, falling back to saved credentials. */
   listProviderModels(provider: LLMProvider, draft?: ProviderCredentials): Promise<ModelListResult>
@@ -170,14 +191,24 @@ export interface IpcApi {
   /** Passages of the project's attached full texts matching the query; indexes attachments first. */
   searchLiteratureFullText(projectId: string, query: string): Promise<LiteratureFullTextResult>
 
-  // Knowledge entries
+  // Knowledge entries (project + shared chassis/lab tiers)
   listKnowledgeEntries(projectId: string): Promise<KnowledgeEntry[]>
   /** Create an entry, or replace the one with `entryId`; returns the updated list. */
   saveKnowledgeEntry(projectId: string, input: KnowledgeEntryInput, entryId: string | null): Promise<KnowledgeEntry[]>
   removeKnowledgeEntry(projectId: string, entryId: string): Promise<KnowledgeEntry[]>
+  listSharedKnowledgeEntries(): Promise<KnowledgeEntry[]>
+  saveSharedKnowledgeEntry(input: KnowledgeEntryInput, entryId: string | null): Promise<KnowledgeEntry[]>
+  removeSharedKnowledgeEntry(entryId: string): Promise<KnowledgeEntry[]>
+  promoteKnowledgeEntry(projectId: string, entryId: string, tier: 'chassis' | 'lab'): Promise<KnowledgeEntry[]>
+  /** Cross-project SQLite FTS5 search (falls back to in-memory scan if SQLite is unavailable). */
+  searchGlobalKnowledge(query: string, opts?: { campaignId?: string; limit?: number }): Promise<GlobalSearchHit[]>
   /** Entries proposed by calibration reviews, awaiting confirmation. */
   listKnowledgeProposals(projectId: string): Promise<KnowledgeProposal[]>
   removeKnowledgeProposal(projectId: string, proposalId: string): Promise<KnowledgeProposal[]>
+
+  // Portable project archives (.scs)
+  exportProjectArchive(campaignId: string): Promise<ExportFileResult>
+  importProjectArchive(rawJson?: string): Promise<ProjectArchiveImportResult>
 
   // Research overview
   regenerateOverview(campaignId: string): Promise<OverviewGenResult>

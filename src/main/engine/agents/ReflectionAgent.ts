@@ -1,10 +1,12 @@
 import type { Campaign, Review, ReviewType, StrainDesign, CriterionKey } from '@shared/domain'
 import { CRITERIA_KEYS } from '@shared/domain'
 import { effectiveHost } from '@shared/engineering'
+import { evidenceSummaryForDesign } from '@shared/evidenceGraph'
 import { knowledgeProposalSchema, type KnowledgeProposalInput } from '@shared/knowledge'
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
 import { knowledgeQueries, reviewPrompt, SYSTEM_PREAMBLE } from '../prompts'
+import { gatherToolEvidence } from '../ToolLoop'
 import { clampScore, groundingMeta, uniqueTargets, type Grounding } from './util'
 import { resultFingerprint } from '../learn/Calibration'
 
@@ -70,8 +72,10 @@ export class ReflectionAgent {
     design: StrainDesign,
     type: ReviewType,
     metaFeedback?: string
-  ): Promise<{ review: Review; proposals: KnowledgeProposalInput[]; knowledge: Grounding | undefined }> {    let literature: string | undefined
+  ): Promise<{ review: Review; proposals: KnowledgeProposalInput[]; knowledge: Grounding | undefined }> {
+    let literature: string | undefined
     let geneEvidence: string | undefined
+    let citationEvidence: string | undefined
 
     if (type === 'full' || type === 'deep-verification') {
       if (this.ctx.deepResearch.available) {
@@ -91,6 +95,19 @@ export class ReflectionAgent {
           if (lines.length) geneEvidence = lines.join('\n')
         }
       }
+      // Automated citation verification against project library, Crossref, and Europe PMC.
+      if (this.ctx.verifyCitations && design.citations.length) {
+        try {
+          const verified = await this.ctx.verifyCitations(campaign.id, design, this.ctx.signal)
+          if (verified.updated) design.citations = verified.citations
+          citationEvidence = verified.summary
+        } catch (err) {
+          this.ctx.signal?.throwIfAborted()
+          this.ctx.log(campaign.id, 'reflection', 'warning',
+            `Citation verification skipped: ${err instanceof Error ? err.message : String(err)}`,
+            { designId: design.id })
+        }
+      }
     }
 
     // Ground the review on any wet-lab results for this design — decisive for a
@@ -100,6 +117,19 @@ export class ReflectionAgent {
     // What the project has recorded about this design's targets.
     const targets = design.interventions.flatMap(({ targets: genes }) => genes)
     const knowledge = await this.ctx.knowledgeContext(campaign.id, knowledgeQueries(campaign, targets, [design.title]))
+    // Neighbor evidence from the normalized RDF evidence graph (lineage + shared targets/sources).
+    const relatedEvidence = typeof this.ctx.store?.getDesigns === 'function' && typeof this.ctx.store?.getResults === 'function'
+      ? evidenceSummaryForDesign(campaign.id, design.id, this.ctx.store.getDesigns(campaign.id), this.ctx.store.getResults(campaign.id))
+      : undefined
+    // Optional ReAct grounding via user-registered MCP servers.
+    const toolEvidence = type !== 'initial'
+      ? await gatherToolEvidence(
+          this.ctx,
+          campaign.id,
+          'reflection',
+          `${type} review of design "${design.title}" targeting [${targets.join(', ')}] for ${campaign.productTarget}.`
+        )
+      : undefined
     const prompt = `${reviewPrompt(
       campaign,
       design,
@@ -107,7 +137,8 @@ export class ReflectionAgent {
       literature,
       geneEvidence,
       results.length ? results : undefined,
-      knowledge?.text
+      knowledge?.text,
+      { citationEvidence, relatedEvidence, toolEvidence }
     )}${metaFeedback ? `\n\nMETA-REVIEW FEEDBACK TO HONOUR:\n${metaFeedback}` : ''}`
 
     const res = await this.ctx.llm.complete({

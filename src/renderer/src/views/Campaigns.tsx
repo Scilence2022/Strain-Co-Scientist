@@ -41,11 +41,30 @@ export function Campaigns(): JSX.Element {
     await selectCampaign(useStore.getState().campaigns[0]?.id ?? null)
   }
 
+  const onImportArchive = async () => {
+    const res = await window.api.importProjectArchive()
+    if (res.ok && res.campaign) {
+      await refreshCampaigns()
+      await selectCampaign(res.campaign.id)
+      setView('dashboard')
+    } else if (!res.cancelled && res.message) {
+      useStore.getState().reportError(res.message)
+    }
+  }
+
+  const onExportArchive = async (id: string) => {
+    const res = await window.api.exportProjectArchive(id)
+    if (!res.ok && !res.cancelled && res.message) {
+      useStore.getState().reportError(res.message)
+    }
+  }
+
   return (
     <div className="page">
-      <div className="row" style={{ marginBottom: 18 }}>
+      <div className="row gap-sm" style={{ marginBottom: 18 }}>
         <h2 style={{ fontSize: 'var(--fs-xl)' }}>{t('common.researchProjects')}</h2>
         <span className="spacer" />
+        <button className="btn" onClick={onImportArchive}>{t('projects.importArchive')}</button>
         <button className="btn btn-primary" onClick={() => setCreating(true)}>
           <IconPlus size={15} />{' '}{t('projects.newProject')}</button>
       </div>
@@ -117,6 +136,13 @@ export function Campaigns(): JSX.Element {
                           <IconPlay size={14} />
                         </button>
                       )}
+                      <button
+                        className="btn btn-sm btn-ghost"
+                        title={t('projects.exportArchive')}
+                        onClick={() => onExportArchive(c.id)}
+                      >
+                        .scs
+                      </button>
                       <button
                         className="btn btn-icon btn-ghost"
                         title={t('projects.delete')}

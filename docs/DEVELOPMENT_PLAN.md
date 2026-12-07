@@ -83,23 +83,26 @@ A full review of `src/main/`, `src/shared/`, `src/renderer/`, and `tests/` ident
 
 ---
 
-## 4. Phase P1 — Knowledge Compounding, Citation Grounding & Extensible Tooling
+## 4. Phase P1 — Knowledge Compounding, Citation Grounding & Extensible Tooling (Completed)
+
+> Status: **Completed** — verified via `npm run check` (`typecheck` + 194 tests across 26 suites + `electron-vite build`).
 
 ### P1.1 Automated Citation Verification & Claim-Evidence Grounding
-- Integrate `citationReview` directly into `ReflectionAgent` (`full` / `deep-verification`): verify every `design.citations` entry against Crossref / PubMed / Europe PMC, fetch abstracts or attached full text where available, and score claim entailment (`verified`, `metadata-mismatch`, `unverified`, `contradicted`).
-- Display per-citation verification badges in `DesignsExplorer` and exported `experimentBrief` documents.
+- [x] Integrate automated citation verification (`src/main/reference/citationVerifier.ts`) directly into `ReflectionAgent` (`full` / `deep-verification`): verify every `design.citations` entry against the saved project library, Crossref DOI/title lookup, and Europe PMC fallback (`verified`, `metadata-mismatch`, `unverified`, `contradicted`).
+- [x] Display per-citation verification badges in `DesignsExplorer` and exported `experimentBrief` documents.
 
 ### P1.2 Three-Tier Knowledge Base & Hybrid Retrieval
-- Expand knowledge scoping into three tiers: **Project / Pathway** → **Chassis / Host (cross-project)** → **Lab Global**, with one-click promotion of validated findings into chassis-level priors.
-- Replace strict `AND`-only `MiniSearch` queries in `KnowledgeRetrieval` with **Hybrid RAG** (BM25 + biological gene/enzyme synonym expansion + optional local/provider vector embeddings fused with RRF).
-- Upgrade `evidenceGraph.ts` with canonical entity normalization and feed graph-derived conflicting/supporting neighbors back into agent context.
+- [x] Expand knowledge scoping into three tiers: **Project / Pathway** → **Chassis / Host (cross-project)** → **Lab Global**, with one-click promotion (`promoteKnowledgeEntry`) of validated findings into chassis- or lab-level priors in `KnowledgeEntries.tsx`.
+- [x] Upgrade `KnowledgeRetrieval` with **Hybrid RAG** (strict BM25 + curated biological gene/enzyme synonym expansion in `src/shared/bioSynonyms.ts` + TF-IDF cosine similarity fused via Reciprocal Rank Fusion).
+- [x] Upgrade `evidenceGraph.ts` with canonical biological entity normalization and feed graph-derived neighbor measurements (`evidenceSummaryForDesign`) back into `ReflectionAgent` and `EvolutionAgent` context.
 
 ### P1.3 Generic MCP Registry & Controlled Agent Tool-Use
-- Replace hardcoded `deepResearch` / `codexomics` slots in `McpManager` with a dynamic **MCP Server Registry** supporting both `stdio` and `streamable-http` transports, per-agent tool allowlists, and runtime discovery.
-- Enable bounded multi-step tool-use (ReAct) loops in `GenerationAgent`, `ReflectionAgent`, and `EvolutionAgent` so agents can query external bioinformatics, ELN, or simulation services on demand.
+- [x] Extend `McpManager` with a dynamic **MCP Server Registry** (`settings.mcp.servers`) supporting both `stdio` and `streamable-http` transports, encrypted access tokens, per-agent and per-tool allowlists, and runtime tool discovery.
+- [x] Implement bounded multi-step tool-use (ReAct) grounding (`src/main/engine/ToolLoop.ts`) wired into `GenerationAgent`, `ReflectionAgent`, and `EvolutionAgent` with zero overhead when no registry servers are configured.
 
-### P1.4 Storage Migration to SQLite (WAL + FTS5)
-- Implement a SQLite-backed `Store` behind the existing repository boundary (preserving atomic migration from legacy `snapshot.json` directories), eliminating full-snapshot JSON rewrites, enabling FTS5 cross-project search, and adding portable `.scs` project archive import/export.
+### P1.4 Storage Migration to SQLite (WAL + FTS5) & Portable `.scs` Archives
+- [x] Implement an embedded SQLite (`node:sqlite` WAL + FTS5) backend (`src/main/memory/SqliteStorage.ts`) inside `Store`, preserving automatic migration from legacy `snapshot.json` directories and adding cross-project FTS5 BM25 search (`searchGlobalKnowledge`).
+- [x] Add portable `.scs` project archive export and validated import (`src/main/memory/ProjectArchive.ts`) with full ID rebasing and UI controls in `Campaigns.tsx`.
 
 ---
 

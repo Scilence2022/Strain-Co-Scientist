@@ -1,5 +1,5 @@
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import type { ExportFileInput, ExportFileResult, IpcApiChannel } from '@shared/ipc'
 import type { CitationReviewInput } from '@shared/citationReview'
 import type { Engine } from '../engine/Engine'
@@ -38,6 +38,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     getSettings: () => engine.getSettings(),
     saveSettings: (settings) => engine.saveSettings(settings),
     testMcp: (server, draft) => engine.testMcp(server, draft),
+    testRegistryMcp: (server) => engine.testRegistryMcp(server),
     pingLlm: (draft) => engine.pingLlm(draft),
     listProviderModels: (provider, draft) => engine.listProviderModels(provider, draft),
     runCitationReview: async (input: CitationReviewInput) => {
@@ -77,8 +78,41 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     listKnowledgeEntries: (id) => engine.knowledge.list(id),
     saveKnowledgeEntry: (id, input, entryId) => engine.knowledge.save(id, input, entryId ?? undefined),
     removeKnowledgeEntry: (id, entryId) => engine.knowledge.remove(id, entryId),
+    listSharedKnowledgeEntries: () => engine.knowledge.listShared(),
+    saveSharedKnowledgeEntry: (input, entryId) => engine.knowledge.saveShared(input, entryId ?? undefined),
+    removeSharedKnowledgeEntry: (entryId) => engine.knowledge.removeShared(entryId),
+    promoteKnowledgeEntry: (id, entryId, tier) => engine.knowledge.promoteToShared(id, entryId, tier),
+    searchGlobalKnowledge: (query, opts) => engine.searchGlobalKnowledge(query, opts),
     listKnowledgeProposals: (id) => engine.knowledgeProposals.list(id),
     removeKnowledgeProposal: (id, proposalId) => engine.knowledgeProposals.remove(id, proposalId),
+
+    exportProjectArchive: async (id) => {
+      const { filename, contents } = await engine.exportProjectArchive(id)
+      return exportFile({
+        defaultName: filename,
+        contents,
+        filters: [{ name: 'Strain Co-Scientist Archive (.scs)', extensions: ['scs', 'json'] }]
+      })
+    },
+    importProjectArchive: async (rawJson?: string) => {
+      let contents = rawJson
+      if (!contents) {
+        const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? undefined
+        const opts = {
+          properties: ['openFile'] as Array<'openFile'>,
+          filters: [{ name: 'Strain Co-Scientist Archive (.scs / .json)', extensions: ['scs', 'json'] }]
+        }
+        const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+        if (picked.canceled || !picked.filePaths[0]) return { ok: false, cancelled: true }
+        contents = await readFile(picked.filePaths[0], 'utf8')
+      }
+      try {
+        const imported = await engine.importProjectArchive(contents)
+        return { ok: true, ...imported }
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : String(err) }
+      }
+    },
 
     regenerateOverview: (id) => engine.regenerateOverview(id),
 

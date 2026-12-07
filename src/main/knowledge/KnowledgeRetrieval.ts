@@ -1,8 +1,9 @@
 import MiniSearch from 'minisearch'
 import type { CampaignSnapshot } from '@shared/domain'
 import type { KnowledgeEntry, KnowledgeEntryKind, KnowledgeSource } from '@shared/knowledge'
-import { knowledgeAppliesTo, knowledgeScope } from '@shared/knowledge'
+import { knowledgeScope } from '@shared/knowledge'
 import { prefixSearch, tokenize } from '@shared/knowledgeText'
+import { canonicalBioTerm, expandBioQueryTerms } from '@shared/bioSynonyms'
 import { effectiveHost, selectedPathway } from '@shared/engineering'
 import type { LiteraturePassageHit, LiteratureRecord } from '@shared/literature'
 import type { Store } from '../memory/Store'
@@ -12,20 +13,113 @@ import type { KnowledgeEntries } from './KnowledgeEntries'
 
 const ENTRY_LIMIT = 5
 const PASSAGE_LIMIT = 3
+const RRF_K = 60
+const COSINE_MIN_SCORE = 0.22
 const KIND_LABELS: Record<KnowledgeEntryKind, string> = {
   finding: 'finding', 'negative-result': 'negative result', constraint: 'constraint', lesson: 'lesson'
 }
+const STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'not', 'are', 'was', 'were',
+  'has', 'have', 'had', 'its', 'our', 'their', 'can', 'may', 'but', 'only', 'when', 'where',
+  'under', 'over', 'high', 'low', 'strain', 'cell', 'cells', 'pathway', 'host', 'design'
+])
 
 export type KnowledgeContext = { text: string; entries: number; passages: number }
 
-type EntryIndex = { signature: string; index: MiniSearch<KnowledgeEntry> }
+type IndexedDoc = KnowledgeEntry & { bioTokens: string }
+type EntryIndex = {
+  signature: string
+  strictIndex: MiniSearch<IndexedDoc>
+  relaxedIndex: MiniSearch<IndexedDoc>
+  vectors: Map<string, Map<string, number>>
+  idf: Map<string, number>
+}
+
+function normalizedDocTokens(text: string): string[] {
+  const raw = tokenize(text.toLowerCase())
+  const out: string[] = []
+  for (const token of raw) {
+    if (token.length < 2 && !/\p{Script=Han}/u.test(token)) continue
+    if (STOPWORDS.has(token)) continue
+    out.push(token)
+    const canonical = canonicalBioTerm(token)
+    if (canonical && canonical !== token) out.push(canonical)
+  }
+  return out
+}
+
+function buildVectors(docs: IndexedDoc[]): { vectors: Map<string, Map<string, number>>; idf: Map<string, number> } {
+  const df = new Map<string, number>()
+  const docTfs = new Map<string, Map<string, number>>()
+  for (const doc of docs) {
+    const tokens = normalizedDocTokens(`${doc.statement} ${doc.scope ?? ''} ${doc.notes ?? ''}`)
+    const tf = new Map<string, number>()
+    for (const t of tokens) tf.set(t, (tf.get(t) ?? 0) + 1)
+    for (const t of tf.keys()) df.set(t, (df.get(t) ?? 0) + 1)
+    docTfs.set(doc.id, tf)
+  }
+  const n = Math.max(1, docs.length)
+  const idf = new Map<string, number>()
+  for (const [term, count] of df) {
+    idf.set(term, Math.log((n + 1) / (count + 1)) + 1)
+  }
+  const vectors = new Map<string, Map<string, number>>()
+  for (const [id, tf] of docTfs) {
+    const vec = new Map<string, number>()
+    let normSq = 0
+    for (const [term, freq] of tf) {
+      const weight = (1 + Math.log(freq)) * (idf.get(term) ?? 1)
+      vec.set(term, weight)
+      normSq += weight * weight
+    }
+    const norm = Math.sqrt(normSq)
+    if (norm > 0) {
+      for (const [term, w] of vec) vec.set(term, w / norm)
+    }
+    vectors.set(id, vec)
+  }
+  return { vectors, idf }
+}
+
+function cosineRank(
+  query: string,
+  vectors: Map<string, Map<string, number>>,
+  idf: Map<string, number>
+): string[] {
+  const expanded = [query, ...expandBioQueryTerms(query)].join(' ')
+  const tokens = normalizedDocTokens(expanded)
+  if (!tokens.length) return []
+  const qTf = new Map<string, number>()
+  for (const t of tokens) qTf.set(t, (qTf.get(t) ?? 0) + 1)
+  const qVec = new Map<string, number>()
+  let normSq = 0
+  for (const [term, freq] of qTf) {
+    const w = (1 + Math.log(freq)) * (idf.get(term) ?? 1)
+    qVec.set(term, w)
+    normSq += w * w
+  }
+  const qNorm = Math.sqrt(normSq)
+  if (qNorm === 0) return []
+  for (const [term, w] of qVec) qVec.set(term, w / qNorm)
+
+  const scored: { id: string; score: number }[] = []
+  for (const [id, dVec] of vectors) {
+    let dot = 0
+    for (const [term, qw] of qVec) {
+      const dw = dVec.get(term)
+      if (dw) dot += qw * dw
+    }
+    if (dot >= COSINE_MIN_SCORE) scored.push({ id, score: dot })
+  }
+  return scored.sort((a, b) => b.score - a.score).map(({ id }) => id)
+}
 
 /**
- * Retrieves the project knowledge relevant to an agent's task — active knowledge
- * entries and passages from attached literature — and renders it as a prompt
- * block. Queries are tried most specific first; every query term must match, so
- * a design's gene targets surface a recorded negative result about that gene
- * while the product and host keep broader entries reachable.
+ * Hybrid retrieval across all three knowledge tiers (`project`, `chassis`,
+ * `lab`) and attached project literature. Combines strict BM25, biological
+ * synonym expansion, and TF-IDF cosine similarity via Reciprocal Rank Fusion
+ * (RRF), so queries using gene symbols retrieve entries phrased with full
+ * enzyme or pathway names without leaking unrelated entries.
  */
 export class KnowledgeRetrieval {
   private indexes = new Map<string, EntryIndex>()
@@ -42,23 +136,45 @@ export class KnowledgeRetrieval {
     if (!terms.length) return
     const snapshot = this.store.getSnapshot(campaignId)
     if (!snapshot) return
-    // A conclusion established in another host must not steer this project's designs.
     const host = effectiveHost(snapshot.campaign)
     const pathway = selectedPathway(snapshot.campaign)
-    const active = (await this.entries.list(campaignId)).filter((entry) =>
-      entry.status === 'active' && knowledgeAppliesTo(entry, host, pathway?.id))
-    const index = this.indexFor(campaignId, active)
+    const active = await this.entries.listEffective(campaignId, host, pathway?.id)
+    const bundle = this.indexFor(campaignId, active)
     const byId = new Map(active.map((entry) => [entry.id, entry]))
     const literature = await this.library.list(campaignId)
 
-    const found = new Map<string, KnowledgeEntry>()
-    const passages: { record: LiteratureRecord; hit: LiteraturePassageHit }[] = []
-    for (const query of terms) {
-      for (const { id } of index.search(query)) {
-        if (found.size >= ENTRY_LIMIT) break
+    // Fuse rankings across strict lexical BM25, synonym-expanded search, and
+    // normalized token TF-IDF cosine similarity with Reciprocal Rank Fusion.
+    const scores = new Map<string, number>()
+    const addRankList = (ids: string[], weight: number) => {
+      ids.forEach((id, rank) => {
         const entry = byId.get(id)
-        if (entry) found.set(id, entry)
+        if (!entry) return
+        const tierBoost = entry.tier === 'chassis' ? 1.0 : entry.tier === 'lab' ? 0.92 : 1.15
+        scores.set(id, (scores.get(id) ?? 0) + (weight * tierBoost) / (RRF_K + rank + 1))
+      })
+    }
+
+    const passages: { record: LiteratureRecord; hit: LiteraturePassageHit }[] = []
+    for (let qIdx = 0; qIdx < terms.length; qIdx++) {
+      const query = terms[qIdx]
+      // Earlier queries are more specific (target + product); preserve specificity priority.
+      const queryWeight = 1 / (1 + qIdx * 0.15)
+      const strictHits = bundle.strictIndex.search(query).map(({ id }) => id)
+      addRankList(strictHits, 2.0 * queryWeight)
+
+      // Biological synonym expansion: only search with curated aliases so
+      // `pfkA` finds `phosphofructokinase` and `MVA` finds `mevalonate`.
+      const synonyms = expandBioQueryTerms(query)
+      for (const alias of synonyms) {
+        const aliasHits = bundle.relaxedIndex.search(alias).map(({ id }) => id)
+        if (aliasHits.length) addRankList(aliasHits, 1.1 * queryWeight)
       }
+
+      // Vector similarity fallback (requires meaningful non-stopword overlap).
+      const vectorHits = cosineRank(query, bundle.vectors, bundle.idf)
+      if (vectorHits.length) addRankList(vectorHits, 0.9 * queryWeight)
+
       if (passages.length >= PASSAGE_LIMIT) continue
       for (const match of (await this.fullText.search(campaignId, query)).matches) {
         const record = literature.find(({ id }) => id === match.recordId)
@@ -68,15 +184,24 @@ export class KnowledgeRetrieval {
         }
       }
     }
-    if (!found.size && !passages.length) return
+
+    const found = [...scores.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, ENTRY_LIMIT)
+      .map(([id]) => byId.get(id)!)
+      .filter(Boolean)
+
+    if (!found.length && !passages.length) return
 
     const lines: string[] = []
-    if (found.size) {
+    if (found.length) {
       const limited = host.preset === 'agnostic' ? '' : ' Host-scoped entries are limited to this project’s host.'
       lines.push(`Recorded conclusions (priors with a stated scope, not measurements of the design at hand; rely on them within scope and cite the sources).${limited}`)
-      for (const entry of found.values()) {
+      for (const entry of found) {
+        const tierPrefix = entry.tier === 'chassis' ? 'chassis · ' : entry.tier === 'lab' ? 'lab · ' : ''
         const scopeLine = knowledgeScope(entry, entry.pathwayId ? pathway?.title : undefined)
-        lines.push(`- [${KIND_LABELS[entry.kind]}] ${entry.statement}${scopeLine ? ` (scope: ${scopeLine})` : ''}` +
+        const originNote = entry.originProjectTitle ? ` [from "${entry.originProjectTitle}"]` : ''
+        lines.push(`- [${tierPrefix}${KIND_LABELS[entry.kind]}] ${entry.statement}${scopeLine ? ` (scope: ${scopeLine})` : ''}${originNote}` +
           `${entry.notes ? ` Notes: ${entry.notes}` : ''}${sourcesLine(entry.sources, snapshot, literature)}`)
       }
     }
@@ -86,20 +211,36 @@ export class KnowledgeRetrieval {
         lines.push(`- ${record.title}${record.firstAuthor ? ` (${record.firstAuthor}${record.year ? `, ${record.year}` : ''})` : ''}, ${hit.name}): ${hit.passage}`)
       }
     }
-    return { text: lines.join('\n'), entries: found.size, passages: passages.length }
+    return { text: lines.join('\n'), entries: found.length, passages: passages.length }
   }
 
-  private indexFor(campaignId: string, active: KnowledgeEntry[]): MiniSearch<KnowledgeEntry> {
-    const signature = active.map(({ id, updatedAt }) => `${id}:${updatedAt}`).join('|')
+  private indexFor(campaignId: string, active: KnowledgeEntry[]): EntryIndex {
+    const signature = active.map(({ id, updatedAt, tier }) => `${tier ?? 'project'}:${id}:${updatedAt}`).join('|')
     const existing = this.indexes.get(campaignId)
-    if (existing?.signature === signature) return existing.index
-    const index = new MiniSearch<KnowledgeEntry>({
-      fields: ['statement', 'scope', 'notes'], tokenize,
+    if (existing?.signature === signature) return existing
+
+    const docs: IndexedDoc[] = active.map((entry) => ({
+      ...entry,
+      bioTokens: expandBioQueryTerms(`${entry.statement} ${entry.scope ?? ''} ${entry.notes ?? ''}`, 16).join(' ')
+    }))
+    const strictIndex = new MiniSearch<IndexedDoc>({
+      fields: ['statement', 'scope', 'notes'],
+      tokenize,
       searchOptions: { boost: { statement: 3 }, combineWith: 'AND', prefix: prefixSearch }
     })
-    index.addAll(active.map((entry) => ({ ...entry, id: entry.id })))
-    this.indexes.set(campaignId, { signature, index })
-    return index
+    strictIndex.addAll(docs)
+
+    const relaxedIndex = new MiniSearch<IndexedDoc>({
+      fields: ['statement', 'scope', 'notes', 'bioTokens'],
+      tokenize,
+      searchOptions: { boost: { statement: 3, bioTokens: 2 }, combineWith: 'AND', prefix: prefixSearch }
+    })
+    relaxedIndex.addAll(docs)
+
+    const { vectors, idf } = buildVectors(docs)
+    const bundle: EntryIndex = { signature, strictIndex, relaxedIndex, vectors, idf }
+    this.indexes.set(campaignId, bundle)
+    return bundle
   }
 }
 
