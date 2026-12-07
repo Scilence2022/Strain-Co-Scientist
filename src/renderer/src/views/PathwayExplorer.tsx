@@ -5,17 +5,19 @@ import {
   filterPathways, PATHWAY_EVIDENCE, pathwayLeaders,
   type EngineeringDecision, type PathwayDraft, type PathwayOption, type PathwayReaction
 } from '@shared/engineering'
+import { analyzePathwayReactions } from '@shared/pathwayAnalysis'
 import { IconCheck, IconGraph, IconOverview } from '../components/Icons'
 import { MetabolicNetwork } from '../components/MetabolicNetwork'
 import { Empty, References } from '../components/ui'
 import { PathwayReactionsEditor } from './PathwayReactionsEditor'
 
-export function PathwayExplorer({ pathways, selectedId, disabled, saveError, onDecision }: {
+export function PathwayExplorer({ pathways, selectedId, disabled, saveError, onDecision, onEditPathway }: {
   pathways: PathwayOption[]
   selectedId?: string
   disabled: boolean
   saveError: string
   onDecision: (decision: EngineeringDecision) => Promise<boolean>
+  onEditPathway?: (pathway: PathwayOption) => void
 }): JSX.Element {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
@@ -81,7 +83,10 @@ export function PathwayExplorer({ pathways, selectedId, disabled, saveError, onD
               <button className="pathway-list-option" key={pathway.id} aria-current={preview.id === pathway.id}
                 onClick={() => setPreviewId(pathway.id)}>
                 <strong>{pathway.title}</strong>
-                <span className="hint">{t(`pathwayEvidence.${pathway.evidence}`)}</span>
+                <span className="hint">
+                  {t(`pathwayEvidence.${pathway.evidence}`)}
+                  {pathway.reactions?.length ? ` · ${t('pathways.reactionCount', { count: pathway.reactions.length })}` : ''}
+                </span>
                 {pathway.id === selectedId && <span className="badge accent">{t('common.selected')}</span>}
               </button>
             ))}
@@ -93,22 +98,64 @@ export function PathwayExplorer({ pathways, selectedId, disabled, saveError, onD
                 <div className="row wrap gap-sm">
                   <span className={`badge${preview.evidence === 'hypothetical' ? ' warn' : ''}`}>{t(`pathwayEvidence.${preview.evidence}`)}</span>
                   <span className="hint">{preview.source === 'model' ? t('common.modelSuggestion') : t('common.scientistEntry')}</span>
+                  {preview.steps && (
+                    <span className="badge">{t('pathways.stepsBadge', { count: preview.steps.count })}</span>
+                  )}
+                  {preview.yield && (
+                    <span className="badge">{preview.yield.value} {preview.yield.unit}</span>
+                  )}
+                  {preview.timeToValidation && (
+                    <span className="badge">{t('pathways.daysBadge', { days: preview.timeToValidation.days })}</span>
+                  )}
                 </div>
               </div>
-              <button className={preview.id === selectedId ? 'btn' : 'btn btn-primary'}
-                disabled={disabled || preview.id === selectedId} onClick={() => select(preview.id)}>
-                {preview.id === selectedId ? t('pathways.pathwaySelected') : t('pathways.useThisPathway')}
-              </button>
+              <div className="row wrap gap-sm">
+                {onEditPathway && (
+                  <button className="btn btn-sm" disabled={disabled} onClick={() => onEditPathway(preview)}>
+                    {t('pathways.editPathwayDetails')}
+                  </button>
+                )}
+                <button className={preview.id === selectedId ? 'btn' : 'btn btn-primary'}
+                  disabled={disabled || preview.id === selectedId} onClick={() => select(preview.id)}>
+                  {preview.id === selectedId ? t('pathways.pathwaySelected') : t('pathways.useThisPathway')}
+                </button>
+              </div>
             </header>
             <p className="prose">{preview.summary}</p>
+            {(preview.steps?.basis || preview.yield?.basis || preview.timeToValidation?.basis) && (
+              <div className="pathway-metrics-strip row wrap gap-sm">
+                {preview.steps && <span className="hint">{t('planning.reactionSteps')}: <strong>{preview.steps.count}</strong> ({preview.steps.basis})</span>}
+                {preview.yield && <span className="hint">{t('planning.yieldEstimate')}: <strong>{preview.yield.value} {preview.yield.unit}</strong> ({preview.yield.basis})</span>}
+                {preview.timeToValidation && <span className="hint">{t('planning.validationTime')}: <strong>{t('pathways.daysBadge', { days: preview.timeToValidation.days })}</strong> ({preview.timeToValidation.basis})</span>}
+              </div>
+            )}
             <div className="pathway-network-heading row wrap gap-sm">
-              <h4>{t('pathways.reactionNetwork')}</h4>
+              <h4>{t('pathways.reactionNetwork')}{preview.reactions?.length ? ` (${preview.reactions.length})` : ''}</h4>
               <button className="btn btn-sm" disabled={disabled} onClick={() => setEditingId(preview.id)}>
                 {preview.reactions?.length ? t('pathways.editReactions') : t('pathways.addReactions')}
               </button>
             </div>
             {preview.reactions?.length ? (
-              <MetabolicNetwork key={`${preview.id}-${networkRevision}`} reactions={preview.reactions} />
+              <>
+                {(() => {
+                  const topology = analyzePathwayReactions(preview.reactions)
+                  if (!topology.entryMetabolites.length && !topology.terminalMetabolites.length) return null
+                  return (
+                    <div className="pathway-topology-inline row wrap gap-sm">
+                      {topology.entryMetabolites.length > 0 && (
+                        <span className="hint">{t('builder.precursors')}: <strong>{topology.entryMetabolites.slice(0, 3).join(', ')}</strong></span>
+                      )}
+                      {topology.terminalMetabolites.length > 0 && (
+                        <span className="hint">{t('builder.endProducts')}: <strong>{topology.terminalMetabolites.slice(0, 3).join(', ')}</strong></span>
+                      )}
+                      {topology.ecNumbers.length > 0 && (
+                        <span className="hint">EC: {topology.ecNumbers.slice(0, 5).join(', ')}{topology.ecNumbers.length > 5 ? ` +${topology.ecNumbers.length - 5}` : ''}</span>
+                      )}
+                    </div>
+                  )
+                })()}
+                <MetabolicNetwork key={`${preview.id}-${networkRevision}`} reactions={preview.reactions} />
+              </>
             ) : (
               <div className="pathway-network-empty">
                 <Empty icon={<IconGraph size={25} />} title={t('pathways.noReactionsRecorded')}

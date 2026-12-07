@@ -290,7 +290,7 @@ export async function executeChatTool(
       case 'lookup_metabolic_reference': {
         const query = String(args.query ?? '').trim()
         if (!query) return finish('error', 'builtin', 'Empty query', 'Provide a KEGG pathway ID, reaction ID, or keyword.')
-        if (/^(map\d{5}|R\d{5}|\d+\.\d+\.\d+\.\d+)$/i.test(query)) {
+        if (/^(map\d{5}|M\d{5}|R\d{5}|C\d{5}|\d+\.\d+\.\d+\.\d+)$/i.test(query)) {
           const ref = await lookupMetabolicReference(query)
           const text = ref.kind === 'enzyme'
             ? `${ref.name} (${ref.id}, enzyme): ${clip(ref.activity, 400)}${ref.uniprotSummary ? `\nUniProt: ${clip(ref.uniprotSummary, 300)}` : ''}${ref.rheaEquations?.length ? `\nRhea: ${ref.rheaEquations.slice(0, 5).join(' | ')}` : ''}`

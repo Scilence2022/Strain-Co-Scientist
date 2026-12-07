@@ -149,9 +149,24 @@ export function MetabolicNetwork({ reactions }: { reactions: PathwayReaction[] }
       </div>
       {selected ? (
         <div className="metabolic-node-detail col gap-sm" aria-live="polite">
-          <div className="row wrap gap-sm"><strong>{selected.label}</strong><span className="badge">{selected.reaction ? t('network.reaction') : t('network.metabolite')}</span></div>
+          <div className="row wrap gap-sm">
+            <strong>{selected.label}</strong>
+            <span className="badge">{selected.reaction ? t('network.reaction') : t('network.metabolite')}</span>
+            {selected.reaction?.reactionId && (
+              /^R\d{5}$/i.test(selected.reaction.reactionId)
+                ? <a className="badge" href={`https://www.kegg.jp/entry/${selected.reaction.reactionId.toUpperCase()}`} target="_blank" rel="noreferrer">{selected.reaction.reactionId.toUpperCase()}</a>
+                : <span className="badge">{selected.reaction.reactionId}</span>
+            )}
+            {selected.reaction?.ecNumbers?.map((ec) => (
+              <a key={ec} className="badge" href={`https://enzyme.expasy.org/EC/${ec}`} target="_blank" rel="noreferrer">EC {ec}</a>
+            ))}
+          </div>
           {selected.reaction ? (
-            <p className="hint">{selected.reaction.reactants.join(' + ')} {selected.reaction.reversible ? '↔' : '→'} {selected.reaction.products.join(' + ')}</p>
+            <div className="col gap-xs">
+              <p className="hint">{selected.reaction.reactants.join(' + ')} {selected.reaction.reversible ? '↔' : '→'} {selected.reaction.products.join(' + ')}</p>
+              {selected.reaction.equation && <p className="hint mono">{selected.reaction.equation}</p>}
+              {selected.reaction.notes && <p className="hint">{selected.reaction.notes}</p>}
+            </div>
           ) : (
             <div className="row wrap gap-sm">
               {incident.map((edge, index) => {

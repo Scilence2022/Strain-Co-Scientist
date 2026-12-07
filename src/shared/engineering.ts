@@ -27,6 +27,12 @@ export interface PathwayReaction {
   reactants: string[]
   products: string[]
   reversible: boolean
+  reactionId?: string
+  ecNumbers?: string[]
+  equation?: string
+  definition?: string
+  sourcePathwayId?: string
+  notes?: string
 }
 
 export interface PathwayDraft {
@@ -66,7 +72,8 @@ export type PlanningStage = 'hosts' | 'pathways'
 export type EngineeringDecision =
   | { action: 'set-host'; host: HostContext }
   | { action: 'select-host'; optionId: string }
-  | { action: 'add-pathway'; pathway: PathwayDraft }
+  | { action: 'add-pathway'; pathway: PathwayDraft; reactions?: PathwayReaction[]; select?: boolean }
+  | { action: 'update-pathway'; optionId: string; pathway: PathwayDraft; reactions?: PathwayReaction[]; select?: boolean }
   | { action: 'set-pathway-reactions'; optionId: string; reactions: PathwayReaction[] }
   | { action: 'select-pathway'; optionId: string }
   | { action: 'clear-pathway' }
@@ -138,7 +145,9 @@ export function filterPathways(pathways: PathwayOption[], query: string, evidenc
     const fields = [
       pathway.title, pathway.summary, pathway.limitations,
       ...(pathway.citations ?? []).map((citation) => citation.title),
-      ...(pathway.reactions ?? []).flatMap(({ name, reactants, products }) => [name, ...reactants, ...products])
+      ...(pathway.reactions ?? []).flatMap(({ name, reactants, products, reactionId, ecNumbers, notes }) => [
+        name, ...reactants, ...products, ...(reactionId ? [reactionId] : []), ...(ecNumbers ?? []), ...(notes ? [notes] : [])
+      ])
     ].map(normalize)
     return terms.every((term) => fields.some((field) => field.includes(term)))
   })

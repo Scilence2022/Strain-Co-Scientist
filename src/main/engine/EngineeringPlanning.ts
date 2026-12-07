@@ -46,13 +46,44 @@ export function decideEngineeringPlan(
       const host = effectiveHost(campaign)
       if (host.preset === 'agnostic') throw new Error('Choose a host before adding a pathway')
       const key = hostKey(host)
-      const duplicate = availablePathways(campaign).some(({ id, hostKey: storedHostKey, source, reactions, ...draft }) =>
-        source === 'scientist' && JSON.stringify(draft) === JSON.stringify(decision.pathway)
+      const reactions = decision.reactions?.length ? decision.reactions : undefined
+      const existing = availablePathways(campaign).find(({ id, hostKey: storedHostKey, source, reactions: storedReactions, ...draft }) =>
+        source === 'scientist' &&
+        JSON.stringify(draft) === JSON.stringify(decision.pathway) &&
+        JSON.stringify(storedReactions ?? []) === JSON.stringify(reactions ?? [])
       )
-      if (!duplicate) {
-        plan.pathways = [...plan.pathways, {
-          ...decision.pathway, id: newId(), hostKey: key, source: 'scientist'
-        }]
+      const created = existing ?? {
+        ...decision.pathway,
+        id: newId(),
+        hostKey: key,
+        source: 'scientist' as const,
+        ...(reactions ? { reactions } : {})
+      }
+      if (!existing) {
+        plan.pathways = [...plan.pathways, created]
+      }
+      if (decision.select) {
+        plan.selectedPathwayId = created.id
+      }
+      break
+    }
+    case 'update-pathway': {
+      const option = availablePathways(campaign).find((p) => p.id === decision.optionId)
+      if (!option) throw new Error('Pathway option does not belong to the current host')
+      const nextReactions = decision.reactions !== undefined
+        ? (decision.reactions.length ? decision.reactions : undefined)
+        : option.reactions
+      plan.pathways = plan.pathways.map((p) => p.id === option.id
+        ? {
+            ...decision.pathway,
+            id: p.id,
+            hostKey: p.hostKey,
+            source: p.source,
+            ...(nextReactions ? { reactions: nextReactions } : {})
+          }
+        : p)
+      if (decision.select) {
+        plan.selectedPathwayId = option.id
       }
       break
     }

@@ -1,11 +1,45 @@
 import { useI18n } from '../i18n'
-import { useMemo, useState } from 'react'
-import { METABOLIC_REFERENCE_PATHWAYS, type MetabolicSearchHit } from '@shared/metabolicReference'
-import { selectedPathway } from '@shared/engineering'
+import { useEffect, useMemo, useState } from 'react'
+import {
+  METABOLIC_REFERENCE_PATHWAYS,
+  type MetabolicReference as MetabolicReferenceData,
+  type MetabolicSearchHit,
+  type MetabolicSearchKind,
+  type ReferenceReaction
+} from '@shared/metabolicReference'
+import { MAX_PATHWAY_REACTIONS, selectedPathway, type PathwayReaction } from '@shared/engineering'
+import { mergeUniqueReactions, referenceReactionToPathwayReaction } from '@shared/pathwayAnalysis'
 import { MetabolicNetwork } from '../components/MetabolicNetwork'
 import { REFERENCE_TASK, useStore } from '../store/useStore'
 
-export function MetabolicReference(): JSX.Element {
+const DIRECT_LOOKUP_PATTERN = /^(?:map\d{5}|M\d{5}|R\d{5}|C\d{5}|(?:ec[:\s]*)?\d+\.\d+\.\d+\.\d+)$/i
+const SEARCH_KINDS: MetabolicSearchKind[] = ['pathway', 'module', 'reaction', 'compound', 'enzyme']
+
+export interface MetabolicReferenceProps {
+  embedded?: boolean
+  disabled?: boolean
+  productTarget?: string
+  draftReactions?: PathwayReaction[]
+  onLoadAsDraft?: (
+    ref: Exclude<MetabolicReferenceData, { kind: 'enzyme' }>,
+    selectedReactions: ReferenceReaction[]
+  ) => void
+  onAddReactionsToDraft?: (
+    ref: Exclude<MetabolicReferenceData, { kind: 'enzyme' }>,
+    selectedReactions: ReferenceReaction[]
+  ) => void
+  onRemoveDraftReaction?: (reactionId: string) => void
+}
+
+export function MetabolicReference({
+  embedded = false,
+  disabled = false,
+  productTarget,
+  draftReactions,
+  onLoadAsDraft,
+  onAddReactionsToDraft,
+  onRemoveDraftReaction
+}: MetabolicReferenceProps = {}): JSX.Element {
   const { t } = useI18n()
   const { query, result } = useStore((state) => state.referenceLookup)
   const snapshot = useStore((state) => state.snapshot)
@@ -13,145 +47,540 @@ export function MetabolicReference(): JSX.Element {
   const task = useStore((state) => state.workspaceTasks.get(REFERENCE_TASK))
   const setQuery = useStore((state) => state.setReferenceQuery)
   const lookup = useStore((state) => state.lookupReference)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [hits, setHits] = useState<MetabolicSearchHit[]>([])
-  const [searching, setSearching] = useState(false)
-  const [importNote, setImportNote] = useState('')
-  const loading = task?.status === 'running'
-  const error = task?.status === 'failed' ? task.message : ''
-  const activePathway = snapshot ? selectedPathway(snapshot.campaign) : undefined
-  const network = useMemo(() => result && result.kind !== 'enzyme'
-    ? result.reactions.map(({ networkReaction }) => networkReaction)
-    : undefined, [result])
 
-  return (
-    <section className="card pad-lg col gap-md" aria-labelledby="metabolic-reference-heading">
-      <h2 className="card-title" id="metabolic-reference-heading">{t('database.metabolicDatabaseLookup')}</h2>
-      <form className="col gap-sm" onSubmit={(event) => {
-        event.preventDefault()
-        if (query.trim() && !loading) void lookup(query.trim())
-      }}>
-        <div className="field">
-          <label htmlFor="metabolic-reference-id">{t('database.referencePathwayReactionOrEcNumber')}</label>
-          <input id="metabolic-reference-id" type="search" placeholder={t('database.map00010R13199Or531')}
-            maxLength={32} value={query} disabled={loading} onChange={(event) => setQuery(event.target.value)} />
-        </div>
-        <div className="row wrap gap-sm">
-          <button className="btn btn-primary" type="submit" disabled={!query.trim() || loading}>{t('database.lookUp')}</button>
-          {METABOLIC_REFERENCE_PATHWAYS.map(({ id }) => (
-            <button className="btn" key={id} type="button" disabled={loading} onClick={() => void lookup(id)}>{t(`database.reference.${id}`)}</button>
-          ))}
-        </div>
-        <p className="hint">{t('database.browseRepresentativeReactionsAndEcNumbers')}{' '}
+  const [hits, setHits] = useState<MetabolicSearchHit[]>([])
+  const [hitFilter, setHitFilter] = useState<MetabolicSearchKind | 'all'>('all')
+  const [searching, setSearching] = useState(false)
+  const [searchError, setSearchError] = useState('')
+  const [hasSearched, setHasSearched] = useState(false)
+  const [reactionFilter, setReactionFilter] = useState('')
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set())
+  const [previewSelectedOnly, setPreviewSelectedOnly] = useState(false)
+  const [importNote, setImportNote] = useState('')
+
+  const loading = task?.status === 'running'
+  const lookupError = task?.status === 'failed' ? task.message : ''
+  const activePathway = snapshot ? selectedPathway(snapshot.campaign) : undefined
+  const canEditCampaign = !disabled && !!snapshot && snapshot.campaign.status !== 'running'
+  const canConnectDraft = !!onLoadAsDraft && !!onAddReactionsToDraft
+
+  // Reset checked reactions and table filter whenever a new KEGG entry loads.
+  useEffect(() => {
+    setReactionFilter('')
+    setImportNote('')
+    setPreviewSelectedOnly(false)
+    if (result && result.kind !== 'enzyme') {
+      setCheckedIds(new Set(result.reactions.slice(0, MAX_PATHWAY_REACTIONS).map((r) => r.id)))
+    } else {
+      setCheckedIds(new Set())
+    }
+  }, [result])
+
+  const draftReactionIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const r of draftReactions ?? []) {
+      if (r.reactionId?.trim()) ids.add(r.reactionId.trim().toUpperCase())
+      else if (/^R\d{5}/i.test(r.name.trim())) ids.add(r.name.trim().slice(0, 6).toUpperCase())
+    }
+    return ids
+  }, [draftReactions])
+
+  const filteredHits = useMemo(() => {
+    if (hitFilter === 'all') return hits
+    return hits.filter((hit) => hit.kind === hitFilter)
+  }, [hits, hitFilter])
+
+  const hitCounts = useMemo(() => {
+    const counts = new Map<MetabolicSearchKind, number>()
+    for (const hit of hits) counts.set(hit.kind, (counts.get(hit.kind) ?? 0) + 1)
+    return counts
+  }, [hits])
+
+  const filteredReactions = useMemo(() => {
+    if (!result || result.kind === 'enzyme') return []
+    const term = reactionFilter.trim().toLowerCase()
+    if (!term) return result.reactions
+    return result.reactions.filter((reaction) => {
+      const hay = [
+        reaction.id,
+        reaction.name,
+        reaction.definition,
+        reaction.equation,
+        ...reaction.ecNumbers,
+        ...reaction.networkReaction.reactants,
+        ...reaction.networkReaction.products
+      ].join(' ').toLowerCase()
+      return hay.includes(term)
+    })
+  }, [result, reactionFilter])
+
+  const checkedReactions = useMemo(() => {
+    if (!result || result.kind === 'enzyme') return []
+    return result.reactions.filter((r) => checkedIds.has(r.id))
+  }, [result, checkedIds])
+
+  const networkReactions = useMemo(() => {
+    if (!result || result.kind === 'enzyme') return undefined
+    const source = previewSelectedOnly && checkedReactions.length > 0 ? checkedReactions : result.reactions
+    return source.map(({ networkReaction }) => networkReaction)
+  }, [result, previewSelectedOnly, checkedReactions])
+
+  const runSearch = async (term: string) => {
+    const trimmed = term.trim()
+    if (!trimmed) return
+    setQuery(trimmed)
+    setSearchError('')
+    setImportNote('')
+    setSearching(true)
+    setHasSearched(true)
+    setHitFilter('all')
+    try {
+      const found = await window.api.searchMetabolicDatabase(trimmed)
+      setHits(found)
+    } catch (err) {
+      setHits([])
+      setSearchError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  const runSmartSubmit = async (raw: string) => {
+    const trimmed = raw.trim()
+    if (!trimmed || loading || searching) return
+    if (DIRECT_LOOKUP_PATTERN.test(trimmed)) {
+      setSearchError('')
+      await lookup(trimmed)
+    } else {
+      await runSearch(trimmed)
+    }
+  }
+
+  const toggleReaction = (id: string) => {
+    setCheckedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const content = (
+    <div className="metabolic-reference col gap-md">
+      <div className="col gap-xs">
+        {embedded ? (
+          <h3 className="card-subtitle" id="metabolic-reference-heading">{t('database.stepQueryDatabase')}</h3>
+        ) : (
+          <h2 className="card-title" id="metabolic-reference-heading">{t('database.metabolicDatabaseLookup')}</h2>
+        )}
+        <p className="hint">
+          {t('database.browseRepresentativeReactionsAndEcNumbers')}{' '}
           <a href="https://www.kegg.jp/kegg/rest/" target="_blank" rel="noreferrer">{t('database.terms')}</a>
         </p>
-      </form>
-      <div className="row wrap gap-sm">
-        <input
-          type="search"
-          style={{ flex: 1, minWidth: 220 }}
-          value={searchQuery}
-          disabled={searching}
-          placeholder={t('database.searchKeywordPlaceholder')}
-          onChange={(event) => setSearchQuery(event.target.value)}
-        />
-        <button
-          className="btn"
-          type="button"
-          disabled={!searchQuery.trim() || searching}
-          onClick={async () => {
-            setSearching(true)
-            try {
-              setHits(await window.api.searchMetabolicDatabase(searchQuery.trim()))
-            } catch {
-              setHits([])
-            } finally {
-              setSearching(false)
-            }
-          }}
-        >
-          {t('database.searchCatalog')}
-        </button>
       </div>
-      {hits.length > 0 && (
+
+      <form className="col gap-sm" onSubmit={(event) => {
+        event.preventDefault()
+        void runSmartSubmit(query)
+      }}>
+        <div className="field">
+          <label htmlFor="metabolic-reference-id">{t('database.unifiedSearchLabel')}</label>
+          <div className="row wrap gap-sm">
+            <input
+              id="metabolic-reference-id"
+              type="search"
+              style={{ flex: 1, minWidth: 260 }}
+              placeholder={t('database.unifiedSearchPlaceholder')}
+              maxLength={160}
+              value={query}
+              disabled={loading || searching}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <button className="btn btn-primary" type="submit" disabled={!query.trim() || loading || searching}>
+              {searching ? t('database.searchingCatalog') : t('database.searchOrLookUp')}
+            </button>
+          </div>
+        </div>
+
         <div className="row wrap gap-sm">
-          {hits.slice(0, 10).map((hit) => (
+          {productTarget?.trim() && (
             <button
-              key={`${hit.kind}:${hit.id}`}
-              type="button"
               className="btn btn-sm"
+              type="button"
+              disabled={loading || searching}
+              onClick={() => void runSearch(productTarget.trim())}
+            >
+              {t('database.searchProjectProduct', { product: productTarget.trim() })}
+            </button>
+          )}
+          {METABOLIC_REFERENCE_PATHWAYS.map(({ id }) => (
+            <button
+              className="btn btn-sm"
+              key={id}
+              type="button"
+              disabled={loading || searching}
               onClick={() => {
-                setQuery(hit.id)
-                void lookup(hit.id)
+                setQuery(id)
+                void lookup(id)
               }}
             >
-              {hit.id} · {hit.name.slice(0, 48)}
+              {t(`database.reference.${id}`)}
             </button>
           ))}
         </div>
+      </form>
+
+      {searching && <p className="hint" role="status">{t('database.searchingCatalog')}</p>}
+      {searchError && <p className="form-error" role="alert">{searchError}</p>}
+
+      {hasSearched && !searching && !searchError && hits.length === 0 && (
+        <p className="hint" role="status">{t('database.noSearchHits')}</p>
       )}
-      {loading && <p className="hint" role="status">{t('database.retrievingDatabaseRecords')}</p>}
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {result && (
-        <div className="col gap-md" aria-label={t('database.databaseLookupResults')} role="region">
-          <div className="row wrap gap-sm">
-            <h3>{result.name}</h3>
-            <a href={result.url} target="_blank" rel="noreferrer">
-              {result.kind === 'enzyme' ? t('database.expasyEnzymeEc', { ec: result.id }) : t('database.kegg', { id: result.id })}
-            </a>
-            {result.kind !== 'enzyme' && snapshot && activePathway && snapshot.campaign.status !== 'running' && result.reactions.length > 0 && (
+
+      {hits.length > 0 && (
+        <div className="metabolic-hits col gap-sm" role="region" aria-label={t('database.searchResults')}>
+          <div className="row wrap gap-xs">
+            <button
+              type="button"
+              className={`btn btn-sm${hitFilter === 'all' ? ' btn-primary' : ''}`}
+              onClick={() => setHitFilter('all')}
+            >
+              {t('database.hitKindAll', { count: hits.length })}
+            </button>
+            {SEARCH_KINDS.filter((kind) => (hitCounts.get(kind) ?? 0) > 0).map((kind) => (
               <button
+                key={kind}
                 type="button"
-                className="btn btn-sm"
-                onClick={async () => {
-                  const merged = [...(activePathway.reactions ?? []), ...result.reactions.map((r) => r.networkReaction)].slice(0, 40)
-                  await window.api.updateEngineeringPlan(snapshot.campaign.id, {
-                    action: 'set-pathway-reactions',
-                    optionId: activePathway.id,
-                    reactions: merged
-                  })
-                  await refreshSnapshot()
-                  setImportNote(t('database.importedToPathway', { count: result.reactions.length, pathway: activePathway.title }))
+                className={`btn btn-sm${hitFilter === kind ? ' btn-primary' : ''}`}
+                onClick={() => setHitFilter(kind)}
+              >
+                {t(`database.hitKind.${kind}`)} ({hitCounts.get(kind)})
+              </button>
+            ))}
+          </div>
+          <div className="metabolic-hit-grid">
+            {filteredHits.map((hit) => (
+              <button
+                key={`${hit.kind}:${hit.id}`}
+                type="button"
+                className={`metabolic-hit-item${result?.id === hit.id ? ' active' : ''}`}
+                disabled={loading}
+                onClick={() => {
+                  setQuery(hit.id)
+                  void lookup(hit.id)
                 }}
               >
-                {t('database.importToPathway')}
+                <div className="row wrap gap-xs">
+                  <span className="badge">{t(`database.hitKind.${hit.kind}`)}</span>
+                  <strong className="mono">{hit.id}</strong>
+                </div>
+                <span className="metabolic-hit-name">{hit.name}</span>
+                {hit.subtitle && <span className="hint metabolic-hit-subtitle">{hit.subtitle}</span>}
               </button>
-            )}
+            ))}
           </div>
-          {importNote && <p className="hint">{importNote}</p>}
+        </div>
+      )}
+
+      {loading && <p className="hint" role="status">{t('database.retrievingDatabaseRecords')}</p>}
+      {lookupError && <p className="form-error" role="alert">{lookupError}</p>}
+
+      {result && (
+        <div className="metabolic-result-panel col gap-md" aria-label={t('database.databaseLookupResults')} role="region">
+          <div className="row wrap gap-sm" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div className="col gap-xs">
+              <div className="row wrap gap-sm">
+                <span className="badge accent">{t(`database.hitKind.${result.kind}`)}</span>
+                <h4>{result.name}</h4>
+                <a href={result.url} target="_blank" rel="noreferrer" className="hint">
+                  {result.kind === 'enzyme'
+                    ? t('database.expasyEnzymeEc', { ec: result.id })
+                    : t('database.kegg', { id: result.id })}
+                </a>
+                {result.kind !== 'enzyme' && result.formula && (
+                  <span className="badge mono">{result.formula}</span>
+                )}
+              </div>
+              {result.kind !== 'enzyme' && result.description && (
+                <p className="hint">{result.description}</p>
+              )}
+            </div>
+          </div>
+
+          {result.kind !== 'enzyme' && result.linkedPathways && result.linkedPathways.length > 0 && (
+            <div className="col gap-xs">
+              <span className="hint">
+                {result.kind === 'pathway' ? t('database.relatedModules') : t('database.relatedPathways')}
+              </span>
+              <div className="row wrap gap-xs">
+                {result.linkedPathways.slice(0, 14).map((ref) => (
+                  <button
+                    key={ref.id}
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={loading}
+                    onClick={() => {
+                      setQuery(ref.id)
+                      void lookup(ref.id)
+                    }}
+                  >
+                    <span className="mono">{ref.id}</span> · {ref.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {result.kind === 'enzyme' ? (
-            <p className="prose">{result.activity || t('database.thisEntryHasNoCatalyticActivity')}</p>
+            <div className="col gap-sm">
+              <p className="prose">{result.activity || t('database.thisEntryHasNoCatalyticActivity')}</p>
+              <div className="row wrap gap-sm">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={searching || loading}
+                  onClick={() => void runSearch(result.id)}
+                >
+                  {t('database.findReactionsForEnzyme')}
+                </button>
+              </div>
+            </div>
+          ) : result.reactions.length === 0 ? (
+            <p className="hint">{t('database.noReactionsForEntry')}</p>
           ) : (
             <>
-              <div className="table-scroll" tabIndex={0} aria-label={t('database.databaseReactions')} role="region">
+              {result.totalReactions && result.totalReactions > result.reactions.length && (
+                <p className="hint">
+                  {t('database.truncatedReactionNotice', {
+                    shown: result.reactions.length,
+                    total: result.totalReactions
+                  })}
+                </p>
+              )}
+
+              <div className="metabolic-selection-bar row wrap gap-sm">
+                <input
+                  type="search"
+                  className="metabolic-reaction-filter"
+                  value={reactionFilter}
+                  placeholder={t('database.filterReactionsPlaceholder')}
+                  onChange={(event) => setReactionFilter(event.target.value)}
+                />
+                <div className="row wrap gap-xs">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setCheckedIds((prev) => {
+                        const next = new Set(prev)
+                        for (const r of filteredReactions) next.add(r.id)
+                        return next
+                      })
+                    }}
+                  >
+                    {t('database.selectAllVisible')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => setCheckedIds(new Set())}
+                  >
+                    {t('database.clearSelection')}
+                  </button>
+                  <span className="hint" role="status">
+                    {t('database.selectedReactionCount', { selected: checkedReactions.length, total: result.reactions.length })}
+                  </span>
+                </div>
+              </div>
+
+              <div className="table-scroll metabolic-reaction-table" tabIndex={0} aria-label={t('database.databaseReactions')} role="region">
                 <table className="table">
-                  <thead><tr><th scope="col">{t('database.keggReaction')}</th><th scope="col">{t('database.equation')}</th><th scope="col">{t('database.ecNumbers')}</th></tr></thead>
+                  <thead>
+                    <tr>
+                      <th scope="col" style={{ width: 38 }} aria-label={t('database.selectColumn')}>
+                        <input
+                          type="checkbox"
+                          aria-label={t('database.selectAllVisible')}
+                          checked={filteredReactions.length > 0 && filteredReactions.every((r) => checkedIds.has(r.id))}
+                          onChange={(event) => {
+                            const checked = event.target.checked
+                            setCheckedIds((prev) => {
+                              const next = new Set(prev)
+                              for (const r of filteredReactions) {
+                                if (checked) next.add(r.id)
+                                else next.delete(r.id)
+                              }
+                              return next
+                            })
+                          }}
+                        />
+                      </th>
+                      <th scope="col">{t('database.keggReaction')}</th>
+                      <th scope="col">{t('database.equation')}</th>
+                      <th scope="col">{t('database.ecNumbers')}</th>
+                      {canConnectDraft && <th scope="col">{t('database.draftAction')}</th>}
+                    </tr>
+                  </thead>
                   <tbody>
-                    {result.reactions.map((reaction) => (
-                      <tr key={reaction.id}>
-                        <th scope="row">
-                          <a href={reaction.url} target="_blank" rel="noreferrer">{reaction.id}</a>
-                          <div className="hint">{reaction.name}</div>
-                        </th>
-                        <td>{reaction.definition}<div className="hint">{reaction.equation}</div></td>
-                        <td>{reaction.ecNumbers.length ? (
-                          <div className="row wrap gap-sm">
-                            {reaction.ecNumbers.map((ec) => (
-                              <a key={ec} href={`https://enzyme.expasy.org/EC/${ec}`} target="_blank" rel="noreferrer">{ec}</a>
-                            ))}
-                          </div>
-                        ) : '—'}</td>
-                      </tr>
-                    ))}
+                    {filteredReactions.map((reaction) => {
+                      const inDraft = draftReactionIds.has(reaction.id.toUpperCase())
+                      const isChecked = checkedIds.has(reaction.id)
+                      return (
+                        <tr key={reaction.id} className={isChecked ? 'metabolic-row-selected' : undefined}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              aria-label={t('database.toggleReactionAria', { id: reaction.id })}
+                              checked={isChecked}
+                              onChange={() => toggleReaction(reaction.id)}
+                            />
+                          </td>
+                          <th scope="row">
+                            <div className="row wrap gap-xs">
+                              <a href={reaction.url} target="_blank" rel="noreferrer" className="mono">{reaction.id}</a>
+                              {inDraft && <span className="badge accent">{t('database.inDraftBadge')}</span>}
+                            </div>
+                            <div className="hint">{reaction.name}</div>
+                          </th>
+                          <td>
+                            <div>{reaction.definition}</div>
+                            <div className="hint mono">{reaction.equation}</div>
+                          </td>
+                          <td>
+                            {reaction.ecNumbers.length ? (
+                              <div className="row wrap gap-xs">
+                                {reaction.ecNumbers.map((ec) => (
+                                  <button
+                                    key={ec}
+                                    type="button"
+                                    className="btn btn-sm btn-ghost mono"
+                                    title={t('database.inspectEcEnzyme', { ec })}
+                                    onClick={() => {
+                                      setQuery(ec)
+                                      void lookup(ec)
+                                    }}
+                                  >
+                                    {ec}
+                                  </button>
+                                ))}
+                              </div>
+                            ) : '—'}
+                          </td>
+                          {canConnectDraft && (
+                            <td>
+                              {inDraft && onRemoveDraftReaction ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-ghost"
+                                  disabled={disabled}
+                                  onClick={() => onRemoveDraftReaction(reaction.id)}
+                                >
+                                  {t('database.removeFromDraft')}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  disabled={disabled}
+                                  onClick={() => {
+                                    onAddReactionsToDraft?.(result, [reaction])
+                                    setImportNote(t('database.addedSingleToDraft', { id: reaction.id }))
+                                  }}
+                                >
+                                  {t('database.addSingleToDraft')}
+                                </button>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
-              <p className="hint">{t('database.graphArrowsFollowKeggEquationsStoichiometric')}</p>
-              {network && <MetabolicNetwork key={result.id} reactions={network} />}
+
+              <div className="metabolic-action-bar row wrap gap-sm">
+                {canConnectDraft && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={disabled || checkedReactions.length === 0}
+                      onClick={() => {
+                        onLoadAsDraft?.(result, checkedReactions)
+                        setImportNote(t('database.loadedToBuilder', { count: checkedReactions.length, name: result.name }))
+                      }}
+                    >
+                      {t('database.loadAsPathwayDraft', { count: checkedReactions.length })}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={disabled || checkedReactions.length === 0}
+                      onClick={() => {
+                        onAddReactionsToDraft?.(result, checkedReactions)
+                        setImportNote(t('database.appendedToBuilder', { count: checkedReactions.length }))
+                      }}
+                    >
+                      {t('database.appendSelectedToDraft', { count: checkedReactions.length })}
+                    </button>
+                  </>
+                )}
+                {canEditCampaign && activePathway && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={checkedReactions.length === 0}
+                    onClick={async () => {
+                      const incoming = checkedReactions.map((r) => referenceReactionToPathwayReaction(r, result.id))
+                      const merged = mergeUniqueReactions(activePathway.reactions ?? [], incoming, MAX_PATHWAY_REACTIONS)
+                      await window.api.updateEngineeringPlan(snapshot.campaign.id, {
+                        action: 'set-pathway-reactions',
+                        optionId: activePathway.id,
+                        reactions: merged.reactions
+                      })
+                      await refreshSnapshot()
+                      setImportNote(t('database.importedToPathway', { count: merged.added, pathway: activePathway.title }))
+                    }}
+                  >
+                    {t('database.importSelectedToActivePathway', { count: checkedReactions.length, pathway: activePathway.title })}
+                  </button>
+                )}
+              </div>
+
+              {importNote && <p className="hint" role="status">{importNote}</p>}
+
+              <div className="row wrap gap-sm" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <p className="hint">{t('database.graphArrowsFollowKeggEquationsStoichiometric')}</p>
+                {checkedReactions.length > 0 && checkedReactions.length < result.reactions.length && (
+                  <label className="checkbox-row hint">
+                    <input
+                      type="checkbox"
+                      checked={previewSelectedOnly}
+                      onChange={(event) => setPreviewSelectedOnly(event.target.checked)}
+                    />
+                    {t('database.previewCheckedOnly', { count: checkedReactions.length })}
+                  </label>
+                )}
+              </div>
+
+              {networkReactions && networkReactions.length > 0 && (
+                <MetabolicNetwork
+                  key={`${result.id}-${previewSelectedOnly ? checkedReactions.map((r) => r.id).join(',') : 'all'}`}
+                  reactions={networkReactions}
+                />
+              )}
             </>
           )}
         </div>
       )}
+    </div>
+  )
+
+  if (embedded) return content
+  return (
+    <section className="card pad-lg col gap-md" aria-labelledby="metabolic-reference-heading">
+      {content}
     </section>
   )
 }
