@@ -63,9 +63,14 @@ function hostBlock(campaign: Campaign): string {
     if (reactions?.length) {
       lines.push(
         '  Curated pathway reaction network:',
-        ...reactions.map((r) =>
-          `    - ${r.name}: ${r.reactants.join(' + ')} ${r.reversible ? '<=>' : '=>'} ${r.products.join(' + ')}`
-        )
+        ...reactions.map((r) => {
+          const meta = [
+            r.reactionId && !r.name.includes(r.reactionId) ? r.reactionId : '',
+            r.ecNumbers?.length ? `EC ${r.ecNumbers.join(', ')}` : '',
+            r.notes ?? ''
+          ].filter(Boolean).join('; ')
+          return `    - ${r.name}${meta ? ` [${meta}]` : ''}: ${r.reactants.join(' + ')} ${r.reversible ? '<=>' : '=>'} ${r.products.join(' + ')}`
+        })
       )
     }
   }

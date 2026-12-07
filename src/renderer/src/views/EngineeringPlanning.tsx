@@ -1,16 +1,21 @@
 import { hostLabel } from '../i18n/display'
 import { useI18n } from '../i18n'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { HostContext } from '@shared/domain'
 import {
-  availablePathways, effectiveHost, formatHost, hostKey, PATHWAY_EVIDENCE,
+  availablePathways, effectiveHost, formatHost, hostKey,
   selectedHost, selectedPathway,
-  type EngineeringDecision, type PathwayDraft, type PlanningStage
+  type EngineeringDecision, type PathwayOption, type PlanningStage
 } from '@shared/engineering'
 import { HOST_PRESET_LIST } from '@shared/hosts'
+import {
+  analyzePathwayReactions,
+  mergeUniqueReactions,
+  referenceReactionToPathwayReaction
+} from '@shared/pathwayAnalysis'
+import type { MetabolicReference as MetabolicReferenceData, ReferenceReaction } from '@shared/metabolicReference'
 import { getProvider, getProviderProfile } from '@shared/providers'
 import { chatScopeForCampaign, type ChatViewContext } from '@shared/chat'
-import { pathwayDraftSchema } from '@shared/validation'
 import { useStore, type PlanningSuggestion } from '../store/useStore'
 import { useChatStore } from '../store/useChatStore'
 import { IconBeaker, IconChat, IconCheck } from '../components/Icons'
@@ -18,6 +23,15 @@ import { Empty } from '../components/ui'
 import { HostExplorer } from './HostExplorer'
 import { MetabolicReference } from './MetabolicReference'
 import { PathwayExplorer } from './PathwayExplorer'
+import {
+  builderRowToPathwayReaction,
+  createDraftFromReference,
+  emptyPathwayDraft,
+  ManualPathwayBuilder,
+  pathwayOptionToBuilderDraft,
+  pathwayReactionToBuilderRow,
+  type PathwayBuilderDraft
+} from './ManualPathwayBuilder'
 import { useAiContext } from '../hooks/useAiContext'
 
 export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.Element {
@@ -26,6 +40,16 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
   const campaign = snapshot?.campaign
   const currentHostOpt = campaign ? selectedHost(campaign) : undefined
   const currentPathwayOpt = campaign ? selectedPathway(campaign) : undefined
+  const currentHostKey = campaign ? `${campaign.id}:${hostKey(effectiveHost(campaign))}` : ''
+  const [pathwayDraft, setPathwayDraft] = useState<PathwayBuilderDraft>(() => emptyPathwayDraft())
+  const [builderNote, setBuilderNote] = useState('')
+  const builderSectionRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    setPathwayDraft(emptyPathwayDraft())
+    setBuilderNote('')
+  }, [currentHostKey])
+
   useAiContext(
     campaign
       ? {
@@ -45,6 +69,14 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
       <Empty title={t('planning.chooseAResearchProject')} />
     </div>
   )
+
+  const startEditingPathway = (option: PathwayOption) => {
+    setPathwayDraft(pathwayOptionToBuilderDraft(option))
+    setBuilderNote(t('builder.loadedForEditing', { title: option.title }))
+    requestAnimationFrame(() => {
+      builderSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
 
   const host = effectiveHost(campaign)
   const hostOption = selectedHost(campaign)
@@ -222,7 +254,8 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
             </div>
             {pathways.length > 0 ? (
               <PathwayExplorer key={hostKey(host)} pathways={pathways} selectedId={pathwayId}
-                disabled={editingDisabled} saveError={error} onDecision={decide} />
+                disabled={editingDisabled} saveError={error} onDecision={decide}
+                onEditPathway={startEditingPathway} />
             ) : (
               <Empty title={t('planning.noPathwaysListedForThisHost')} hint={t('planning.addAPathwayOrRequestModel')}
                 action={
@@ -237,10 +270,21 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
                 } />
             )}
           </section>
-          <PathwayEditor key={formatHost(host)} disabled={editingDisabled} onSave={decide} />
+          <ManualPathwayStudio
+            key={`${campaign.id}:${hostKey(host)}`}
+            productTarget={campaign.productTarget}
+            selectedPathwayId={pathwayId}
+            disabled={editingDisabled}
+            draft={pathwayDraft}
+            statusNote={builderNote}
+            builderRef={builderSectionRef}
+            onDraftChange={setPathwayDraft}
+            onStatusNote={setBuilderNote}
+            onSave={decide}
+          />
         </>
       )}
-      {stage === 'pathways' && <MetabolicReference />}
+      {stage === 'pathways' && host.preset === 'agnostic' && <MetabolicReference productTarget={campaign.productTarget} />}
     </div>
   )
 }
@@ -332,72 +376,157 @@ function HostEditor({ host, disabled, onSave }: {
   )
 }
 
-function PathwayEditor({ disabled, onSave }: {
-  disabled: boolean; onSave: (decision: EngineeringDecision) => Promise<boolean>
+function ManualPathwayStudio({
+  productTarget,
+  selectedPathwayId,
+  disabled,
+  draft,
+  statusNote,
+  builderRef,
+  onDraftChange,
+  onStatusNote,
+  onSave
+}: {
+  productTarget: string
+  selectedPathwayId?: string
+  disabled: boolean
+  draft: PathwayBuilderDraft
+  statusNote: string
+  builderRef: React.RefObject<HTMLDivElement>
+  onDraftChange: React.Dispatch<React.SetStateAction<PathwayBuilderDraft>>
+  onStatusNote: (note: string) => void
+  onSave: (decision: EngineeringDecision) => Promise<boolean>
 }): JSX.Element {
   const { t } = useI18n()
-  const [evidence, setEvidence] = useState<PathwayDraft['evidence']>('unknown')
-  const [error, setError] = useState('')
-  return (
-    <details className="card advanced">
-      <summary>{t('planning.addAPathwayManually')}</summary>
-      <form className="col gap-md" onSubmit={async (event) => {
-        event.preventDefault()
-        const form = event.currentTarget
-        const fields = new FormData(form)
-        const read = (name: string) => String(fields.get(name) ?? '').trim()
-        const reference = read('reference')
-        const url = read('referenceUrl')
-        const parsed = pathwayDraftSchema.safeParse({
-          title: read('title'), summary: read('summary'), evidence, limitations: read('limitations'),
-          citations: reference || url ? [{ title: reference || url, url: url || undefined }] : undefined,
-          steps: read('steps') ? { count: Number(read('steps')), basis: read('stepBasis') } : undefined
-        })
-        if (!parsed.success) {
-          setError(parsed.error.issues.map((issue) => `${issue.path.join(' · ')} — ${issue.message}`).join('. '))
-          return
-        }
-        setError('')
-        if (await onSave({ action: 'add-pathway', pathway: parsed.data })) {
-          form.reset()
-          setEvidence('unknown')
-        }
-      }}>
-        <div className="grid grid-2">
-          <PlanField name="title" label={t('planning.pathwayName')} required />
-          <div className="field">
-            <label htmlFor="pathway-evidence">{t('planning.evidenceStatus')}</label>
-            <select id="pathway-evidence" value={evidence} onChange={(e) => setEvidence(e.target.value as PathwayDraft['evidence'])}>
-              {PATHWAY_EVIDENCE.map((status) => <option value={status} key={status}>{t(`pathwayEvidence.${status}`)}</option>)}
-            </select>
-          </div>
-          <PlanField name="summary" label={t('planning.routeConceptAndStartingMaterial')} required multiline />
-          <PlanField name="limitations" label={t('planning.tradeoffsAndEvidenceGaps')} required multiline />
-        </div>
-        <fieldset className="card grid grid-2">
-          <legend>{t('planning.reactionSteps')}</legend>
-          <PlanField name="steps" label={t('planning.numberOfSteps')} type="number" />
-          <PlanField name="stepBasis" label={t('planning.startEndAndCountingConvention')} />
-        </fieldset>
-        <div className="grid grid-2">
-          <PlanField name="reference" label={t('planning.referenceTitleOrDoi')} />
-          <PlanField name="referenceUrl" label={t('planning.referenceUrl')} type="url" />
-        </div>
-        {error && <div className="form-error" role="alert">{error}</div>}
-        <div><button className="btn btn-primary" type="submit" disabled={disabled}>{t('planning.addToComparison')}</button></div>
-      </form>
-    </details>
+  const draftReactions = useMemo(
+    () => draft.reactions.map(builderRowToPathwayReaction),
+    [draft.reactions]
   )
-}
 
-function PlanField({ name, label, required, multiline, type = 'text' }: {
-  name: string; label: string; required?: boolean; multiline?: boolean; type?: string
-}): JSX.Element {
-  return <div className="field">
-    <label htmlFor={`pathway-${name}`}>{label}</label>
-    {multiline
-      ? <textarea id={`pathway-${name}`} name={name} required={required} rows={2} />
-      : <input id={`pathway-${name}`} name={name} required={required} type={type}
-          step={type === 'number' ? 'any' : undefined} />}
-  </div>
+  const handleLoadAsDraft = (
+    ref: Exclude<MetabolicReferenceData, { kind: 'enzyme' }>,
+    selectedReactions: ReferenceReaction[]
+  ) => {
+    onDraftChange(createDraftFromReference(ref, selectedReactions, t('builder.defaultImportedLimitations')))
+    onStatusNote(t('database.loadedToBuilder', { count: selectedReactions.length, name: ref.name }))
+    requestAnimationFrame(() => {
+      builderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
+
+  const handleAddReactionsToDraft = (
+    ref: Exclude<MetabolicReferenceData, { kind: 'enzyme' }>,
+    selectedReactions: ReferenceReaction[]
+  ) => {
+    const incoming = selectedReactions.map((r) => referenceReactionToPathwayReaction(r, ref.id))
+    const previewMerged = mergeUniqueReactions(draftReactions, incoming)
+
+    onDraftChange((current) => {
+      const existing = current.reactions.map(builderRowToPathwayReaction)
+      const merged = mergeUniqueReactions(existing, incoming)
+      const nextRows = [
+        ...current.reactions,
+        ...merged.reactions.slice(existing.length).map((r) => pathwayReactionToBuilderRow(r, false))
+      ]
+      const topology = analyzePathwayReactions(merged.reactions)
+
+      // Ensure the KEGG source citation is recorded if not already present.
+      const hasUrl = current.citations.some((c) => c.url.trim() === ref.url)
+      const nonEmptyCitations = current.citations.filter((c) => c.title.trim() || c.url.trim())
+      const nextCitations = hasUrl
+        ? current.citations
+        : [
+            ...nonEmptyCitations,
+            { id: Date.now() + Math.floor(Math.random() * 1000), title: `KEGG ${ref.id}: ${ref.name}`, url: ref.url, note: '' }
+          ]
+
+      return {
+        ...current,
+        title: current.title.trim() ? current.title : `${ref.name} (${ref.id})`,
+        evidence: current.title.trim() ? current.evidence : 'reported-other-host',
+        summary: current.summary.trim()
+          ? current.summary
+          : (ref.description?.trim() || `${ref.name} (${ref.id})${topology.suggestedBasis ? ` — ${topology.suggestedBasis}` : ''}`),
+        limitations: current.limitations.trim()
+          ? current.limitations
+          : t('builder.defaultImportedLimitations'),
+        stepsCount: current.stepsCount.trim() || String(merged.reactions.length),
+        stepBasis: current.stepBasis.trim() || topology.suggestedBasis || `${ref.id} (${merged.reactions.length})`,
+        citations: nextCitations.length ? nextCitations : current.citations,
+        reactions: nextRows
+      }
+    })
+
+    if (previewMerged.added > 0) {
+      onStatusNote(
+        previewMerged.skippedDuplicates > 0
+          ? t('builder.appendedWithDuplicates', { added: previewMerged.added, skipped: previewMerged.skippedDuplicates })
+          : t('database.appendedToBuilder', { count: previewMerged.added })
+      )
+    } else if (previewMerged.skippedDuplicates > 0) {
+      onStatusNote(t('builder.allReactionsAlreadyInDraft'))
+    }
+  }
+
+  const handleRemoveDraftReaction = (reactionId: string) => {
+    const normalized = reactionId.trim().toUpperCase()
+    onDraftChange((current) => ({
+      ...current,
+      reactions: current.reactions.filter((row) =>
+        row.reactionId.trim().toUpperCase() !== normalized &&
+        !row.name.trim().toUpperCase().startsWith(normalized)
+      )
+    }))
+  }
+
+  return (
+    <section className="card pad-lg col gap-lg manual-pathway-studio" aria-labelledby="manual-pathway-studio-heading">
+      <div className="card-head row wrap gap-sm">
+        <div className="col gap-xs">
+          <h2 className="card-title" id="manual-pathway-studio-heading">{t('builder.studioHeading')}</h2>
+          <p className="hint">{t('builder.studioSubtitle')}</p>
+        </div>
+        <div className="row wrap gap-xs">
+          {draft.editingOptionId && (
+            <span className="badge warn">{t('builder.editingBadge')}</span>
+          )}
+          <span className={`badge${draft.reactions.length ? ' accent' : ''}`}>
+            {t('builder.draftReactionCount', { count: draft.reactions.length })}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => builderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+          >
+            {t('builder.jumpToBuilder')}
+          </button>
+        </div>
+      </div>
+
+      <MetabolicReference
+        embedded
+        disabled={disabled}
+        productTarget={productTarget}
+        draftReactions={draftReactions}
+        onLoadAsDraft={handleLoadAsDraft}
+        onAddReactionsToDraft={handleAddReactionsToDraft}
+        onRemoveDraftReaction={handleRemoveDraftReaction}
+      />
+
+      <div ref={builderRef} className="manual-pathway-divider">
+        <ManualPathwayBuilder
+          draft={draft}
+          selectedPathwayId={selectedPathwayId}
+          disabled={disabled}
+          statusNote={statusNote}
+          onChange={onDraftChange}
+          onReset={() => {
+            onDraftChange(emptyPathwayDraft())
+            onStatusNote('')
+          }}
+          onSave={onSave}
+        />
+      </div>
+    </section>
+  )
 }

@@ -167,8 +167,18 @@ export const pathwayDraftSchema = z.object({
 
 const reactionLabel = z.string().trim().min(1).max(160)
 const reactionSide = z.array(reactionLabel).min(1).max(12).transform((names) => [...new Set(names)])
+const ecLabel = z.string().trim().min(1).max(32)
 export const pathwayReactionsSchema = z.array(z.object({
-  name: reactionLabel, reactants: reactionSide, products: reactionSide, reversible: z.boolean()
+  name: reactionLabel,
+  reactants: reactionSide,
+  products: reactionSide,
+  reversible: z.boolean(),
+  reactionId: z.string().trim().min(1).max(40).optional(),
+  ecNumbers: z.array(ecLabel).max(16).optional(),
+  equation: z.string().trim().min(1).max(500).optional(),
+  definition: z.string().trim().min(1).max(1000).optional(),
+  sourcePathwayId: z.string().trim().min(1).max(40).optional(),
+  notes: z.string().trim().min(1).max(500).optional()
 })).max(MAX_PATHWAY_REACTIONS)
 
 export const metabolicTargetSchema = z.object({
@@ -186,11 +196,23 @@ const engineeringDecisionSchema = z.discriminatedUnion('action', [
     option: hostOptionSchema.extend({ source: z.enum(['model', 'scientist']) }),
     select: z.boolean().optional()
   }),
-  z.object({ action: z.literal('add-pathway'), pathway: pathwayDraftSchema }),
+  z.object({
+    action: z.literal('add-pathway'),
+    pathway: pathwayDraftSchema,
+    reactions: pathwayReactionsSchema.optional(),
+    select: z.boolean().optional()
+  }),
   z.object({
     action: z.literal('add-pathway-option'),
     pathway: pathwayDraftSchema,
     source: z.enum(['model', 'scientist']).optional(),
+    reactions: pathwayReactionsSchema.optional(),
+    select: z.boolean().optional()
+  }),
+  z.object({
+    action: z.literal('update-pathway'),
+    optionId: id,
+    pathway: pathwayDraftSchema,
     reactions: pathwayReactionsSchema.optional(),
     select: z.boolean().optional()
   }),

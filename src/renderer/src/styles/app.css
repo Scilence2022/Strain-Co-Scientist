@@ -1490,6 +1490,93 @@ input, select, textarea { font-size: 14px; }
 .metabolic-reaction-link { white-space: normal; text-align: left; }
 .pathway-reaction-form fieldset { min-width: 0; }
 .pathway-reaction-form legend { padding: 0 6px; color: var(--text-muted); }
+
+/* Manual pathway studio & metabolic database selector */
+.manual-pathway-studio .card-subtitle { margin: 0; font-size: var(--fs-lg); line-height: 1.35; }
+.manual-pathway-divider { border-top: 1px solid var(--border); padding-top: 20px; }
+.metabolic-hit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+}
+.metabolic-hit-item {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-surface-2);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+}
+.metabolic-hit-item:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+.metabolic-hit-item.active { border-color: var(--accent-dim); background: var(--accent-wash); }
+.metabolic-hit-name { font-size: var(--fs-base); line-height: 1.35; overflow-wrap: anywhere; }
+.metabolic-hit-subtitle { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.metabolic-result-panel {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--bg-surface-2);
+}
+.metabolic-result-panel h4 { margin: 0; font-size: var(--fs-lg); }
+.metabolic-selection-bar { justify-content: space-between; align-items: center; }
+.metabolic-reaction-filter { flex: 1; min-width: 220px; max-width: 380px; }
+.metabolic-reaction-table { max-height: 360px; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-surface); }
+.metabolic-row-selected { background: var(--accent-wash); }
+.metabolic-action-bar {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-surface);
+  align-items: center;
+}
+.pathway-builder-banner {
+  padding: 10px 12px;
+  border: 1px solid var(--accent-dim);
+  border-radius: var(--r-md);
+  background: var(--accent-wash);
+  color: var(--accent-strong);
+  align-items: center;
+}
+.pathway-topology-summary {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-surface-2);
+}
+.pathway-topology-warn {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--amber, var(--warning, #d97706));
+}
+.pathway-topology-inline, .pathway-metrics-strip {
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: var(--bg-surface-2);
+}
+.pathway-assembly-empty {
+  padding: 18px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-surface-2);
+  text-align: center;
+}
+.pathway-reaction-card {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-surface);
+}
+.pathway-reaction-card-head { justify-content: space-between; align-items: flex-start; }
+.pathway-reaction-card-edit {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+.pathway-citation-row { align-items: end; }
 @container (max-width: 660px) {
   .pathway-filters { grid-template-columns: minmax(0, 1fr) minmax(145px, .6fr); }
   .pathway-workspace { grid-template-columns: minmax(0, 1fr); }
