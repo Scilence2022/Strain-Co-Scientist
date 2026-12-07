@@ -20,6 +20,7 @@ export interface MetabolicReferenceProps {
   disabled?: boolean
   productTarget?: string
   draftReactions?: PathwayReaction[]
+  hasDraftContent?: boolean
   onLoadAsDraft?: (
     ref: Exclude<MetabolicReferenceData, { kind: 'enzyme' }>,
     selectedReactions: ReferenceReaction[]
@@ -36,6 +37,7 @@ export function MetabolicReference({
   disabled = false,
   productTarget,
   draftReactions,
+  hasDraftContent = false,
   onLoadAsDraft,
   onAddReactionsToDraft,
   onRemoveDraftReaction
@@ -56,6 +58,7 @@ export function MetabolicReference({
   const [reactionFilter, setReactionFilter] = useState('')
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set())
   const [previewSelectedOnly, setPreviewSelectedOnly] = useState(false)
+  const [importMode, setImportMode] = useState<'append' | 'replace'>('append')
   const [importNote, setImportNote] = useState('')
 
   const loading = task?.status === 'running'
@@ -63,6 +66,8 @@ export function MetabolicReference({
   const activePathway = snapshot ? selectedPathway(snapshot.campaign) : undefined
   const canEditCampaign = !disabled && !!snapshot && snapshot.campaign.status !== 'running'
   const canConnectDraft = !!onLoadAsDraft && !!onAddReactionsToDraft
+  const existingDraftCount = draftReactions?.length ?? 0
+  const hasExistingDraft = hasDraftContent || existingDraftCount > 0
 
   // Reset checked reactions and table filter whenever a new KEGG entry loads.
   useEffect(() => {
@@ -499,52 +504,85 @@ export function MetabolicReference({
                 </table>
               </div>
 
-              <div className="metabolic-action-bar row wrap gap-sm">
-                {canConnectDraft && (
-                  <>
+              <div className="metabolic-action-bar col gap-sm">
+                <div className="row wrap gap-sm" style={{ alignItems: 'center' }}>
+                  {canConnectDraft && (
+                    <>
+                      <div className="metabolic-import-mode" role="radiogroup" aria-label={t('database.draftImportModeLabel')}>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={importMode === 'append'}
+                          className="btn btn-sm"
+                          disabled={disabled}
+                          onClick={() => setImportMode('append')}
+                        >
+                          {t('database.draftModeAppend')}
+                        </button>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={importMode === 'replace'}
+                          className="btn btn-sm"
+                          disabled={disabled}
+                          onClick={() => setImportMode('replace')}
+                        >
+                          {t('database.draftModeReplace')}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={disabled || checkedReactions.length === 0}
+                        onClick={() => {
+                          if (importMode === 'replace' && hasExistingDraft) {
+                            onLoadAsDraft?.(result, checkedReactions)
+                            setImportNote(t('database.replacedBuilderDraft', { count: checkedReactions.length, name: result.name }))
+                          } else {
+                            onAddReactionsToDraft?.(result, checkedReactions)
+                            setImportNote(
+                              hasExistingDraft
+                                ? t('database.appendedToBuilder', { count: checkedReactions.length })
+                                : t('database.loadedToBuilder', { count: checkedReactions.length, name: result.name })
+                            )
+                          }
+                        }}
+                      >
+                        {!hasExistingDraft
+                          ? t('database.addToNewDraft', { count: checkedReactions.length })
+                          : importMode === 'replace'
+                            ? t('database.replaceDraftWithSelected', { count: checkedReactions.length })
+                            : t('database.appendSelectedToDraft', { count: checkedReactions.length })}
+                      </button>
+                    </>
+                  )}
+                  {canEditCampaign && activePathway && (
                     <button
                       type="button"
-                      className="btn btn-primary"
-                      disabled={disabled || checkedReactions.length === 0}
-                      onClick={() => {
-                        onLoadAsDraft?.(result, checkedReactions)
-                        setImportNote(t('database.loadedToBuilder', { count: checkedReactions.length, name: result.name }))
+                      className="btn btn-sm"
+                      disabled={checkedReactions.length === 0}
+                      onClick={async () => {
+                        const incoming = checkedReactions.map((r) => referenceReactionToPathwayReaction(r, result.id))
+                        const merged = mergeUniqueReactions(activePathway.reactions ?? [], incoming, MAX_PATHWAY_REACTIONS)
+                        await window.api.updateEngineeringPlan(snapshot.campaign.id, {
+                          action: 'set-pathway-reactions',
+                          optionId: activePathway.id,
+                          reactions: merged.reactions
+                        })
+                        await refreshSnapshot()
+                        setImportNote(t('database.importedToPathway', { count: merged.added, pathway: activePathway.title }))
                       }}
                     >
-                      {t('database.loadAsPathwayDraft', { count: checkedReactions.length })}
+                      {t('database.importSelectedToActivePathway', { count: checkedReactions.length, pathway: activePathway.title })}
                     </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={disabled || checkedReactions.length === 0}
-                      onClick={() => {
-                        onAddReactionsToDraft?.(result, checkedReactions)
-                        setImportNote(t('database.appendedToBuilder', { count: checkedReactions.length }))
-                      }}
-                    >
-                      {t('database.appendSelectedToDraft', { count: checkedReactions.length })}
-                    </button>
-                  </>
-                )}
-                {canEditCampaign && activePathway && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={checkedReactions.length === 0}
-                    onClick={async () => {
-                      const incoming = checkedReactions.map((r) => referenceReactionToPathwayReaction(r, result.id))
-                      const merged = mergeUniqueReactions(activePathway.reactions ?? [], incoming, MAX_PATHWAY_REACTIONS)
-                      await window.api.updateEngineeringPlan(snapshot.campaign.id, {
-                        action: 'set-pathway-reactions',
-                        optionId: activePathway.id,
-                        reactions: merged.reactions
-                      })
-                      await refreshSnapshot()
-                      setImportNote(t('database.importedToPathway', { count: merged.added, pathway: activePathway.title }))
-                    }}
-                  >
-                    {t('database.importSelectedToActivePathway', { count: checkedReactions.length, pathway: activePathway.title })}
-                  </button>
+                  )}
+                </div>
+                {canConnectDraft && hasExistingDraft && (
+                  <p className="hint">
+                    {importMode === 'replace'
+                      ? t('database.draftModeReplaceHint', { count: existingDraftCount })
+                      : t('database.draftModeAppendHint', { count: existingDraftCount })}
+                  </p>
                 )}
               </div>
 
