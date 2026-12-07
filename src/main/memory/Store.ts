@@ -30,6 +30,7 @@ import type {
   ProviderAccountConfig,
   Review,
   StrainDesign,
+  StrainInstance,
   SystemStatistics,
   TaskRecord,
   UsageCounter,
@@ -60,6 +61,7 @@ function emptySnapshot(campaign: Campaign): CampaignSnapshot {
     tasks: [],
     events: [],
     results: [],
+    strains: [],
     calibration: [],
     usage: emptyUsageTotals()
   }
@@ -98,8 +100,8 @@ function normalizeUsageTotals(raw: Partial<UsageTotals> | undefined): UsageTotal
  * the cache was written by an older build.
  */
 function normalizeSnapshot(snap: CampaignSnapshot): CampaignSnapshot {
-  for (const key of ['designs', 'reviews', 'matches', 'metaReviews', 'statistics', 'tasks', 'events', 'results', 'calibration'] as const) {
-    if (!Array.isArray(snap[key])) (snap[key] as unknown[]) = []
+  for (const key of ['designs', 'reviews', 'matches', 'metaReviews', 'statistics', 'tasks', 'events', 'results', 'strains', 'calibration'] as const) {
+    if (!Array.isArray(snap[key])) (snap[key] as unknown as unknown[]) = []
   }
   snap.usage = normalizeUsageTotals(snap.usage)
   for (const d of snap.designs) {
@@ -410,6 +412,32 @@ export class Store {
 
   getResult(campaignId: string, resultId: string): ExperimentalResult | undefined {
     return this.cache.get(campaignId)?.results.find((r) => r.id === resultId)
+  }
+
+  // -- Strain lineage instances ---------------------------------------------
+
+  upsertStrain(strain: StrainInstance): void {
+    const snap = this.cache.get(strain.campaignId)
+    if (!snap) return
+    if (!Array.isArray(snap.strains)) snap.strains = []
+    const idx = snap.strains.findIndex((s) => s.id === strain.id)
+    if (idx >= 0) snap.strains[idx] = strain
+    else snap.strains.push(strain)
+    this.markDirty(strain.campaignId)
+  }
+
+  removeStrain(campaignId: string, strainId: string): boolean {
+    const snap = this.cache.get(campaignId)
+    if (!snap || !Array.isArray(snap.strains)) return false
+    const next = snap.strains.filter((s) => s.id !== strainId)
+    if (next.length === snap.strains.length) return false
+    snap.strains = next
+    this.markDirty(campaignId)
+    return true
+  }
+
+  getStrains(campaignId: string): StrainInstance[] {
+    return this.cache.get(campaignId)?.strains ?? []
   }
 
   addCalibration(profile: CalibrationProfile): void {

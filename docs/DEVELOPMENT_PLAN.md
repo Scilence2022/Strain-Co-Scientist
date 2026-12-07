@@ -119,10 +119,10 @@ A full review of `src/main/`, `src/shared/`, `src/renderer/`, and `tests/` ident
 - [x] Implement multi-objective Pareto frontier extraction and orthogonal wet-lab batch portfolio selection (`src/shared/pareto.ts`), surfaced in `DesignsExplorer.tsx`.
 - [x] Upgrade `ProximityAgent` with `canonicalBioTerm` + cosine hybrid similarity, and add opt-in 3-stage separated-context multi-agent debate (`TournamentConfig.debateStyle = 'multi-agent'`) in `RankingAgent.ts` and `TournamentConfigEditor.tsx`.
 
-### P2.3 Strain Genotype Lineage, Batch Assay Ingestion & DoE
-- Introduce `StrainInstance` to model incremental real-world genotype stacks (e.g., `WT → ΔldhA → ΔldhA ΔpflB → +mvaES`), allowing differential attribution of single-edit effects and epistasis.
-- Add structured CSV/Excel fermentation & plate-assay ingestion with automatic replicate statistics (mean ± SD, specific productivity, carbon yield, significance tests).
-- Auto-generate **Design of Experiments (DoE)** matrices (single-factor deconvolution, Fractional Factorial / Plackett-Burman / promoter-RBS combinatorial screens) for conflicting or composite hypotheses.
+### P2.3 Strain Genotype Lineage, Batch Assay Ingestion & DoE (Completed in PR-B)
+- [x] Introduced `StrainInstance` persistence (`Store`, `ProjectArchive`, `Engine`, IPC, `Supervisor.empiricalPriors`) and `src/shared/strainLineage.ts` to model incremental real-world genotype trees (`WT → ΔldhA → ΔldhA ↑mvaE`), decompose single-edit marginal gains, and detect synergistic/antagonistic epistasis.
+- [x] Added CSV/TSV batch fermentation & plate-assay ingestion (`src/shared/batchImport.ts`) with automatic replicate grouping (`mean ± SD`), paired control Welch's two-tailed t-test, carbon yield, specific productivity, and `LineageDoePanel.tsx` preview + batch import.
+- [x] Added **Design of Experiments (DoE)** matrix generators (`src/shared/doe.ts`: single-factor deconvolution, Plackett-Burman screening, Promoter × RBS combinatorial grids) and spreadsheet-safe 96-well plate CSV export.
 
-### P2.4 Bench-Ready Sequence & Construct Export (Design → Build)
-- Generate host-specific build packages for all design interventions (gRNA design with off-target scoring, host-appropriate homology arms, Golden Gate / Gibson assembly & colony-PCR primers) and export **GenBank (`.gb`)**, **SBOL3**, **FASTA**, and ready-to-order **Primer CSV/XLSX** sheets.
+### P2.4 Bench-Ready Sequence & Construct Export (Design → Build) (Completed in PR-B)
+- [x] Added host-specific molecular build rules (`HOST_BUILD_RULES` in `src/shared/buildPack.ts`) across built-in chassis, deterministic FASTA parsing, SpCas9 `NGG` sgRNA scanning, real flanking homology arm & primer design (strictly never fabricating DNA bases when sequences are omitted), and exporters for **GenBank (`.gb`)**, **SBOL3 JSON-LD (`.sbol.json`)**, **FASTA**, and **Primer Order CSV** integrated in `DesignsExplorer.tsx`.

@@ -142,8 +142,11 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     flagDesign: (designId, flagged) => engine.flagDesign(designId, flagged),
 
     recordExperimentalResult: (input) => engine.recordExperimentalResult(input),
+    importExperimentalBatch: (campaignId, inputs) => engine.importExperimentalBatch(campaignId, inputs),
     disputeResult: (campaignId, resultId, disputed) =>
       engine.disputeResult(campaignId, resultId, disputed),
+    saveStrainInstance: (input) => engine.saveStrainInstance(input),
+    removeStrainInstance: (campaignId, strainId) => engine.removeStrainInstance(campaignId, strainId),
     reopenCampaign: (id) => engine.reopenCampaign(id)
   }
 

@@ -541,6 +541,7 @@ export interface ExperimentalResult {
   /** Who reported it + provenance (lab, dataset, paper). */
   author: string
   /** Traceability and comparability of the measured batch. */
+  strainId?: string
   runLabel?: string
   strainLabel?: string
   controlStrain?: string
@@ -1003,6 +1004,18 @@ export function emptyUsageTotals(): UsageTotals {
   return { ...emptyUsageCounter(), byAgent: {} }
 }
 
+export interface StrainInstance {
+  id: string
+  campaignId: string
+  label: string
+  parentStrainId?: string
+  designId?: string
+  appliedEdits: Intervention[]
+  genotypeSummary: string
+  notes?: string
+  createdAt: number
+}
+
 // ---------------------------------------------------------------------------
 // Aggregate snapshot delivered to the renderer
 // ---------------------------------------------------------------------------
@@ -1019,6 +1032,8 @@ export interface CampaignSnapshot {
   events: ActivityEvent[]
   /** Wet-lab results recorded against designs (DBTL "Learn"). */
   results: ExperimentalResult[]
+  /** Constructed strain lineage instances (parent->child genotype tracking, P2.3). */
+  strains?: StrainInstance[]
   /** Per-cycle prediction-calibration snapshots. */
   calibration: CalibrationProfile[]
   /** Cumulative LLM token usage across the campaign. */

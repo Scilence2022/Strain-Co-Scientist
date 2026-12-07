@@ -28,7 +28,7 @@ export type ViewKey =
   | 'log'
   | 'settings'
 
-export type ExperimentSection = 'queue' | 'record' | 'notebook' | 'calibration'
+export type ExperimentSection = 'queue' | 'record' | 'notebook' | 'lineage' | 'calibration'
 
 const knowledgeSourceViews = {
   literature: 'literature', design: 'designs', result: 'experiments', roadmap: 'overview', entry: 'knowledge'
@@ -306,6 +306,11 @@ function patchSnapshot(snap: CampaignSnapshot, event: EngineEvent): CampaignSnap
     case 'meta-review': return { ...snap, metaReviews: upsert(snap.metaReviews, event.metaReview) }
     case 'task-upsert': return { ...snap, tasks: upsert(snap.tasks, event.task) }
     case 'result-added': return { ...snap, results: upsert(snap.results ?? [], event.result) }
+    case 'strain-upsert': return { ...snap, strains: upsert(snap.strains ?? [], event.strain) }
+    case 'strain-removed': return {
+      ...snap,
+      strains: (snap.strains ?? []).filter((s) => s.id !== event.strainId)
+    }
     case 'calibration-updated': return {
       ...snap,
       calibration: [...(snap.calibration ?? []).filter((c) => c.at !== event.calibration.at || c.cycle !== event.calibration.cycle), event.calibration]

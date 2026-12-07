@@ -21,6 +21,13 @@ import {
   type StrainDesign
 } from '@shared/domain'
 import {
+  designHostBuildPlan,
+  exportBuildPackFasta,
+  exportBuildPackGenBank,
+  exportBuildPackSbol3,
+  exportPrimerOrderCsv
+} from '@shared/buildPack'
+import {
   canShortlist,
   designGapKeys,
   experimentBrief,
@@ -472,7 +479,12 @@ export function DesignDrawer({
   const [recordTargetId, setRecordTargetId] = useState<string>()
   const [simBusy, setSimBusy] = useState(false)
   const [simError, setSimError] = useState('')
+  const [fastaText, setFastaText] = useState('')
   const resultFormRef = useRef<HTMLDivElement>(null)
+  const buildPlan = useMemo(
+    () => (snapshot ? designHostBuildPlan(snapshot.campaign, design, fastaText) : null),
+    [snapshot, design, fastaText]
+  )
   useEffect(() => {
     if (tab !== 'experiment' || !recordTargetId) return
     resultFormRef.current?.scrollIntoView({ block: 'start' })
@@ -786,6 +798,71 @@ export function DesignDrawer({
                   </div>
                 ))}
               </details>
+            )}
+            {buildPlan && (
+              <div className="detail-block col gap-sm">
+                <div className="row wrap gap-sm">
+                  <h3 style={{ margin: 0 }}>{t('designs.buildPackHeading')}</h3>
+                  <span className="badge">{buildPlan.hostRule.organism}</span>
+                  <span className="badge mono">{buildPlan.hostRule.homologyArmBp} bp arms · {buildPlan.hostRule.pam}</span>
+                </div>
+                <p className="hint">{buildPlan.hostRule.editingSystem} — {buildPlan.hostRule.assemblyNotes}</p>
+                <textarea
+                  className="input mono"
+                  rows={3}
+                  placeholder={t('designs.buildPackFastaPlaceholder')}
+                  value={fastaText}
+                  onChange={(e) => setFastaText(e.target.value)}
+                />
+                <div className="col gap-sm">
+                  {buildPlan.targets.map((targetSpec, idx) => (
+                    <div key={`${targetSpec.target}-${idx}`} className="lineage-node">
+                      <div className="row wrap gap-sm">
+                        <b className="mono">{targetSpec.target}</b>
+                        <span className="badge accent">{t(`intervention.${targetSpec.interventionType}`)}</span>
+                        {targetSpec.sequenceRequired ? (
+                          <span className="badge warn">{t('designs.sequenceRequiredBadge')}</span>
+                        ) : (
+                          <span className="badge mono">
+                            {targetSpec.guides.length} sgRNA · {targetSpec.primers.length} primers
+                          </span>
+                        )}
+                      </div>
+                      <ul className="list-tight hint" style={{ marginTop: 4 }}>
+                        {targetSpec.notes.map((n, ni) => (
+                          <li key={ni}>{n}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+                <div className="row wrap gap-sm">
+                  <ExportButton
+                    name={exportName(snapshot.campaign, `${design.id}-build.gb`)}
+                    contents={() => exportBuildPackGenBank(buildPlan)}
+                    label={t('designs.exportGenBank')}
+                    filters={[{ name: 'GenBank', extensions: ['gb', 'gbk'] }]}
+                  />
+                  <ExportButton
+                    name={exportName(snapshot.campaign, `${design.id}-build.sbol.json`)}
+                    contents={() => exportBuildPackSbol3(buildPlan)}
+                    label={t('designs.exportSbol3')}
+                    filters={[{ name: 'SBOL3 JSON-LD', extensions: ['json'] }]}
+                  />
+                  <ExportButton
+                    name={exportName(snapshot.campaign, `${design.id}-build.fasta`)}
+                    contents={() => exportBuildPackFasta(buildPlan)}
+                    label={t('designs.exportFasta')}
+                    filters={[{ name: 'FASTA', extensions: ['fasta', 'fa'] }]}
+                  />
+                  <ExportButton
+                    name={exportName(snapshot.campaign, `${design.id}-primers.csv`)}
+                    contents={() => exportPrimerOrderCsv(buildPlan)}
+                    label={t('designs.exportPrimersCsv')}
+                    csv
+                  />
+                </div>
+              </div>
             )}
             <div className="detail-block" ref={resultFormRef}>
               <h3>{t('designs.recordAMeasuredOutcome')}</h3>

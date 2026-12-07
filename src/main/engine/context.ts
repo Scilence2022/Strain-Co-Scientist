@@ -13,6 +13,7 @@ import type {
   Review,
   SimulationEvidence,
   StrainDesign,
+  StrainInstance,
   SystemStatistics,
   TaskRecord
 } from '@shared/domain'
@@ -183,6 +184,17 @@ export class EngineContext {
   updateResult(result: ExperimentalResult): void {
     this.store.updateResult(result)
     this.emit({ kind: 'result-added', campaignId: result.campaignId, result })
+  }
+
+  upsertStrain(strain: StrainInstance): void {
+    this.store.upsertStrain(strain)
+    this.emit({ kind: 'strain-upsert', campaignId: strain.campaignId, strain })
+  }
+
+  removeStrain(campaignId: string, strainId: string): void {
+    if (this.store.removeStrain(campaignId, strainId)) {
+      this.emit({ kind: 'strain-removed', campaignId, strainId })
+    }
   }
 
   addCalibration(profile: CalibrationProfile): void {

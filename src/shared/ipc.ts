@@ -35,8 +35,11 @@ import type {
   ResultOutcome,
   QuantPrediction,
   SimulationEvidence,
+  StrainInstance,
   UsageTotals
 } from './domain'
+import type { SaveStrainInstanceInput } from './strainLineage'
+export type { SaveStrainInstanceInput }
 
 /** Payload to create a campaign (id/timestamps assigned by main). */
 export type CreateCampaignInput = Omit<
@@ -78,6 +81,7 @@ export interface RecordResultInput {
   observations: string
   /** Defaults to "Scientist" when omitted. */
   author?: string
+  strainId?: string
   runLabel?: string
   strainLabel?: string
   controlStrain?: string
@@ -247,8 +251,14 @@ export interface IpcApi {
   // Experimental-results feedback loop (DBTL "Learn")
   /** Record a wet-lab result; re-derives the design's evidence grade + campaign calibration. */
   recordExperimentalResult(input: RecordResultInput): Promise<ExperimentalResult>
+  /** Record a batch of CSV/TSV-aggregated experimental results for a campaign. */
+  importExperimentalBatch(campaignId: string, inputs: RecordResultInput[]): Promise<ExperimentalResult[]>
   /** Mark a result disputed (true) or restore it to recorded (false). */
   disputeResult(campaignId: string, resultId: string, disputed: boolean): Promise<ExperimentalResult>
+  /** Create or update a constructed strain lineage node (P2.3). */
+  saveStrainInstance(input: SaveStrainInstanceInput): Promise<StrainInstance>
+  /** Remove a strain lineage node (P2.3). */
+  removeStrainInstance(campaignId: string, strainId: string): Promise<void>
   /** Re-open a terminated campaign to act on newly-arrived experimental data. */
   reopenCampaign(campaignId: string): Promise<void>
 }
@@ -267,6 +277,8 @@ export type EngineEvent =
   | { kind: 'task-upsert'; campaignId: string; task: TaskRecord }
   | { kind: 'campaign-status'; campaignId: string; status: Campaign['status'] }
   | { kind: 'result-added'; campaignId: string; result: ExperimentalResult }
+  | { kind: 'strain-upsert'; campaignId: string; strain: StrainInstance }
+  | { kind: 'strain-removed'; campaignId: string; strainId: string }
   | { kind: 'calibration-updated'; campaignId: string; calibration: CalibrationProfile }
   | { kind: 'usage-updated'; campaignId: string; usage: UsageTotals }
 

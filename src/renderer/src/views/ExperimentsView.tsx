@@ -17,6 +17,7 @@ import { ExportButton } from '../components/ExportButton'
 import { IconExperiment } from '../components/Icons'
 import { CalibrationScatter, BiasTrend } from '../components/Charts'
 import { ResultNotebook } from './ResultNotebook'
+import { LineageDoePanel } from './LineageDoePanel'
 
 export function ExperimentsView(): JSX.Element {
   const { t } = useI18n()
@@ -50,6 +51,7 @@ export function ExperimentsView(): JSX.Element {
     { id: 'queue', label: t('experiments.batchQueue'), count: shortlisted.length },
     { id: 'record', label: t('experiments.recordResult') },
     { id: 'notebook', label: t('experiments.resultNotebook'), count: snapshot.results.length },
+    { id: 'lineage', label: t('experiments.lineageDoe'), count: (snapshot.strains ?? []).length },
     { id: 'calibration', label: t('experiments.calibration') }
   ]
   return (
@@ -178,6 +180,9 @@ export function ExperimentsView(): JSX.Element {
           onChanged={refreshSnapshot}
         />
       ))}
+      {experimentSection === 'lineage' && (
+        <LineageDoePanel snapshot={snapshot} onChanged={refreshSnapshot} />
+      )}
       {experimentSection === 'calibration' && <Calibration snapshot={snapshot} />}
     </div>
   )
