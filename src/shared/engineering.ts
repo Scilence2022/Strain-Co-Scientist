@@ -72,7 +72,9 @@ export type PlanningStage = 'hosts' | 'pathways'
 export type EngineeringDecision =
   | { action: 'set-host'; host: HostContext }
   | { action: 'select-host'; optionId: string }
+  | { action: 'add-host-option'; option: Omit<HostOption, 'id'>; select?: boolean }
   | { action: 'add-pathway'; pathway: PathwayDraft; reactions?: PathwayReaction[]; select?: boolean }
+  | { action: 'add-pathway-option'; pathway: PathwayDraft; source?: HostOption['source']; reactions?: PathwayReaction[]; select?: boolean }
   | { action: 'update-pathway'; optionId: string; pathway: PathwayDraft; reactions?: PathwayReaction[]; select?: boolean }
   | { action: 'set-pathway-reactions'; optionId: string; reactions: PathwayReaction[] }
   | { action: 'select-pathway'; optionId: string }

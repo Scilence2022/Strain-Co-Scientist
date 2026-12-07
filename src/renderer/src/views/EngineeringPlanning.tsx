@@ -14,8 +14,11 @@ import {
   referenceReactionToPathwayReaction
 } from '@shared/pathwayAnalysis'
 import type { MetabolicReference as MetabolicReferenceData, ReferenceReaction } from '@shared/metabolicReference'
+import { getProvider, getProviderProfile } from '@shared/providers'
+import { chatScopeForCampaign, type ChatViewContext } from '@shared/chat'
 import { useStore, type PlanningSuggestion } from '../store/useStore'
-import { IconBeaker, IconCheck } from '../components/Icons'
+import { useChatStore } from '../store/useChatStore'
+import { IconBeaker, IconChat, IconCheck } from '../components/Icons'
 import { Empty } from '../components/ui'
 import { HostExplorer } from './HostExplorer'
 import { MetabolicReference } from './MetabolicReference'
@@ -32,8 +35,8 @@ import {
 import { useAiContext } from '../hooks/useAiContext'
 
 export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.Element {
-  const { t } = useI18n()
-  const { snapshot, setView, suggestOptions, planningSuggestions, workspaceTasks, runWorkspaceTask } = useStore()
+  const { t, locale } = useI18n()
+  const { snapshot, settings, setView, suggestOptions, planningSuggestions, workspaceTasks, runWorkspaceTask } = useStore()
   const campaign = snapshot?.campaign
   const currentHostOpt = campaign ? selectedHost(campaign) : undefined
   const currentPathwayOpt = campaign ? selectedPathway(campaign) : undefined
@@ -102,6 +105,49 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
     if (!editingDisabled) void suggestOptions(campaign.id, stage)
   }
 
+  const askAiRecommend = (targetStage: PlanningStage) => {
+    const chat = useChatStore.getState()
+    chat.setOpen(true)
+    chat.setPanelMode('chat')
+    chat.unlockContext()
+
+    const llm = settings?.llm
+    const configured = settings?.assistant?.model ?? llm?.chatModel
+    const activeRef = configured?.model?.trim() ? configured : llm?.tiers.highTier
+    const acct = activeRef ? llm?.providers[activeRef.provider] : undefined
+    const profile = getProviderProfile(acct, activeRef?.profileId)
+    const hasKey = Boolean(
+      activeRef &&
+      acct?.enabled &&
+      profile &&
+      (profile.apiKey.trim() || getProvider(activeRef.provider)?.requiresApiKey === false)
+    )
+    if (!hasKey) return
+
+    const scopeId = chatScopeForCampaign(campaign.id)
+    const status = chat.streamStatusByScope[scopeId]
+    const msgs = chat.messagesByScope[scopeId] ?? []
+    if ((status && status.phase !== 'idle') || msgs.some((m) => m.status === 'streaming')) return
+
+    const ctx: ChatViewContext = {
+      view: targetStage,
+      campaignId: campaign.id,
+      subView: targetStage,
+      ...(hostOption ? { selectedHostOptionId: hostOption.id } : {}),
+      ...(currentPathwayOpt ? { selectedPathwayId: currentPathwayOpt.id } : {}),
+      summary:
+        targetStage === 'hosts'
+          ? `Host selection (${formatHost(host)})`
+          : `Pathways (${currentPathwayOpt?.title ?? 'none selected'})`
+    }
+    const prompt = t(targetStage === 'hosts' ? 'chat.prompt.recommendHost' : 'chat.prompt.recommendPathway')
+    void chat.sendMessage(prompt, ctx, {
+      locale,
+      useTools: settings?.assistant?.enableTools ?? true,
+      effort: settings?.assistant?.effort
+    })
+  }
+
   return (
     <div className="page col gap-lg engineering-planning">
       <div className="page-heading">
@@ -141,9 +187,14 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
                   </>}
                 </div>
               </div>
-              <button className="btn btn-primary" disabled={editingDisabled} onClick={suggest}>
-                {suggesting ? t('planning.suggestingHosts') : suggestion?.status === 'failed' ? t('planning.retryHostSuggestions') : t('planning.suggestHosts')}
-              </button>
+              <div className="row wrap gap-sm">
+                <button type="button" className="btn" onClick={() => askAiRecommend('hosts')}>
+                  <IconChat size={14} />{' '}{t('planning.aiRecommendHost')}
+                </button>
+                <button className="btn btn-primary" disabled={editingDisabled} onClick={suggest}>
+                  {suggesting ? t('planning.suggestingHosts') : suggestion?.status === 'failed' ? t('planning.retryHostSuggestions') : t('planning.suggestHosts')}
+                </button>
+              </div>
             </div>
             <SuggestionFeedback stage={feedbackStage} suggestion={suggestion} />
             {hosts.length > 0 ? (
@@ -153,7 +204,17 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
             ) : !suggesting && (
               <div className="host-empty">
                 <Empty icon={<IconBeaker size={24} />} title={t('planning.noCandidateHostsYet')}
-                  hint={t('planning.requestSuggestionsForThisProjectOr')} />
+                  hint={t('planning.requestSuggestionsForThisProjectOr')}
+                  action={
+                    <div className="row wrap gap-sm">
+                      <button type="button" className="btn btn-primary" onClick={() => askAiRecommend('hosts')}>
+                        <IconChat size={14} />{' '}{t('planning.aiRecommendHost')}
+                      </button>
+                      <button type="button" className="btn" disabled={editingDisabled} onClick={suggest}>
+                        {t('planning.suggestHosts')}
+                      </button>
+                    </div>
+                  } />
               </div>
             )}
           </section>
@@ -163,7 +224,14 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
         <>
           <SuggestionFeedback stage={feedbackStage} suggestion={suggestion} />
           <Empty title={t('planning.chooseAHostToComparePathways')}
-            action={<button className="btn btn-primary" onClick={() => setView('hosts')}>{t('planning.chooseHost')}</button>} />
+            action={
+              <div className="row wrap gap-sm">
+                <button className="btn btn-primary" onClick={() => setView('hosts')}>{t('planning.chooseHost')}</button>
+                <button type="button" className="btn" onClick={() => askAiRecommend('hosts')}>
+                  <IconChat size={14} />{' '}{t('planning.aiRecommendHost')}
+                </button>
+              </div>
+            } />
         </>
       ) : (
         <>
@@ -174,6 +242,9 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
                 <div className="row wrap gap-sm">
                   {pathwayId && <button className="btn" disabled={editingDisabled}
                     onClick={() => void decide({ action: 'clear-pathway' })}>{t('planning.clearPathwaySelection')}</button>}
+                  <button type="button" className="btn" onClick={() => askAiRecommend('pathways')}>
+                    <IconChat size={14} />{' '}{t('planning.aiRecommendPathway')}
+                  </button>
                   <button className="btn btn-primary" disabled={editingDisabled} onClick={suggest}>
                     {suggesting ? t('planning.suggestingPathways') : t('planning.suggestPathways')}
                   </button>
@@ -186,7 +257,17 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
                 disabled={editingDisabled} saveError={error} onDecision={decide}
                 onEditPathway={startEditingPathway} />
             ) : (
-              <Empty title={t('planning.noPathwaysListedForThisHost')} hint={t('planning.addAPathwayOrRequestModel')} />
+              <Empty title={t('planning.noPathwaysListedForThisHost')} hint={t('planning.addAPathwayOrRequestModel')}
+                action={
+                  <div className="row wrap gap-sm">
+                    <button type="button" className="btn btn-primary" onClick={() => askAiRecommend('pathways')}>
+                      <IconChat size={14} />{' '}{t('planning.aiRecommendPathway')}
+                    </button>
+                    <button type="button" className="btn" disabled={editingDisabled} onClick={suggest}>
+                      {t('planning.suggestPathways')}
+                    </button>
+                  </div>
+                } />
             )}
           </section>
           <ManualPathwayStudio

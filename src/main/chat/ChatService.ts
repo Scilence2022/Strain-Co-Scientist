@@ -160,16 +160,20 @@ function buildSystemPrompt(
     hasActiveCampaign && assistant.enableActionProposals
       ? `
 MUTATION PROPOSALS (HUMAN-IN-THE-LOOP):
-- You CANNOT mutate project state directly. When the user explicitly asks to refine the research goal, shortlist/unshortlist a design, submit an expert review, propose a new design, record an experimental result, save a knowledge entry, update lab reference conditions, run a metabolic simulation, record a constructed strain, or regenerate the DBTL roadmap — OR when you have a concrete high-confidence state change to suggest — emit one or more fenced \`\`\`action-proposal\`\`\` JSON blocks at the end of your reply so the UI renders a confirmation card.
+- You CANNOT mutate project state directly. When the user explicitly asks to recommend/select a host organism or synthesis pathway, refine the research goal, shortlist/unshortlist a design, submit an expert review, propose a new design, record an experimental result, save a knowledge entry, update lab reference conditions, run a metabolic simulation, record a constructed strain, or regenerate the DBTL roadmap — OR when you have a concrete high-confidence state change to suggest — emit one or more fenced \`\`\`action-proposal\`\`\` JSON blocks at the end of your reply so the UI renders a confirmation card.
 - Schema for each block:
 \`\`\`action-proposal
 {
-  "kind": "refine-goal" | "flag-design" | "submit-expert-review" | "submit-expert-design" | "record-result" | "save-knowledge-entry" | "update-lab-context" | "run-simulation" | "save-strain-instance" | "regenerate-overview",
+  "kind": "recommend-host" | "recommend-pathway" | "refine-goal" | "flag-design" | "submit-expert-review" | "submit-expert-design" | "record-result" | "save-knowledge-entry" | "update-lab-context" | "run-simulation" | "save-strain-instance" | "regenerate-overview",
   "summary": "Short one-line description for the scientist",
   "payload": { ... }
 }
 \`\`\`
 - Supported payloads:
+  - recommend-host (select existing): { "optionId": "<exact host option id>" }
+  - recommend-host (add & select new): { "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom", "customName": "only for custom", "strainBackground": "optional", "notes": "optional" }, "rationale": "why it fits", "limitations": "tradeoffs and gaps", "citations": [{"title": "...", "url": "https://..."}], "select": true }
+  - recommend-pathway (select existing for current host): { "optionId": "<exact pathway option id>" }
+  - recommend-pathway (add & select new for current host): { "pathway": { "title": "route name", "summary": "route concept and starting material", "evidence": "unknown"|"hypothetical"|"reported-other-host"|"reported-in-host", "limitations": "tradeoffs and gaps", "steps": {"count": 4, "basis": "start to product"}, "citations": [{"title": "...", "url": "https://..."}] }, "reactions": [{"name": "step", "reactants": ["A"], "products": ["B"], "reversible": false}], "select": true } (note: reported-* evidence requires real citations; use hypothetical/unknown otherwise)
   - refine-goal: { "addendum": "..." }
   - flag-design: { "designId": "<exact id>", "flagged": true|false }
   - submit-expert-review: { "designId": "<exact id>", "verdict": "pass"|"revise"|"reject", "narrative": "...", "scores": { "effectiveness": 8, ... } }

@@ -42,6 +42,33 @@ export function decideEngineeringPlan(
       plan.selectedHostId = option.id
       break
     }
+    case 'add-host-option': {
+      const incomingKey = hostKey(decision.option.host)
+      const existing = plan.hosts.find((option) => hostKey(option.host) === incomingKey)
+      let targetId: string
+      if (existing) {
+        targetId = existing.id
+        plan.hosts = plan.hosts.map((option) =>
+          option.id === existing.id
+            ? {
+                ...option,
+                rationale: option.rationale.trim() ? option.rationale : decision.option.rationale,
+                limitations: option.limitations.trim() ? option.limitations : decision.option.limitations,
+                citations: option.citations?.length ? option.citations : decision.option.citations
+              }
+            : option
+        )
+      } else {
+        const created = { ...decision.option, id: newId() }
+        plan.hosts = [...plan.hosts, created]
+        targetId = created.id
+      }
+      if (decision.select !== false) {
+        if (hostKey(effectiveHost(campaign)) !== incomingKey) plan.selectedPathwayId = undefined
+        plan.selectedHostId = targetId
+      }
+      break
+    }
     case 'add-pathway': {
       const host = effectiveHost(campaign)
       if (host.preset === 'agnostic') throw new Error('Choose a host before adding a pathway')
@@ -84,6 +111,36 @@ export function decideEngineeringPlan(
         : p)
       if (decision.select) {
         plan.selectedPathwayId = option.id
+      }
+      break
+    }
+    case 'add-pathway-option': {
+      const host = effectiveHost(campaign)
+      if (host.preset === 'agnostic') throw new Error('Choose a host before adding a pathway')
+      const key = hostKey(host)
+      const normalizedTitle = decision.pathway.title.trim().toLowerCase()
+      const existing = availablePathways(campaign).find((p) => p.title.trim().toLowerCase() === normalizedTitle)
+      let targetId: string
+      if (existing) {
+        targetId = existing.id
+        if (decision.reactions?.length && !existing.reactions?.length) {
+          plan.pathways = plan.pathways.map((p) =>
+            p.id === existing.id ? { ...p, reactions: decision.reactions } : p
+          )
+        }
+      } else {
+        const created = {
+          ...decision.pathway,
+          id: newId(),
+          hostKey: key,
+          source: decision.source ?? ('model' as const),
+          ...(decision.reactions?.length ? { reactions: decision.reactions } : {})
+        }
+        plan.pathways = [...plan.pathways, created]
+        targetId = created.id
+      }
+      if (decision.select !== false) {
+        plan.selectedPathwayId = targetId
       }
       break
     }

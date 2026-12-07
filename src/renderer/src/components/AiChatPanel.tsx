@@ -46,9 +46,9 @@ function quickPromptKeys(ctx: ChatViewContext): MessageKey[] {
   }
   switch (ctx.view) {
     case 'hosts':
-      return ['chat.prompt.hostSelection', 'chat.prompt.summarizeModule']
+      return ['chat.prompt.recommendHost', 'chat.prompt.hostSelection', 'chat.prompt.summarizeModule']
     case 'pathways':
-      return ['chat.prompt.pathwayBottlenecks', 'chat.prompt.summarizeModule']
+      return ['chat.prompt.recommendPathway', 'chat.prompt.pathwayBottlenecks', 'chat.prompt.summarizeModule']
     case 'tournament':
       return ['chat.prompt.tournamentWhy', 'chat.prompt.compareTopDesigns']
     case 'experiments':
@@ -349,7 +349,7 @@ export function AiChatPanel(): JSX.Element {
                     className="chat-model-option"
                     onClick={() => {
                       setModelMenuOpen(false)
-                      setPanelMode('settings')
+                      openSettings('assistant')
                     }}
                   >
                     <IconSettings size={13} />

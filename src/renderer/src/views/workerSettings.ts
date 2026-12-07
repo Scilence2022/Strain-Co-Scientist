@@ -39,6 +39,58 @@ export function effectiveStepConcurrency(run: AppSettings['run'], step: Research
   return globalLimit
 }
 
+export type StepConcurrencyValidation = 'valid' | 'out-of-range' | 'exceeds-global'
+
+export function validateStepConcurrency(
+  value: number | undefined,
+  globalConcurrency: number
+): StepConcurrencyValidation {
+  const globalLimit = effectiveGlobalConcurrency(globalConcurrency)
+  if (value === undefined) return 'valid'
+  if (!Number.isInteger(value) || value < 1 || value > MAX_WORKER_CONCURRENCY) {
+    return 'out-of-range'
+  }
+  if (value > globalLimit) return 'exceeds-global'
+  return 'valid'
+}
+
+export function findStepsExceedingGlobalLimit(run: AppSettings['run']): ResearchStep[] {
+  return RESEARCH_STEPS.filter(
+    (step) => validateStepConcurrency(run.stepConcurrency?.[step], run.concurrency) === 'exceeds-global'
+  )
+}
+
+export interface BatchWorkerSyncState {
+  status: 'invalid' | 'empty-add' | 'fill' | 'synced' | 'above-target'
+  target: number
+  toAdd: number
+  current: number
+}
+
+export function describeBatchWorkerSync(
+  currentCount: number,
+  stepConcurrency: number | undefined,
+  globalConcurrency: number
+): BatchWorkerSyncState {
+  const current = Math.max(0, Math.floor(currentCount))
+  const globalLimit = effectiveGlobalConcurrency(globalConcurrency)
+  const validation = validateStepConcurrency(stepConcurrency, globalConcurrency)
+  if (validation !== 'valid') {
+    return { status: 'invalid', target: globalLimit, toAdd: 0, current }
+  }
+  const target = stepConcurrency ?? globalLimit
+  if (current === 0) {
+    return { status: 'empty-add', target, toAdd: target, current }
+  }
+  if (current < target) {
+    return { status: 'fill', target, toAdd: target - current, current }
+  }
+  if (current === target) {
+    return { status: 'synced', target, toAdd: 0, current }
+  }
+  return { status: 'above-target', target, toAdd: 0, current }
+}
+
 export function buildAddedWorkers(
   existing: StepWorkerConfig[],
   countToAdd: number,

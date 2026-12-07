@@ -184,6 +184,13 @@ describe('renderer synchronization', () => {
     expect(api.suggestEngineeringOptions).toHaveBeenCalledTimes(2)
     expect(store.getState().planningSuggestions.campaign1?.hosts?.status).toBe('complete')
   })
+
+  it('opens settings directly on the AI research assistant tab', () => {
+    const { store } = setup()
+    store.getState().openSettings('assistant')
+    expect(store.getState().view).toBe('settings')
+    expect(store.getState().settingsTab).toBe('assistant')
+  })
 })
 
 describe('workspace tasks', () => {
