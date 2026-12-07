@@ -37,7 +37,14 @@ import type {
   UsageTotals
 } from '@shared/domain'
 import { DEFAULT_SETTINGS, emptyUsageCounter, emptyUsageTotals, evidenceGradeFor } from '@shared/domain'
-import { completionTimeoutSchema, modelPresetsSchema, providerProfilesSchema, settingsSchema } from '@shared/validation'
+import {
+  completionTimeoutSchema,
+  modelPresetsSchema,
+  providerProfilesSchema,
+  settingsSchema,
+  stepConcurrencySchema,
+  stepWorkersSchema
+} from '@shared/validation'
 import {
   decryptSettingsSecrets,
   electronSecretCipher,
@@ -610,10 +617,26 @@ function mergeSettings(base: AppSettings, raw: Partial<AppSettings>): AppSetting
       codexomics: { ...base.mcp.codexomics, ...raw.mcp?.codexomics },
       ...(Array.isArray(raw.mcp?.servers) ? { servers: raw.mcp.servers } : {})
     },
-    run: { ...base.run, ...raw.run },
+    run: migrateRun(base.run, raw.run),
     safety: { ...base.safety, ...raw.safety },
     ...(raw.simulation && typeof raw.simulation === 'object' ? { simulation: raw.simulation } : {}),
     ui: { ...base.ui, ...raw.ui }
+  }
+}
+
+function migrateRun(base: AppSettings['run'], raw?: Partial<AppSettings['run']>): AppSettings['run'] {
+  const stepConcurrency = stepConcurrencySchema.safeParse(raw?.stepConcurrency)
+  const parsedStepWorkers = stepWorkersSchema.safeParse(raw?.stepWorkers)
+  const nonEmptyWorkers = parsedStepWorkers.success
+    ? Object.fromEntries(Object.entries(parsedStepWorkers.data).filter(([, workers]) => workers.length > 0))
+    : undefined
+
+  return {
+    concurrency: raw?.concurrency ?? base.concurrency,
+    ...(stepConcurrency.success && Object.keys(stepConcurrency.data).length > 0
+      ? { stepConcurrency: stepConcurrency.data }
+      : {}),
+    ...(nonEmptyWorkers && Object.keys(nonEmptyWorkers).length > 0 ? { stepWorkers: nonEmptyWorkers } : {})
   }
 }
 

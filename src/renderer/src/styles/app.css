@@ -1541,6 +1541,10 @@ input, select, textarea { font-size: 14px; }
 .research-step-model { font: var(--fs-xs) var(--font-mono); }
 .research-step-detail { min-width: 0; padding: 20px; }
 .research-step-detail h3, .model-defaults h2 { font-size: var(--fs-lg); }
+.research-step-concurrency-bar { padding: 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-surface-2); }
+.research-step-concurrency-field { margin: 0; }
+.research-step-concurrency-controls { align-items: center; }
+.research-step-concurrency-controls input[type='number'] { width: 96px; flex: 0 0 auto; }
 .research-worker-draft-fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
 .research-worker-draft-fields .model-ref { min-width: 0; flex: 1 1 290px; }
 .research-worker-draft-fields .research-worker-draft-weight { flex: 0 1 110px; margin: 0; }

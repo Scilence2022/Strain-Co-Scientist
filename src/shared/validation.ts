@@ -1,5 +1,8 @@
 import { z } from 'zod'
-import { CRITERIA_KEYS, OBJECTIVE_LABELS, INTERVENTION_LABELS, RESULT_OUTCOME_LABELS, AGENT_LABELS } from './domain'
+import {
+  CRITERIA_KEYS, OBJECTIVE_LABELS, INTERVENTION_LABELS, RESULT_OUTCOME_LABELS, AGENT_LABELS,
+  MAX_WORKER_CONCURRENCY, RESEARCH_STEPS
+} from './domain'
 import type { IpcApiChannel } from './ipc'
 import { MAX_COMPLETION_TIMEOUT_SECONDS, MIN_COMPLETION_TIMEOUT_SECONDS, PROVIDER_IDS } from './providers'
 import { citationReviewInputSchema } from './citationReview'
@@ -20,6 +23,10 @@ const provider = z.enum(PROVIDER_IDS as [string, ...string[]])
 const profileId = z.string().uuid()
 const model = z.object({ provider, profileId: profileId.optional(), model: required })
 const agentRole = z.enum(Object.keys(AGENT_LABELS) as [string, ...string[]])
+const researchStep = z.enum(RESEARCH_STEPS)
+export const stepConcurrencySchema = z.record(researchStep, integer(1, MAX_WORKER_CONCURRENCY))
+const stepWorkerSchema = z.object({ id: z.string().uuid(), model, weight: finite.positive().max(1000).optional() })
+export const stepWorkersSchema = z.record(researchStep, z.array(stepWorkerSchema).max(64))
 export const modelPresetsSchema = z.record(agentRole, z.array(model).max(10_000))
 const scores = z.object(Object.fromEntries(CRITERIA_KEYS.map((key) => [key, finite.min(0).max(10).optional()])))
 const weights = z.object(Object.fromEntries(CRITERIA_KEYS.map((key) => [key, finite.min(0).max(10)])))
@@ -86,7 +93,11 @@ export const settingsSchema = z.object({
     codexomics: server,
     servers: z.array(mcpRegistryServerSchema).max(32).optional()
   }),
-  run: z.object({ concurrency: integer(1, 32) }),
+  run: z.object({
+    concurrency: integer(1, MAX_WORKER_CONCURRENCY),
+    stepConcurrency: stepConcurrencySchema.optional(),
+    stepWorkers: stepWorkersSchema.optional()
+  }),
   safety: z.object({ enforceBiosafety: z.boolean() }),
   simulation: z.object({
     enabled: z.boolean(),

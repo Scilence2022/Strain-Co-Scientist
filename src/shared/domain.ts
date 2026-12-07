@@ -842,6 +842,17 @@ export function modelTierForAgent(agent: AgentRole): keyof ModelTierConfig {
   return HIGH_TIER_AGENTS.has(agent) ? 'highTier' : 'fastTier'
 }
 
+export const RESEARCH_STEPS = ['generation', 'reflection', 'ranking', 'proximity', 'evolution', 'meta-review'] as const
+export type ResearchStep = (typeof RESEARCH_STEPS)[number]
+export const MAX_WORKER_CONCURRENCY = 32
+
+export interface StepWorkerConfig {
+  id: string
+  model: ModelRef
+  /** Optional positive review weight (used for reflection, ranking, meta-review). */
+  weight?: number
+}
+
 /** Optional per-agent model override; absent agents fall back to tier defaults. */
 export type AgentModelOverrides = Partial<Record<AgentRole, ModelRef>>
 
@@ -926,8 +937,12 @@ export interface AppSettings {
     servers?: McpRegistryServerConfig[]
   }
   run: {
-    /** Max concurrent worker tasks. */
+    /** Global upper limit on simultaneous worker tasks across all steps (1..32). */
     concurrency: number
+    /** Optional per-step concurrent worker limit (each 1..32; capped by global concurrency at runtime). */
+    stepConcurrency?: Partial<Record<ResearchStep, number>>
+    /** Per-step configured workers persisted with settings. */
+    stepWorkers?: Partial<Record<ResearchStep, StepWorkerConfig[]>>
   }
   safety: {
     /** Hard gate: reject designs that fail the safety criterion. */

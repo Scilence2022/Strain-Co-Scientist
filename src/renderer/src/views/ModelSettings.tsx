@@ -6,7 +6,12 @@ import { ModelRefField } from '../components/ModelRefField'
 import { IconPlus, IconRefresh } from '../components/Icons'
 import { useI18n } from '../i18n'
 import { modelProviderLabel } from '../i18n/display'
-import { RESEARCH_STEPS, readWorkerDrafts, ResearchWorkerDraft, writeWorkerDrafts, type ResearchStep } from './ResearchWorkerDraft'
+import {
+  RESEARCH_STEPS,
+  ResearchWorkerDraft,
+  effectiveStepConcurrency,
+  type ResearchStep
+} from './ResearchWorkerDraft'
 
 const TIER_LABEL = { highTier: 'providers.highTier', fastTier: 'providers.fastTier' } as const
 
@@ -32,8 +37,6 @@ export function ResearchStepsSection({ draft, patch, step, onSelectStep, onOpenP
   const { t } = useI18n()
   const { llm } = draft
   const [editingDraft, setEditingDraft] = useState(true)
-  const [workerDrafts, setWorkerDrafts] = useState(readWorkerDrafts)
-  const [saveFailed, setSaveFailed] = useState(false)
   const activeModel = llm.overrides[step] ?? llm.tiers[modelTierForAgent(step)]
 
   return (
@@ -63,7 +66,9 @@ export function ResearchStepsSection({ draft, patch, step, onSelectStep, onOpenP
                 aria-current={step === role ? 'true' : undefined} onClick={() => onSelectStep(role)}>
                 <strong>{t(`agent.${role}`)}</strong>
                 {editingDraft ? <span className="research-step-provider">
-                  {t('settings.workerDraft.count', { count: workerDrafts[role]?.length ?? 0 })}
+                  {t('settings.workerDraft.count', { count: draft.run.stepWorkers?.[role]?.length ?? 0 })}
+                  {' · '}
+                  {t('settings.workerDraft.concurrencyBadge', { count: effectiveStepConcurrency(draft.run, role) })}
                 </span> : <>
                   <span className="research-step-model">{active.model}</span>
                   <span className="research-step-provider">
@@ -76,17 +81,26 @@ export function ResearchStepsSection({ draft, patch, step, onSelectStep, onOpenP
           })}
         </nav>
         {editingDraft ? (
-          <ResearchWorkerDraft step={step} workers={workerDrafts[step] ?? []} activeModel={activeModel}
-            accounts={llm.providers} saveFailed={saveFailed} onChange={(workers) => {
-              const next = { ...workerDrafts, [step]: workers }
-              setWorkerDrafts(next)
-              try {
-                writeWorkerDrafts(next)
-                setSaveFailed(false)
-              } catch {
-                setSaveFailed(true)
+          <ResearchWorkerDraft
+            key={step}
+            step={step}
+            workers={draft.run.stepWorkers?.[step] ?? []}
+            stepConcurrency={draft.run.stepConcurrency?.[step]}
+            globalConcurrency={draft.run.concurrency}
+            activeModel={activeModel}
+            accounts={llm.providers}
+            onWorkersChange={(workers) => patch((settings) => {
+              if (workers.length > 0) {
+                (settings.run.stepWorkers ??= {})[step] = workers
+              } else if (settings.run.stepWorkers) {
+                delete settings.run.stepWorkers[step]
+                if (Object.keys(settings.run.stepWorkers).length === 0) delete settings.run.stepWorkers
               }
-            }} />
+            })}
+            onStepConcurrencyChange={(value) => patch((settings) => {
+              (settings.run.stepConcurrency ??= {})[step] = value
+            })}
+          />
         ) : <StepModels key={step} step={step} draft={draft} patch={patch} />}
       </div>
     </section>
