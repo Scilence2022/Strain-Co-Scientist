@@ -65,6 +65,22 @@ function extractUsage(raw: any): LLMUsage {
   }
 }
 
+function extractTextContent(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === 'string') return part
+        if (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') {
+          return (part as { text: string }).text
+        }
+        return ''
+      })
+      .join('')
+  }
+  return ''
+}
+
 async function readSseCompletion(
   res: Response,
   model: string,
@@ -90,8 +106,8 @@ async function readSseCompletion(
       return
     }
     const choice = chunk?.choices?.[0]
-    const piece = choice?.delta?.content ?? choice?.message?.content
-    if (typeof piece === 'string' && piece.length > 0) {
+    const piece = extractTextContent(choice?.delta?.content ?? choice?.message?.content)
+    if (piece.length > 0) {
       text += piece
       onDelta?.(piece)
     }
@@ -233,8 +249,8 @@ export class OpenAICompatibleClient implements LLMClient {
         }
 
         const json: any = await res.json()
-        const text = json.choices?.[0]?.message?.content
-        if (typeof text !== 'string' || !text.trim()) {
+        const text = extractTextContent(json.choices?.[0]?.message?.content)
+        if (!text.trim()) {
           throw new Error('LLM returned no text content')
         }
         req.onDelta?.(text)

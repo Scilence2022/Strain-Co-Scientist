@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n'
 import { useStore, type ViewKey } from '../store/useStore'
 import { destinations, navigation } from '../navigation'
+import { computeSidebarIndicators } from '../sidebarStatus'
 import { ProjectPicker } from '../components/ProjectPicker'
 import { IconSettings, IconSidePanel } from '../components/Icons'
 
@@ -31,30 +32,14 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
     experiments: snapshot?.results?.length,
     log: snapshot?.events.length
   }
-  const activity = new Map<ViewKey, string[]>()
-  let runningCount = 0
-  for (const campaign of campaigns) {
-    if (campaign.status !== 'running') continue
-    const label = t('sidebar.researchRunning', { project: campaign.title })
-    activity.set('monitor', [...(activity.get('monitor') ?? []), label])
-    runningCount++
-  }
-  for (const campaign of campaigns) {
-    const requests = planningSuggestions[campaign.id]
-    for (const [stage, label] of [['hosts', t('sidebar.generatingHostSuggestions')], ['pathways', t('sidebar.generatingPathwaySuggestions')]] as const) {
-      if (requests?.[stage]?.status !== 'running') continue
-      activity.set(stage, [...(activity.get(stage) ?? []), t('sidebar.taskInProject', { task: label, project: campaign.title })])
-      runningCount++
-    }
-  }
-  for (const task of workspaceTasks.values()) {
-    if (task.status !== 'running') continue
-    const title = campaigns.find((campaign) => campaign.id === task.campaignId)?.title
-    const taskLabel = task.labelKey ? t(task.labelKey) : task.label
-    const label = title ? t('sidebar.taskInProject', { task: taskLabel, project: title }) : taskLabel
-    activity.set(task.view, [...(activity.get(task.view) ?? []), label])
-    runningCount++
-  }
+
+  const { running: activity, attention, runningCount } = computeSidebarIndicators({
+    campaigns,
+    snapshot,
+    workspaceTasks,
+    planningSuggestions,
+    t
+  })
 
   const purpose = (key: ViewKey) => t(`sidebar.purpose.${key}`)
   const showTip = (key: ViewKey, button: HTMLButtonElement) => {
@@ -68,7 +53,7 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
     setTip({ key, position })
   }
   const tipProps = (key: ViewKey) => ({
-    'aria-description': [purpose(key), ...(activity.get(key) ?? [])].join(' '),
+    'aria-description': [purpose(key), ...(activity.get(key) ?? []), ...(attention.get(key) ?? [])].join(' '),
     onPointerEnter: (event: React.PointerEvent<HTMLButtonElement>) => {
       if (event.pointerType !== 'touch') showTip(key, event.currentTarget)
     },
@@ -92,6 +77,9 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
   const tipLabel = tip?.key === 'settings' ? 'common.settings'
     : destinations.find((item) => item.key === tip?.key)?.label
 
+  const settingsRunning = activity.has('settings')
+  const settingsAttention = attention.has('settings')
+
   return (
     <aside id="research-sidebar" className={`sidebar${compact ? ' compact' : ''}`}>
       <div className="brand" title="Strain Co-Scientist">
@@ -106,7 +94,8 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
             {group.items.map(({ key, label, icon: Icon }) => {
               const name = t(label)
               const count = counts[key]
-              const running = activity.has(key)
+              const isRunning = activity.has(key)
+              const needsAttention = !isRunning && attention.has(key)
               const details = count ? `${name} (${number(count)})` : name
               return (
                 <button
@@ -120,11 +109,18 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
                 >
                   <span className="nav-symbol">
                     <Icon size={17} />
-                    {running && <span className="nav-activity" />}
+                    {compact && isRunning && <span className="nav-spinner nav-symbol-indicator" aria-hidden="true" />}
+                    {compact && needsAttention && <span className="nav-attention nav-symbol-indicator" aria-hidden="true" />}
                   </span>
                   {!compact && <>
                     <span className="nav-label">{name}</span>
-                    {!!count && <span className="nav-count">{number(count)}</span>}
+                    {(!!count || isRunning || needsAttention) && (
+                      <span className="nav-trailing">
+                        {!!count && <span className="nav-count">{number(count)}</span>}
+                        {isRunning && <span className="nav-spinner" aria-hidden="true" />}
+                        {needsAttention && <span className="nav-attention" aria-hidden="true" />}
+                      </span>
+                    )}
                   </>}
                 </button>
               )
@@ -135,7 +131,7 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
       <footer className="sidebar-footer">
         <div className="sidebar-activity" role="status" title={runningCount ? taskSummary : undefined}>
           {runningCount > 0 && <>
-            <span className="activity-dot" aria-hidden="true" />
+            <span className="nav-spinner" aria-hidden="true" />
             {compact && <span aria-hidden="true">{number(runningCount)}</span>}
             <span className={compact ? 'visually-hidden' : undefined}>{taskSummary}</span>
           </>}
@@ -149,8 +145,20 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
             {...tipProps('settings')}
             onClick={() => navigate('settings')}
           >
-            <IconSettings size={17} />
-            {!compact && <span className="nav-label">{t('common.settings')}</span>}
+            <span className="nav-symbol">
+              <IconSettings size={17} />
+              {compact && settingsRunning && <span className="nav-spinner nav-symbol-indicator" aria-hidden="true" />}
+              {compact && !settingsRunning && settingsAttention && <span className="nav-attention nav-symbol-indicator" aria-hidden="true" />}
+            </span>
+            {!compact && <>
+              <span className="nav-label">{t('common.settings')}</span>
+              {(settingsRunning || settingsAttention) && (
+                <span className="nav-trailing">
+                  {settingsRunning && <span className="nav-spinner" aria-hidden="true" />}
+                  {!settingsRunning && settingsAttention && <span className="nav-attention" aria-hidden="true" />}
+                </span>
+              )}
+            </>}
           </button>
           <button type="button" className="sidebar-toggle" aria-label={toggleLabel}
             title={toggleLabel} aria-expanded={!compact} aria-controls="research-sidebar" onClick={onToggle}>
@@ -163,7 +171,10 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
           <strong>{t(tipLabel)}</strong>
           <div>{purpose(tip.key)}</div>
           {activity.get(tip.key)?.map((task, index) => (
-            <div className="sidebar-tip-activity" key={index}>{task}</div>
+            <div className="sidebar-tip-activity" key={`run-${index}`}>{task}</div>
+          ))}
+          {attention.get(tip.key)?.map((note, index) => (
+            <div className="sidebar-tip-attention" key={`attn-${index}`}>{note}</div>
           ))}
         </div>,
         document.body

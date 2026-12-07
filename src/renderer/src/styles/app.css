@@ -225,8 +225,14 @@ a {
 .nav-symbol, .sidebar-actions svg { color: var(--text-muted); }
 .nav-item[aria-current='page'] .nav-symbol, .nav-item[aria-current='page'] svg { color: inherit; }
 .nav-label { min-width: 0; line-height: 1.4; }
-.nav-count {
+.nav-trailing {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.nav-count {
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--bg-surface-2);
@@ -234,17 +240,41 @@ a {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.nav-activity, .activity-dot {
+.nav-spinner {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent-strong) 25%, transparent);
+  border-top-color: var(--accent-strong);
+  animation: nav-spin 0.85s linear infinite;
+}
+.nav-attention {
   width: 7px;
   height: 7px;
+  flex: none;
   border-radius: 50%;
-  background: var(--accent-strong);
+  background: var(--amber, var(--warn));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--amber, var(--warn)) 24%, transparent);
 }
-.nav-activity {
+.nav-symbol-indicator {
   position: absolute;
-  right: -3px;
-  top: -2px;
+  right: -4px;
+  top: -3px;
+}
+.nav-spinner.nav-symbol-indicator {
+  width: 10px;
+  height: 10px;
+  border-width: 1.75px;
+  background: var(--bg-surface);
+}
+.nav-attention.nav-symbol-indicator {
   box-shadow: 0 0 0 2px var(--bg-surface);
+}
+@keyframes nav-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .sidebar-footer {
   flex: none;
@@ -298,6 +328,10 @@ a {
 .sidebar-tip-activity {
   margin-top: 4px;
   color: var(--accent-strong);
+}
+.sidebar-tip-attention {
+  margin-top: 4px;
+  color: var(--amber, var(--warn));
 }
 
 .visually-hidden {
@@ -362,7 +396,7 @@ a {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .status-dot.run {
+  .status-dot.run, .nav-spinner {
     animation: none;
   }
 }

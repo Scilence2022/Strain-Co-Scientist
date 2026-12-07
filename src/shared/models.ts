@@ -41,7 +41,17 @@ const REGISTRY: RegistryEntry[] = [
   // --- DeepSeek V4 (V4-Pro and V4-Flash share the same window/output) ---
   { match: /deepseek.*v4|deepseek-(pro|flash)|v4-(pro|flash)/i, caps: { contextWindow: 1_000_000, maxOutput: 384_000 } },
   // Any other DeepSeek id falls back to the V4 envelope (the family the engine targets).
-  { match: /deepseek/i, caps: { contextWindow: 1_000_000, maxOutput: 384_000 } }
+  { match: /deepseek/i, caps: { contextWindow: 1_000_000, maxOutput: 384_000 } },
+
+  // --- OpenAI / GPT / o-series (including Zhongkeyu gateway aliases such as gpt-6.2-sol) ---
+  { match: /gpt-6|gpt-5|o3|o4/i, caps: { contextWindow: 400_000, maxOutput: 65_536 } },
+  { match: /gpt-4\.1|gpt-4o|o1/i, caps: { contextWindow: 200_000, maxOutput: 32_768 } },
+
+  // --- Google Gemini ---
+  { match: /gemini/i, caps: { contextWindow: 1_000_000, maxOutput: 65_536 } },
+
+  // --- Qwen / GLM / Kimi / MiniMax ---
+  { match: /qwen3|glm-5|glm-4\.5|kimi-k2|minimax/i, caps: { contextWindow: 256_000, maxOutput: 32_768 } }
 ]
 
 /**
