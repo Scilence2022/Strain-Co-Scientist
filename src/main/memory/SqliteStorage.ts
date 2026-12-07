@@ -175,8 +175,19 @@ export class SqliteStorage {
       for (const meta of snap.metaReviews) {
         const body = [
           meta.overview.summary,
+          ...(meta.overview.openGaps ?? []),
           ...meta.critiquePatterns,
-          ...meta.overview.areas.map((a) => `${a.title} ${a.justification} ${a.exampleExperiments.join(' ')}`)
+          ...meta.overview.areas.map((a) =>
+            [
+              a.phaseLabel,
+              a.title,
+              a.justification,
+              ...(a.dependsOn ?? []),
+              a.decisionRule,
+              ...(a.readouts ?? []),
+              ...a.exampleExperiments
+            ].filter(Boolean).join(' ')
+          )
         ].filter(Boolean).join('\n')
         insertFts.run(meta.id, 'roadmap', campaign.id, campaign.title, `Cycle ${meta.cycle} roadmap`, body)
       }

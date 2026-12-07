@@ -3,7 +3,8 @@ import type {
   ExperimentalResult,
   ReviewType,
   StrainDesign,
-  EvolutionStrategy
+  EvolutionStrategy,
+  UiLocale
 } from '@shared/domain'
 import {
   CRITERIA_KEYS,
@@ -484,31 +485,60 @@ ${DESIGN_JSON_SCHEMA}`
 // Meta-review agent
 // ---------------------------------------------------------------------------
 
+function formatTopDesignForMeta(d: StrainDesign, rank: number): string {
+  const tags = [`Elo ${d.elo}`]
+  if (d.evidence && d.evidence !== 'predicted-only') tags.push(EVIDENCE_GRADE_LABELS[d.evidence])
+  if (d.status === 'flagged') tags.push('Shortlisted')
+  const lines = [`#${rank} (${tags.join(', ')}): ${d.title} — ${d.summary}`]
+  if (d.interventions.length) {
+    const ivs = d.interventions
+      .map((iv) => `[${iv.type}] ${iv.targets.join(', ') || iv.details.slice(0, 50)}`)
+      .join('; ')
+    lines.push(`   Interventions: ${ivs}`)
+  }
+  if (d.metabolicTargets?.length) {
+    lines.push(`   Targets: ${d.metabolicTargets.slice(0, 4).map((t) => `${t.name} (${t.category})`).join('; ')}`)
+  }
+  if (d.simulation) {
+    const simParts = [`${d.simulation.verdict}`]
+    if (typeof d.simulation.growthRatio === 'number') simParts.push(`growth ${Math.round(d.simulation.growthRatio * 100)}%`)
+    if (typeof d.simulation.mdfKjMol === 'number') simParts.push(`MDF ${d.simulation.mdfKjMol.toFixed(1)} kJ/mol`)
+    if (d.simulation.essentialityAlerts.length) simParts.push(`alerts: ${d.simulation.essentialityAlerts.join('; ')}`)
+    lines.push(`   Simulation (${d.simulation.backend}): ${simParts.join(', ')}`)
+  }
+  return lines.join('\n')
+}
+
 export function metaReviewPrompt(
   campaign: Campaign,
   topDesigns: StrainDesign[],
   reviewExcerpts: string[],
   matchPatterns: string[],
   calibrationNote?: string,
-  resultsSummary?: string
+  resultsSummary?: string,
+  extra?: {
+    knowledge?: string
+    lineageSummary?: string
+    rejectedSummary?: string
+    locale?: UiLocale
+  }
 ): string {
+  const localeBlock = extra?.locale === 'zh-CN'
+    ? `\n\nOUTPUT LANGUAGE:\nWrite all human-readable narrative fields (critiquePatterns, agentFeedback, overview.summary, overview.openGaps, area.phaseLabel/title/justification/dependsOn/decisionRule/readouts/exampleExperiments, and suggestedExperts) in clear Simplified Chinese (简体中文). Preserve standard scientific symbols, gene/operon names, metabolites, strain identifiers, and abbreviations (e.g., trpE, aroG, PEP, PRPP, MG1655, DBTL, FBA, MDF). Keep all JSON property names and "stageKind" enum values ("baseline", "sequential", "parallel", "contingency") in exact English.`
+    : ''
+
   return `${goalContext(campaign)}
 
-You are the Meta-review agent. Synthesise insights from the reviews, tournament debates, and any WET-LAB RESULTS of this campaign into (1) recurring critique patterns, (2) targeted feedback for each agent to apply next cycle (NO model retraining — this feedback is simply appended to prompts), and (3) a research overview that serves as an iterative DBTL roadmap for the scientist. Where experimental results exist, they are ground truth: anchor the roadmap on what has been validated/refuted, and use the calibration signal to tell the agents where their predictions are systematically off.
+You are the Meta-review agent. Synthesise insights from the reviews, tournament debates, simulation checks, project knowledge, and any WET-LAB RESULTS of this campaign into (1) recurring critique patterns, (2) targeted feedback for each agent to apply next cycle (NO model retraining — this feedback is simply appended to prompts), and (3) a staged, decision-gated DBTL engineering roadmap and research summary for the scientist. Where experimental results exist, they are ground truth: anchor the roadmap on what has been validated/refuted, and use the calibration signal to tell the agents where their predictions are systematically off. Where no wet-lab results exist yet, state clearly that all stages remain model-level hypotheses requiring experimental validation.
 
 TOP-RANKED DESIGNS (evidence grade dominates rank; Elo breaks ties):
-${topDesigns
-  .map(
-    (d, i) =>
-      `#${i + 1} (Elo ${d.elo}${d.evidence && d.evidence !== 'predicted-only' ? `, ${EVIDENCE_GRADE_LABELS[d.evidence]}` : ''}): ${d.title} — ${d.summary}`
-  )
-  .join('\n')}
-${resultsSummary ? `\nWET-LAB RESULTS SO FAR:\n${resultsSummary}\n` : ''}${calibrationNote ? `\nPREDICTION CALIBRATION (correct for these biases in agentFeedback):\n${calibrationNote}\n` : ''}
-REVIEW EXCERPTS:
-${reviewExcerpts.slice(0, 20).join('\n')}
+${topDesigns.map((d, i) => formatTopDesignForMeta(d, i + 1)).join('\n')}
+${extra?.rejectedSummary ? `\nREJECTED DESIGNS / RULED-OUT PATHS:\n${extra.rejectedSummary}\n` : ''}${extra?.knowledge ? `\n${KNOWLEDGE_BLOCK}\n${extra.knowledge}\n` : ''}${extra?.lineageSummary ? `\nSTRAIN LINEAGE & EPISTASIS ANALYSIS:\n${extra.lineageSummary}\n` : ''}${resultsSummary ? `\nWET-LAB RESULTS SO FAR:\n${resultsSummary}\n` : ''}${calibrationNote ? `\nPREDICTION CALIBRATION (correct for these biases in agentFeedback):\n${calibrationNote}\n` : ''}
+REVIEW EXCERPTS (most recent):
+${reviewExcerpts.slice(-25).join('\n')}
 
-TOURNAMENT DEBATE PATTERNS:
-${matchPatterns.slice(0, 20).join('\n')}
+TOURNAMENT DEBATE PATTERNS (most recent):
+${matchPatterns.slice(-25).join('\n')}${localeBlock}
 
 Return STRICT JSON:
 {
@@ -520,9 +550,20 @@ Return STRICT JSON:
     "ranking": "any bias or comparison issues to correct"
   },
   "overview": {
-    "summary": "executive summary of the campaign's engineering roadmap",
+    "summary": "2-3 concise paragraphs separated by blank lines (\\n\\n): (1) core mechanistic thesis & convergence, (2) staged execution logic and Go/No-Go gating, (3) empirical standing vs model-only boundary",
+    "openGaps": ["missing reference baselines, unverified assumptions, or assay/condition gaps that block confident wet-lab decisions"],
     "areas": [
-      { "title": "research/engineering area", "justification": "why it matters", "exampleExperiments": ["concrete DBTL experiments"], "relatedDesigns": [<numbers of the TOP-RANKED DESIGNS above that belong to this area, e.g. 1, 3>] }
+      {
+        "phaseLabel": "short stage tag such as Phase 0, Phase 1, Phase 2, or Contingency",
+        "stageKind": "baseline|sequential|parallel|contingency",
+        "title": "concise stage/engineering area title",
+        "justification": "mechanistic rationale and why this stage sits at this point in the sequence",
+        "dependsOn": ["prerequisite phase or condition required before executing this stage"],
+        "decisionRule": "explicit Go/No-Go gate criterion tied to quantitative readouts",
+        "readouts": ["key analytical or phenotypic readout"],
+        "exampleExperiments": ["concrete DBTL experiments"],
+        "relatedDesigns": [<1-based numbers of the TOP-RANKED DESIGNS above that belong to this stage, e.g. 1, 3>]
+      }
     ]
   },
   "suggestedExperts": [ { "name": "role/archetype (no real individuals required)", "expertise": "...", "rationale": "why consult them" } ]
