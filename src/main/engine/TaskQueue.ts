@@ -1,5 +1,11 @@
-import type { AgentRole, TaskRecord } from '@shared/domain'
+import { MAX_WORKER_CONCURRENCY, type AgentRole, type ResearchStep, type TaskRecord } from '@shared/domain'
 import type { EngineContext } from './context'
+
+function clampConcurrency(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(1, Math.min(MAX_WORKER_CONCURRENCY, Math.floor(value)))
+    : fallback
+}
 
 export interface AgentTask {
   agent: AgentRole
@@ -35,21 +41,51 @@ export class TaskQueue {
       ?.tasks.filter((t) => t.state === 'queued' || t.state === 'running').length ?? 0
   }
 
-  /** Run a batch of tasks with the configured concurrency limit. */
+  /** Run a batch of tasks with the configured global and per-step concurrency limits. */
   async runBatch(tasks: AgentTask[]): Promise<void> {
-    const configured = this.ctx.settings.run.concurrency
-    const concurrency = Number.isFinite(configured) ? Math.max(1, Math.min(32, Math.floor(configured))) : 1
-    const records = tasks.map((t) => this.createRecord(t))
-
-    let cursor = 0
-    const worker = async (): Promise<void> => {
-      while (cursor < tasks.length && !this.cancelled) {
-        const idx = cursor++
-        await this.execute(tasks[idx], records[idx])
-      }
+    if (tasks.length === 0) return
+    const globalLimit = clampConcurrency(this.ctx.settings.run.concurrency, 1)
+    const stepConcurrency = this.ctx.settings.run.stepConcurrency
+    const limitFor = (agent: AgentRole): number => {
+      const configured = stepConcurrency?.[agent as ResearchStep]
+      return configured === undefined ? globalLimit : Math.min(globalLimit, clampConcurrency(configured, globalLimit))
     }
-    const workers = Array.from({ length: Math.min(concurrency, tasks.length) }, () => worker())
-    await Promise.all(workers)
+
+    const records = tasks.map((t) => this.createRecord(t))
+    const pending = tasks.map((task, index) => ({ task, record: records[index] }))
+    const inFlightByAgent = new Map<AgentRole, number>()
+    let inFlightTotal = 0
+
+    await new Promise<void>((resolve) => {
+      let settled = false
+      const maybeResolve = (): void => {
+        if (!settled && inFlightTotal === 0 && (pending.length === 0 || this.cancelled)) {
+          settled = true
+          resolve()
+        }
+      }
+
+      const launchNext = (): void => {
+        while (!this.cancelled && inFlightTotal < globalLimit) {
+          const nextIdx = pending.findIndex(({ task }) => (inFlightByAgent.get(task.agent) ?? 0) < limitFor(task.agent))
+          if (nextIdx === -1) break
+          const [{ task, record }] = pending.splice(nextIdx, 1)
+          inFlightTotal += 1
+          inFlightByAgent.set(task.agent, (inFlightByAgent.get(task.agent) ?? 0) + 1)
+          void this.execute(task, record).finally(() => {
+            inFlightTotal -= 1
+            const remaining = (inFlightByAgent.get(task.agent) ?? 1) - 1
+            if (remaining > 0) inFlightByAgent.set(task.agent, remaining)
+            else inFlightByAgent.delete(task.agent)
+            launchNext()
+            maybeResolve()
+          })
+        }
+        maybeResolve()
+      }
+
+      launchNext()
+    })
 
     // Any not-yet-run records when cancelled are marked cancelled.
     if (this.cancelled) {

@@ -1,11 +1,18 @@
 import { isLocale, LOCALES, useI18n, type MessageKey } from '../i18n'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store/useStore'
 import { IconCheck, IconRefresh } from '../components/Icons'
 import { ModelDefaultsTab, ResearchStepsSection } from './ModelSettings'
-import type { ResearchStep } from './ResearchWorkerDraft'
+import { clearLegacyWorkerDrafts, migrateLegacyWorkerDrafts, type ResearchStep } from './ResearchWorkerDraft'
 import { discoveryKey, ProviderSettings, type ModelDiscovery } from './ProviderSettings'
-import type { AppSettings, LLMProvider, ProviderAccountConfig, ProviderProfileConfig, UiTheme } from '@shared/domain'
+import {
+  MAX_WORKER_CONCURRENCY,
+  type AppSettings,
+  type LLMProvider,
+  type ProviderAccountConfig,
+  type ProviderProfileConfig,
+  type UiTheme
+} from '@shared/domain'
 import type { LlmPingResult, McpTestResult, McpTool, ProviderCredentials, ProviderModelProbe } from '@shared/ipc'
 import { defaultSelectedModels, getProvider, getProviderProfile, resolveBaseUrl } from '@shared/providers'
 
@@ -37,7 +44,7 @@ function sameConnection(id: LLMProvider, a?: ProviderProfileConfig, b?: Provider
 export function Settings(): JSX.Element {
   const { t } = useI18n()
   const { settings, setSettings } = useStore()
-  const [draft, setDraft] = useState<AppSettings | null>(settings ? structuredClone(settings) : null)
+  const [draft, setDraft] = useState<AppSettings | null>(() => settings ? migrateLegacyWorkerDrafts(settings) : null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState<string>()
@@ -73,10 +80,30 @@ export function Settings(): JSX.Element {
 
   const save = async () => {
     if (saving || !dirty) return
+    const validGlobal = Number.isInteger(draft.run.concurrency) &&
+      draft.run.concurrency >= 1 &&
+      draft.run.concurrency <= MAX_WORKER_CONCURRENCY
+    const validSteps = Object.values(draft.run.stepConcurrency ?? {}).every(
+      (count) => typeof count === 'number' && Number.isInteger(count) && count >= 1 && count <= MAX_WORKER_CONCURRENCY
+    )
+    if (!validGlobal || !validSteps) {
+      setSaveError(t('settings.concurrencyRangeError', { max: MAX_WORKER_CONCURRENCY }))
+      return
+    }
+    const workers = Object.values(draft.run.stepWorkers ?? {}).flat()
+    const validWorkers = workers.every((worker) =>
+      Boolean(worker.model.model.trim()) &&
+      (worker.weight === undefined || (Number.isFinite(worker.weight) && worker.weight > 0 && worker.weight <= 1000))
+    )
+    if (!validWorkers) {
+      setSaveError(t('settings.workerValidationError'))
+      return
+    }
     setSaving(true)
     setSaveError(undefined)
     try {
       const result = await window.api.saveSettings(draft)
+      clearLegacyWorkerDrafts()
       setSettings(result)
       setDraft((current) => current === draft ? structuredClone(result) : current)
       setSaved(true)
@@ -315,6 +342,19 @@ function EngineRunSettings({
   patch: (fn: (d: AppSettings) => void) => void
 }): JSX.Element {
   const { t } = useI18n()
+  const [concurrencyInput, setConcurrencyInput] = useState(() => String(draft.run.concurrency))
+  const [focused, setFocused] = useState(false)
+
+  useEffect(() => {
+    if (!focused) {
+      setConcurrencyInput(String(draft.run.concurrency))
+    }
+  }, [draft.run.concurrency, focused])
+
+  const trimmed = concurrencyInput.trim()
+  const parsed = trimmed === '' ? NaN : Number(trimmed)
+  const validConcurrency = Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_WORKER_CONCURRENCY
+
   return (
     <section className="card pad-lg" aria-labelledby="settings-engine-run-title">
       <h2 id="settings-engine-run-title" className="card-title" style={{ marginBottom: 14 }}>{t('settings.runSettings')}</h2>
@@ -323,12 +363,34 @@ function EngineRunSettings({
         <input
           id="settings-worker-concurrency"
           type="number"
+          inputMode="numeric"
           min={1}
-          max={8}
-          value={draft.run.concurrency}
-          onChange={(e) => patch((d) => (d.run.concurrency = +e.target.value))}
+          max={MAX_WORKER_CONCURRENCY}
+          step={1}
+          value={concurrencyInput}
+          aria-invalid={!validConcurrency}
+          aria-describedby="settings-worker-concurrency-hint"
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onChange={(e) => {
+            const raw = e.target.value
+            setConcurrencyInput(raw)
+            const rawTrimmed = raw.trim()
+            const next = rawTrimmed === '' ? NaN : Number(rawTrimmed)
+            patch((d) => {
+              d.run.concurrency = Number.isInteger(next) && next >= 1 && next <= MAX_WORKER_CONCURRENCY ? next : 0
+            })
+          }}
         />
-        <span className="hint">{t('settings.maxSimultaneousAgentTasks')}</span>
+        <span
+          id="settings-worker-concurrency-hint"
+          className={validConcurrency ? 'hint' : 'form-error'}
+          role={validConcurrency ? undefined : 'alert'}
+        >
+          {validConcurrency
+            ? t('settings.maxSimultaneousAgentTasks')
+            : t('settings.concurrencyRangeError', { max: MAX_WORKER_CONCURRENCY })}
+        </span>
       </div>
       <label className="checkbox-row" style={{ marginTop: 6 }}>
         <input

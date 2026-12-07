@@ -179,6 +179,35 @@ describe('persistent memory', () => {
     expect(reopened.getSettings()).toEqual(settings)
   })
 
+  it('persists per-step concurrency and worker lists across reloads while tolerating legacy files', async () => {
+    const { store, root } = await create()
+    const settings = store.getSettings()
+    settings.run.concurrency = 6
+    settings.run.stepConcurrency = { generation: 4, ranking: 2 }
+    settings.run.stepWorkers = {
+      generation: [
+        { id: '11111111-1111-4111-8111-111111111111', model: { provider: 'anthropic', model: 'claude-opus-4-8' } },
+        { id: '22222222-2222-4222-8222-222222222222', model: { provider: 'openai', model: 'gpt-4o' } }
+      ],
+      ranking: [
+        { id: '33333333-3333-4333-8333-333333333333', model: { provider: 'deepseek', model: 'deepseek-chat' }, weight: 2 }
+      ]
+    }
+    await store.saveSettings(settings)
+
+    const reopened = new Store(root)
+    stores.push(reopened)
+    expect(reopened.getSettings().run).toEqual(settings.run)
+
+    const legacy = store.getSettings()
+    delete legacy.run.stepConcurrency
+    delete legacy.run.stepWorkers
+    await writeFile(join(root, 'settings.json'), JSON.stringify(legacy))
+    const migrated = new Store(root)
+    stores.push(migrated)
+    expect(migrated.getSettings().run).toEqual({ concurrency: 6 })
+  })
+
   it('recovers interrupted campaigns and old snapshots', async () => {
     const { root } = await create()
     const snap = snapshot()

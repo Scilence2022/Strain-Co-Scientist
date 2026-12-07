@@ -15,6 +15,32 @@ describe('IPC input validation', () => {
     expect(settingsSchema.safeParse(settings).success).toBe(false)
   })
 
+  it('validates per-step concurrency and worker configurations', () => {
+    const valid = structuredClone(DEFAULT_SETTINGS)
+    valid.run.stepConcurrency = { generation: 4, reflection: 2 }
+    valid.run.stepWorkers = {
+      generation: [{ id: '90159352-a284-4516-9b5d-5b15ae7616da', model: { provider: 'anthropic', model: 'claude-opus-4-8' } }],
+      reflection: [{ id: '90159352-a284-4516-9b5d-5b15ae7616db', model: { provider: 'openai', model: 'gpt-4o' }, weight: 1.5 }]
+    }
+    expect(settingsSchema.safeParse(valid).success).toBe(true)
+
+    const badStepConcurrency = structuredClone(valid)
+    badStepConcurrency.run.stepConcurrency = { generation: 0 }
+    expect(settingsSchema.safeParse(badStepConcurrency).success).toBe(false)
+
+    const badStepKey = structuredClone(valid)
+    badStepKey.run.stepConcurrency = { supervisor: 2 } as never
+    expect(settingsSchema.safeParse(badStepKey).success).toBe(false)
+
+    const badWorkerWeight = structuredClone(valid)
+    badWorkerWeight.run.stepWorkers!.reflection![0].weight = 0
+    expect(settingsSchema.safeParse(badWorkerWeight).success).toBe(false)
+
+    const emptyWorkerModel = structuredClone(valid)
+    emptyWorkerModel.run.stepWorkers!.generation![0].model.model = '   '
+    expect(settingsSchema.safeParse(emptyWorkerModel).success).toBe(false)
+  })
+
   it('accepts only supported interface locales', () => {
     const settings = structuredClone(DEFAULT_SETTINGS)
     settings.ui.locale = 'zh-CN'
