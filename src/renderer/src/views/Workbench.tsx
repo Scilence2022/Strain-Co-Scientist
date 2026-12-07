@@ -15,6 +15,7 @@ import {
 } from '@shared/workbench'
 import { Empty, EvidenceBadge, CampaignStatusPill } from '../components/ui'
 import { ExportButton } from '../components/ExportButton'
+import { KnowledgeCoverage } from './KnowledgeCoverage'
 
 export function Workbench(): JSX.Element {
   const { t, locale, number } = useI18n()
@@ -212,6 +213,7 @@ export function Workbench(): JSX.Element {
             <p className="muted">{t('workbench.evidenceSummary', { records: recorded.length, designs: tested, targetRecords: targetFeedback })}</p>
             <button className="btn btn-sm" onClick={() => openExperiments('notebook')}>{t('workbench.openResultNotebook')}</button>
           </section>
+          <KnowledgeCoverage key={campaign.id} snapshot={snapshot} />
           <section className="card pad-lg">
             <h2 className="card-title">{t('workbench.takeTheShortlistToYourLab')}</h2>
             <p className="muted">{t('workbench.exportProposedChangesDbtlPlansReferences')}</p>

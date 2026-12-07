@@ -2,7 +2,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { knowledgeEntryInputSchema } from '@shared/knowledge'
+import type { ExperimentalResult } from '@shared/domain'
+import { knowledgeCoverage, knowledgeEntryInputSchema, type KnowledgeEntry } from '@shared/knowledge'
 import { Store } from '@main/memory/Store'
 import { KnowledgeEntries } from '@main/knowledge/KnowledgeEntries'
 import { KnowledgeProposals } from '@main/knowledge/KnowledgeProposals'
@@ -116,5 +117,44 @@ describe('knowledge entries', () => {
     expect(await proposals.remove('one', first[0].id)).toMatchObject([{ statement: 'Acetate accumulates' }])
     await store.deleteCampaign('one')
     await expect(proposals.list('one')).rejects.toThrow('project not found')
+  })
+})
+
+describe('knowledge coverage', () => {
+  const result = (id: string, designId: string, status: ExperimentalResult['status'] = 'recorded'): ExperimentalResult => ({
+    id, designId, status, campaignId: 'one', createdAt: 1, outcome: 'inconclusive', observations: '', author: 'Scientist'
+  })
+  const entry = (id: string, sources: KnowledgeEntry['sources'], status: KnowledgeEntry['status'] = 'active'): KnowledgeEntry => ({
+    ...input, id, sources, status, createdAt: 1, updatedAt: 1, author: 'Scientist'
+  })
+
+  it('counts a result citation once and a design citation without covering all its results', () => {
+    const first = result('result-1', 'design-1')
+    const sibling = result('result-2', 'design-1')
+    const directlyLinked = result('result-3', 'design-2')
+    const uncited = result('result-4', 'design-3')
+    const disputed = result('result-5', 'design-3', 'disputed')
+    const superseded = result('result-6', 'design-4', 'superseded')
+    const entries = [
+      entry('entry-1', [{ kind: 'result', id: first.id }, { kind: 'result', id: disputed.id }]),
+      entry('entry-2', [{ kind: 'result', id: first.id }, { kind: 'result', id: 'removed' }]),
+      entry('entry-3', [{ kind: 'design', id: directlyLinked.designId }], 'retired'),
+      entry('entry-4', [{ kind: 'literature', id: uncited.id }, { kind: 'design', id: 'untested' }])
+    ]
+
+    expect(knowledgeCoverage([first, sibling, directlyLinked, uncited, disputed, superseded], entries)).toEqual({
+      designs: { covered: 2, total: 3 },
+      results: { covered: 1, total: 4 },
+      uncitedResults: [sibling, directlyLinked, uncited]
+    })
+  })
+
+  it('reports an empty denominator when all results are excluded', () => {
+    const disputed = result('disputed', 'design-1', 'disputed')
+    expect(knowledgeCoverage([disputed], [entry('historical', [{ kind: 'result', id: disputed.id }], 'refuted')])).toEqual({
+      designs: { covered: 0, total: 0 },
+      results: { covered: 0, total: 0 },
+      uncitedResults: []
+    })
   })
 })
