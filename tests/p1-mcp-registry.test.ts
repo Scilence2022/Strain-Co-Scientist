@@ -5,6 +5,14 @@ import { gatherToolEvidence } from '../src/main/engine/ToolLoop'
 import type { EngineContext } from '../src/main/engine/context'
 import { DEFAULT_SETTINGS, type McpRegistryServerConfig } from '../src/shared/domain'
 import { mcpRegistryServerSchema } from '../src/shared/validation'
+import {
+  cleanMcpServerDraft,
+  createNewMcpServer,
+  parseAllowedToolsText,
+  parseArgsText,
+  parseEnvText,
+  validateMcpServersDraft
+} from '../src/renderer/src/views/mcpServerSettings'
 import { decryptSettingsSecrets, encryptSettingsSecrets, isEncryptedSecret, type SecretCipher } from '../src/main/memory/SecretStore'
 
 describe('generic MCP registry and controlled tool-use loop (P1.3)', () => {
@@ -115,5 +123,47 @@ describe('generic MCP registry and controlled tool-use loop (P1.3)', () => {
     const evidence = await gatherToolEvidence(ctx, 'c1', 'reflection', 'Check ldhA knockout')
     expect(mcp.callAgentTool).toHaveBeenCalledWith('reflection', 'sim', 'run_fba', { gene: 'ldhA' })
     expect(evidence).toContain('[sim/run_fba] Predicted max yield: 0.48 g/g')
+  })
+
+  it('creates, parses, cleans, and validates custom MCP server drafts for the Settings UI', () => {
+    const created = createNewMcpServer([], 'MCP Server')
+    expect(created.name).toBe('MCP Server 1')
+    expect(created.transport).toBe('streamable-http')
+    expect(validateMcpServersDraft([created])).not.toBeNull()
+
+    const httpServer = cleanMcpServerDraft({
+      ...created,
+      name: '  Lab ELN  ',
+      url: ' https://eln.example.com/mcp ',
+      accessToken: '  secret  ',
+      allowedTools: parseAllowedToolsText('search_eln, fetch_entry, search_eln')
+    })
+    expect(httpServer).toMatchObject({
+      name: 'Lab ELN',
+      url: 'https://eln.example.com/mcp',
+      accessToken: 'secret',
+      allowedTools: ['search_eln', 'fetch_entry']
+    })
+    expect(validateMcpServersDraft([httpServer])).toBeNull()
+
+    const stdioServer = cleanMcpServerDraft({
+      id: 'local_fba',
+      name: 'COBRApy FBA',
+      enabled: true,
+      transport: 'stdio',
+      command: ' python3 ',
+      args: parseArgsText(' -m \n cobra_mcp \n'),
+      env: parseEnvText('# comment\nSOLVER=glpk\nTIMEOUT=30\n')
+    })
+    expect(stdioServer).toEqual({
+      id: 'local_fba',
+      name: 'COBRApy FBA',
+      enabled: true,
+      transport: 'stdio',
+      command: 'python3',
+      args: ['-m', 'cobra_mcp'],
+      env: { SOLVER: 'glpk', TIMEOUT: '30' }
+    })
+    expect(validateMcpServersDraft([httpServer, stdioServer])).toBeNull()
   })
 })

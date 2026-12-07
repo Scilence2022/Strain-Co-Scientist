@@ -1,7 +1,19 @@
 import { isLocale, LOCALES, useI18n, type MessageKey } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { useStore, type SettingsTabKey } from '../store/useStore'
-import { IconCheck, IconRefresh } from '../components/Icons'
+import { IconCheck, IconPlus, IconRefresh, IconTrash } from '../components/Icons'
+import {
+  cleanMcpServerDraft,
+  createNewMcpServer,
+  formatAllowedToolsText,
+  formatArgsText,
+  formatEnvText,
+  MAX_CUSTOM_MCP_SERVERS,
+  parseAllowedToolsText,
+  parseArgsText,
+  parseEnvText,
+  validateMcpServersDraft
+} from './mcpServerSettings'
 import {
   AssistantSettingsContent,
   cleanAssistantDraft,
@@ -17,11 +29,15 @@ import {
 } from './ResearchWorkerDraft'
 import { discoveryKey, ProviderSettings, type ModelDiscovery } from './ProviderSettings'
 import {
+  AGENT_LABELS,
   DEFAULT_ASSISTANT_SETTINGS,
   MAX_WORKER_CONCURRENCY,
+  type AgentRole,
   type AppSettings,
   type AssistantSettings,
   type LLMProvider,
+  type McpRegistryServerConfig,
+  type McpTransportKind,
   type ProviderAccountConfig,
   type ProviderProfileConfig,
   type UiTheme
@@ -66,6 +82,7 @@ export function Settings(): JSX.Element {
   const [step, setStep] = useState<ResearchStep>('generation')
   const [providerId, setProviderId] = useState<LLMProvider>(settings?.llm.tiers.fastTier.provider ?? 'anthropic')
   const [tests, setTests] = useState<Record<string, McpTestResult | 'loading'>>({})
+  const [registryTests, setRegistryTests] = useState<Record<string, Omit<McpTestResult, 'server'> | 'loading'>>({})
   const [llmTest, setLlmTest] = useState<{ probe: ProviderModelProbe; result: LlmPingResult | 'loading' }>()
   const [modelFetch, setModelFetch] = useState<ModelDiscovery>({})
   const requests = useRef(new Map<string, symbol>())
@@ -144,7 +161,20 @@ export function Settings(): JSX.Element {
       setSaveError(t('settings.workerValidationError'))
       return
     }
+    const mcpErr = validateMcpServersDraft(draft.mcp.servers)
+    if (mcpErr) {
+      setSaveError(t('settings.mcpRegistryValidationError', {
+        index: mcpErr.index + 1,
+        error: mcpErr.message
+      }))
+      return
+    }
     const payload = structuredClone(draft)
+    if (payload.mcp.servers?.length) {
+      payload.mcp.servers = payload.mcp.servers.map(cleanMcpServerDraft)
+    } else {
+      delete payload.mcp.servers
+    }
     if (payload.assistant) {
       const cleanedAssistant = cleanAssistantDraft(payload.assistant)
       payload.assistant = cleanedAssistant
@@ -173,6 +203,17 @@ export function Settings(): JSX.Element {
       setTests((t) => ({ ...t, [server]: res }))
     } catch (err) {
       setTests((t) => ({ ...t, [server]: { server, ok: false, message: String(err) } }))
+    }
+  }
+
+  const testRegistryMcp = async (server: McpRegistryServerConfig) => {
+    const cleaned = cleanMcpServerDraft(server)
+    setRegistryTests((prev) => ({ ...prev, [cleaned.id]: 'loading' }))
+    try {
+      const res = await window.api.testRegistryMcp(cleaned)
+      setRegistryTests((prev) => ({ ...prev, [cleaned.id]: res }))
+    } catch (err) {
+      setRegistryTests((prev) => ({ ...prev, [cleaned.id]: { ok: false, message: String(err) } }))
     }
   }
 
@@ -343,7 +384,21 @@ export function Settings(): JSX.Element {
               <ModelDefaultsTab draft={draft} patch={patch} llmTest={testResult} onTest={testLlm} />
             )}
             {tab === 'appearance' && <AppearanceTab draft={draft} patch={patch} />}
-            {tab === 'grounding' && <GroundingTab draft={draft} patch={patch} tests={tests} onTestMcp={testMcp} />}
+            {tab === 'grounding' && (
+              <GroundingTab
+                draft={draft}
+                patch={patch}
+                tests={tests}
+                registryTests={registryTests}
+                onTestMcp={testMcp}
+                onTestRegistryMcp={testRegistryMcp}
+                onRemoveRegistryTest={(id) => setRegistryTests((prev) => {
+                  const next = { ...prev }
+                  delete next[id]
+                  return next
+                })}
+              />
+            )}
           </>}
         </div>
       ))}
@@ -514,19 +569,52 @@ function GroundingTab({
   draft,
   patch,
   tests,
-  onTestMcp
+  registryTests,
+  onTestMcp,
+  onTestRegistryMcp,
+  onRemoveRegistryTest
 }: {
   draft: AppSettings
   patch: (fn: (d: AppSettings) => void) => void
   tests: Record<string, McpTestResult | 'loading'>
+  registryTests: Record<string, Omit<McpTestResult, 'server'> | 'loading'>
   onTestMcp: (server: 'deepResearch' | 'codexomics') => void
+  onTestRegistryMcp: (server: McpRegistryServerConfig) => void
+  onRemoveRegistryTest: (id: string) => void
 }): JSX.Element {
   const { t } = useI18n()
+  const customServers = draft.mcp.servers ?? []
+  const agentRoles = Object.keys(AGENT_LABELS) as AgentRole[]
+
+  const addServer = () => {
+    patch((d) => {
+      const list = d.mcp.servers ?? []
+      if (list.length >= MAX_CUSTOM_MCP_SERVERS) return
+      d.mcp.servers = [...list, createNewMcpServer(list, t('settings.mcpCustomServerDefaultName'))]
+    })
+  }
+
+  const updateServer = (id: string, fn: (server: McpRegistryServerConfig) => void) => {
+    patch((d) => {
+      const target = d.mcp.servers?.find((s) => s.id === id)
+      if (target) fn(target)
+    })
+  }
+
+  const removeServer = (id: string) => {
+    patch((d) => {
+      const next = (d.mcp.servers ?? []).filter((s) => s.id !== id)
+      d.mcp.servers = next.length ? next : undefined
+    })
+    onRemoveRegistryTest(id)
+  }
+
   return (
-    <div className="card pad-lg">
-      <div className="card-title" style={{ marginBottom: 6 }}>{t('settings.groundingMcpServers')}</div>
-      <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0 }}>{t('settings.optionalConnectTheDeepResearchServer')}</p>
-      <McpRow
+    <div className="col gap-md">
+      <div className="card pad-lg">
+        <div className="card-title" style={{ marginBottom: 6 }}>{t('settings.groundingMcpServers')}</div>
+        <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0 }}>{t('settings.optionalConnectTheDeepResearchServer')}</p>
+        <McpRow
           label={t('settings.deepResearchLiterature')}
           cfg={draft.mcp.deepResearch}
           onToggle={(v) => patch((d) => (d.mcp.deepResearch.enabled = v))}
@@ -545,6 +633,253 @@ function GroundingTab({
           result={tests.codexomics}
           onTest={() => onTestMcp('codexomics')}
         />
+      </div>
+
+      <div className="card pad-lg col gap-md">
+        <div className="row wrap gap-sm" style={{ alignItems: 'flex-start' }}>
+          <div className="col gap-xs" style={{ flex: 1, minWidth: 220 }}>
+            <div className="card-title">{t('settings.mcpCustomServersTitle')}</div>
+            <p className="faint" style={{ fontSize: 'var(--fs-sm)', margin: 0 }}>{t('settings.mcpCustomServersHint')}</p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={customServers.length >= MAX_CUSTOM_MCP_SERVERS}
+            onClick={addServer}
+          >
+            <IconPlus size={14} /> {t('settings.mcpAddServer')}
+          </button>
+        </div>
+
+        {customServers.length === 0 ? (
+          <div className="mcp-registry-empty">
+            <p className="hint" style={{ margin: 0 }}>{t('settings.mcpCustomServersEmpty')}</p>
+          </div>
+        ) : (
+          <div className="col gap-md">
+            {customServers.map((server, idx) => (
+              <McpRegistryRow
+                key={server.id}
+                server={server}
+                index={idx}
+                agentRoles={agentRoles}
+                result={registryTests[server.id]}
+                onUpdate={(fn) => updateServer(server.id, fn)}
+                onTest={() => onTestRegistryMcp(server)}
+                onRemove={() => removeServer(server.id)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function McpRegistryRow({
+  server,
+  index,
+  agentRoles,
+  result,
+  onUpdate,
+  onTest,
+  onRemove
+}: {
+  server: McpRegistryServerConfig
+  index: number
+  agentRoles: AgentRole[]
+  result?: Omit<McpTestResult, 'server'> | 'loading'
+  onUpdate: (fn: (s: McpRegistryServerConfig) => void) => void
+  onTest: () => void
+  onRemove: () => void
+}): JSX.Element {
+  const { t } = useI18n()
+  const [argsDraft, setArgsDraft] = useState(() => formatArgsText(server.args))
+  const [envDraft, setEnvDraft] = useState(() => formatEnvText(server.env))
+  const [toolsDraft, setToolsDraft] = useState(() => formatAllowedToolsText(server.allowedTools))
+
+  const canTest = server.enabled && (
+    server.transport === 'streamable-http'
+      ? Boolean(server.url?.trim())
+      : Boolean(server.command?.trim())
+  )
+
+  return (
+    <div className="mcp-registry-card col gap-sm">
+      <div className="row wrap gap-sm" style={{ alignItems: 'center' }}>
+        <label className="checkbox-row" style={{ fontWeight: 600 }}>
+          <input
+            type="checkbox"
+            checked={server.enabled}
+            onChange={(e) => onUpdate((s) => { s.enabled = e.target.checked })}
+          />
+          <span className="visually-hidden">{t('settings.mcpEnableServer', { name: server.name || String(index + 1) })}</span>
+        </label>
+        <input
+          style={{ flex: 1, minWidth: 180 }}
+          value={server.name}
+          maxLength={120}
+          placeholder={t('settings.mcpServerNamePlaceholder')}
+          aria-label={t('settings.mcpServerName')}
+          onChange={(e) => onUpdate((s) => { s.name = e.target.value })}
+        />
+        <select
+          value={server.transport}
+          aria-label={t('settings.mcpTransport')}
+          onChange={(e) => {
+            const nextTransport = e.target.value as McpTransportKind
+            onUpdate((s) => {
+              s.transport = nextTransport
+              if (nextTransport === 'streamable-http') {
+                s.url = s.url ?? ''
+                delete s.command
+                delete s.args
+                delete s.env
+              } else {
+                s.command = s.command ?? ''
+                delete s.url
+                delete s.accessToken
+              }
+            })
+          }}
+        >
+          <option value="streamable-http">{t('settings.mcpTransportHttp')}</option>
+          <option value="stdio">{t('settings.mcpTransportStdio')}</option>
+        </select>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={!canTest || result === 'loading'}
+          onClick={onTest}
+        >
+          <IconRefresh size={13} /> {result === 'loading' ? t('settings.testing') : t('settings.testConnection')}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          aria-label={t('settings.mcpRemoveServerAria', { name: server.name || String(index + 1) })}
+          onClick={onRemove}
+        >
+          <IconTrash size={14} /> {t('settings.mcpRemoveServer')}
+        </button>
+      </div>
+
+      {server.transport === 'streamable-http' ? (
+        <div className="grid grid-2">
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label>{t('settings.serverUrl')}</label>
+            <input
+              value={server.url ?? ''}
+              placeholder="http://127.0.0.1:8080/mcp"
+              disabled={!server.enabled}
+              onChange={(e) => onUpdate((s) => { s.url = e.target.value })}
+            />
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label>{t('settings.accessTokenOptional')}</label>
+            <input
+              type="password"
+              value={server.accessToken ?? ''}
+              placeholder={t('settings.accessTokenOptional')}
+              disabled={!server.enabled}
+              onChange={(e) => onUpdate((s) => { s.accessToken = e.target.value || undefined })}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="col gap-sm">
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label>{t('settings.mcpCommand')}</label>
+            <input
+              value={server.command ?? ''}
+              placeholder="npx / python3 / uvx"
+              disabled={!server.enabled}
+              onChange={(e) => onUpdate((s) => { s.command = e.target.value })}
+            />
+          </div>
+          <div className="grid grid-2">
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label>{t('settings.mcpArgs')}</label>
+              <textarea
+                rows={2}
+                value={argsDraft}
+                placeholder={t('settings.mcpArgsPlaceholder')}
+                disabled={!server.enabled}
+                onChange={(e) => {
+                  setArgsDraft(e.target.value)
+                  onUpdate((s) => { s.args = parseArgsText(e.target.value) })
+                }}
+              />
+            </div>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label>{t('settings.mcpEnv')}</label>
+              <textarea
+                rows={2}
+                value={envDraft}
+                placeholder="API_KEY=value"
+                disabled={!server.enabled}
+                onChange={(e) => {
+                  setEnvDraft(e.target.value)
+                  onUpdate((s) => { s.env = parseEnvText(e.target.value) })
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      <details className="mcp-registry-advanced">
+        <summary>{t('settings.mcpAccessControl')}</summary>
+        <div className="col gap-sm" style={{ marginTop: 10 }}>
+          <div className="col gap-xs">
+            <span className="hint">{t('settings.mcpAllowedAgentsHint')}</span>
+            <div className="row wrap gap-sm">
+              {agentRoles.map((role) => {
+                const checked = server.allowedAgents?.includes(role) ?? false
+                return (
+                  <label key={role} className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={!server.enabled}
+                      onChange={(e) => {
+                        onUpdate((s) => {
+                          const current = new Set(s.allowedAgents ?? [])
+                          if (e.target.checked) current.add(role)
+                          else current.delete(role)
+                          s.allowedAgents = current.size ? [...current] : undefined
+                        })
+                      }}
+                    />
+                    {t(`agent.${role}`)}
+                  </label>
+                )
+              })}
+            </div>
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label>{t('settings.mcpAllowedTools')}</label>
+            <input
+              value={toolsDraft}
+              placeholder={t('settings.mcpAllowedToolsPlaceholder')}
+              disabled={!server.enabled}
+              onChange={(e) => {
+                setToolsDraft(e.target.value)
+                onUpdate((s) => { s.allowedTools = parseAllowedToolsText(e.target.value) })
+              }}
+            />
+          </div>
+        </div>
+      </details>
+
+      {result && result !== 'loading' && (
+        <div>
+          <div className={`badge ${result.ok ? 'ok' : 'err'}`} style={{ marginBottom: result.ok && result.tools?.length ? 10 : 0 }}>
+            {result.ok ? t('settings.connectedTools', { count: result.toolCount ?? 0 }) : t('settings.failed', { error: result.message })}
+          </div>
+          {result.ok && result.tools?.length ? <ToolList tools={result.tools} /> : null}
+        </div>
+      )}
     </div>
   )
 }

@@ -1644,6 +1644,29 @@ input, select, textarea { font-size: 14px; }
 /* ---------- Settings ---------- */
 .page.settings-page { max-width: 1220px; }
 .settings-page .tabs { flex-wrap: wrap; }
+.mcp-registry-empty {
+  padding: 18px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-surface-2);
+  text-align: center;
+}
+.mcp-registry-card {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-surface-2);
+}
+.mcp-registry-advanced {
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+.mcp-registry-advanced summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 550;
+}
 .citation-review-form { min-width: 0; padding: 0; margin: 0; border: 0; }
 .citation-review-weight { max-width: 86px; }
 .citation-review-results .table th[scope='row'] {
