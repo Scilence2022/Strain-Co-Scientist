@@ -27,6 +27,8 @@ export class KnowledgeEntries {
       statement: input.statement,
       kind: input.kind,
       status: input.status,
+      host: input.host,
+      hostName: input.host === 'custom' ? input.hostName?.trim() || undefined : undefined,
       scope: input.scope?.trim() || undefined,
       sources: input.sources.map(({ kind, id, note }) => ({ kind, id, note: note?.trim() || undefined })),
       notes: input.notes?.trim() || undefined,

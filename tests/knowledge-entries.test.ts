@@ -62,6 +62,12 @@ describe('knowledge entries', () => {
     await expect(entries.save('two', { ...input, scope: ' ', notes: '' })).resolves.toMatchObject([
       { scope: undefined, notes: undefined }
     ])
+    const [custom] = await entries.save('two', { ...input, host: 'custom', hostName: ' Lactococcus lactis ' })
+    expect(custom).toMatchObject({ host: 'custom', hostName: 'Lactococcus lactis' })
+    const edited = await entries.save('two', { ...input, host: 'scerevisiae', hostName: 'ignored' }, custom.id)
+    expect(edited[0]).toMatchObject({ id: custom.id, host: 'scerevisiae' })
+    expect(edited[0].hostName).toBeUndefined()
+    expect(edited[1]).not.toHaveProperty('host')
     await store.deleteCampaign('one')
     await expect(entries.list('one')).rejects.toThrow('project not found')
   })
@@ -76,6 +82,11 @@ describe('knowledge entries', () => {
     expect(valid({ statement: '   ' })).toBe(false)
     expect(valid({ sources: [{ kind: 'review', id: 'design1' }] })).toBe(false)
     expect(valid({ sources: [{ kind: 'design', id: '../escape' }] })).toBe(false)
+    expect(valid({ status: 'active', host: 'agnostic' })).toBe(false)
+    expect(valid({ status: 'active', host: 'ecoli' })).toBe(true)
+    expect(valid({ status: 'active', host: 'custom' })).toBe(false)
+    expect(valid({ status: 'active', host: 'custom', hostName: '  ' })).toBe(false)
+    expect(valid({ status: 'active', host: 'custom', hostName: 'Mycobacterium smegmatis' })).toBe(true)
   })
 
   it('keeps agent proposals apart from entries and skips ones the project already records', async () => {
@@ -83,7 +94,7 @@ describe('knowledge entries', () => {
     const sources = [{ kind: 'design' as const, id: 'design1' }, { kind: 'result' as const, id: 'result1' }]
     await entries.save('one', { ...input, statement: 'ldhA is essential in M9' })
 
-    const first = await proposals.add('one', 'design1', 'review1', sources, [
+    const first = await proposals.add('one', { designId: 'design1', reviewId: 'review1', sources, host: 'custom', hostName: ' Mycobacterium ' }, [
       { statement: 'ldhA knockout lowers lactate', kind: 'negative-result', scope: 'M9', notes: 'Batch A' },
       { statement: 'ldhA is essential in M9', kind: 'constraint' },
       { statement: '  ', kind: 'lesson' }
@@ -91,16 +102,16 @@ describe('knowledge entries', () => {
     expect(first).toHaveLength(1)
     expect(first[0]).toMatchObject({
       reviewId: 'review1', designId: 'design1', statement: 'ldhA knockout lowers lactate', kind: 'negative-result',
-      scope: 'M9', notes: 'Batch A', sources
+      scope: 'M9', notes: 'Batch A', sources, host: 'custom', hostName: 'Mycobacterium'
     })
     expect(await proposals.list('two')).toEqual([])
     expect(await entries.list('one')).toHaveLength(1)
 
     // A repeated calibration review of the same results adds only what is new.
-    expect(await proposals.add('one', 'design1', 'review2', sources, [
+    expect(await proposals.add('one', { designId: 'design1', reviewId: 'review2', sources }, [
       { statement: 'LDHA knockout lowers lactate.', kind: 'finding' },
       { statement: 'Acetate accumulates', kind: 'finding' }
-    ])).toMatchObject([{ statement: 'Acetate accumulates', reviewId: 'review2' }])
+    ])).toMatchObject([{ statement: 'Acetate accumulates', reviewId: 'review2', host: undefined }])
     expect(await proposals.list('one')).toMatchObject([{ statement: 'Acetate accumulates' }, { statement: 'ldhA knockout lowers lactate' }])
     expect(await proposals.remove('one', first[0].id)).toMatchObject([{ statement: 'Acetate accumulates' }])
     await store.deleteCampaign('one')

@@ -221,6 +221,14 @@ them as measurements of the design at hand; refuted and retired entries are not
 injected. The Activity log shows, beside each generation, review, and evolution
 event, how many entries and passages grounded the task.
 
+An entry can be scoped to a **host** (one of the chassis presets, or a named
+custom host) in addition to free-text conditions. Retrieval then skips entries
+whose host differs from the project's selected host, so a conclusion established
+in *E. coli* never steers a yeast design, while entries without a host and
+host-agnostic projects are matched as before. Proposals from calibration reviews
+inherit the host of the design they came from, and the scope line of an entry
+shows host and conditions together, e.g. "E. coli · M9 minimal medium".
+
 Calibration reviews also propose entries themselves. After interpreting a
 design's recorded results, the review may distil up to three conclusions, which
 appear under **Proposed by agents** in the Knowledge entries tab and as a count on

@@ -214,6 +214,7 @@ describe('supervisor orchestration', () => {
     })
     const { supervisor, store, campaign: c, proposals } = await setup(complete)
     c.computeBudget.maxCycles = 1
+    c.host = { preset: 'ecoli', strainBackground: 'BL21' }
     const d = design('measured')
     d.reviewCount = 2
     d.interventions = [{ type: 'knockout', targets: ['ldhA'], details: 'Delete ldhA' }]
@@ -227,7 +228,7 @@ describe('supervisor orchestration', () => {
     const listed = await proposals.list(c.id)
     expect(listed.map(({ statement }) => statement)).toEqual(['ldhA knockout lowers lactate only in M9', 'Plasmid X is unstable', 'Fifth'])
     expect(listed[0]).toMatchObject({
-      designId: d.id, kind: 'finding', scope: 'M9', notes: 'Batch A',
+      designId: d.id, kind: 'finding', scope: 'M9', notes: 'Batch A', host: 'ecoli',
       reviewId: store.getSnapshot(c.id)!.reviews.find((review) => review.type === 'calibration')!.id,
       sources: [{ kind: 'design', id: d.id }, { kind: 'result', id: 'result1' }]
     })

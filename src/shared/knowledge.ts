@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import type { HostContext, HostPresetId } from './domain'
+import { hostDisplayName } from './hosts'
 
 /**
  * A knowledge entry: a conclusion distilled from a project's results, designs,
@@ -13,6 +15,16 @@ export type KnowledgeEntryKind = (typeof knowledgeEntryKinds)[number]
 export const knowledgeEntryStatuses = ['active', 'refuted', 'retired'] as const
 export type KnowledgeEntryStatus = (typeof knowledgeEntryStatuses)[number]
 
+/**
+ * The hosts an entry can be scoped to. A claim established in E. coli must not
+ * steer a yeast design, so retrieval skips entries whose host differs from the
+ * project's; an entry without a host is treated as host-independent.
+ */
+export const knowledgeEntryHosts = [
+  'ecoli', 'scerevisiae', 'cglutamicum', 'bsubtilis', 'pputida', 'ppastoris', 'custom'
+] as const satisfies readonly Exclude<HostPresetId, 'agnostic'>[]
+export type KnowledgeEntryHost = (typeof knowledgeEntryHosts)[number]
+
 /** The project records an entry can cite, each opening its own view. */
 export const knowledgeSourceKinds = ['design', 'result', 'literature', 'roadmap'] as const
 export type KnowledgeSourceKind = (typeof knowledgeSourceKinds)[number]
@@ -20,11 +32,18 @@ export type KnowledgeSource = { kind: KnowledgeSourceKind; id: string; note?: st
 
 const text = (max: number) => z.string().max(max)
 const recordId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/, 'Invalid identifier')
+const namedHost = (entry: { host?: KnowledgeEntryHost; hostName?: string }) =>
+  entry.host !== 'custom' || !!entry.hostName?.trim()
 
 export const knowledgeEntryInputSchema = z.object({
   statement: text(2000).trim().min(1),
   kind: z.enum(knowledgeEntryKinds),
   status: z.enum(knowledgeEntryStatuses),
+  /** Host the claim was established in; absent means any host. */
+  host: z.enum(knowledgeEntryHosts).optional(),
+  /** Name of the custom host, required when host is custom. */
+  hostName: text(200).optional(),
+  /** Conditions or batch the claim holds for. */
   scope: text(500).optional(),
   sources: z.array(z.object({
     kind: z.enum(knowledgeSourceKinds), id: recordId, note: text(1000).optional()
@@ -35,7 +54,7 @@ export const knowledgeEntryInputSchema = z.object({
   author: text(300).optional()
 }).refine((entry) => entry.status === 'active' || !!entry.refutation?.trim(), {
   path: ['refutation'], message: 'Explain why this entry was refuted or retired'
-})
+}).refine(namedHost, { path: ['hostName'], message: 'Name the custom host' })
 export type KnowledgeEntryInput = z.infer<typeof knowledgeEntryInputSchema>
 
 export type KnowledgeEntry = {
@@ -47,7 +66,9 @@ export type KnowledgeEntry = {
   statement: string
   kind: KnowledgeEntryKind
   status: KnowledgeEntryStatus
-  /** Host, conditions or batch the claim holds for. */
+  host?: KnowledgeEntryHost
+  hostName?: string
+  /** Conditions or batch the claim holds for. */
   scope?: string
   sources: KnowledgeSource[]
   /** Rationale and caveats. */
@@ -74,8 +95,30 @@ export type KnowledgeProposal = {
   designId: string
   statement: string
   kind: KnowledgeEntryKind
+  /** The host the reviewed design was built in, offered as the entry's scope. */
+  host?: KnowledgeEntryHost
+  hostName?: string
   scope?: string
   notes?: string
   /** The design and the recorded results the review was interpreting. */
   sources: KnowledgeSource[]
+}
+
+const normalized = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+
+const sameCustomHost = (entry: string | undefined, host: string | undefined) => {
+  const a = normalized(entry ?? ''), b = normalized(host ?? '')
+  return !!a && !!b && (a.includes(b) || b.includes(a))
+}
+
+/** Whether an entry's scope covers the given host; host-free entries and host-agnostic projects always match. */
+export function knowledgeAppliesTo(entry: { host?: KnowledgeEntryHost; hostName?: string }, host: HostContext | undefined): boolean {
+  if (!entry.host || !host || host.preset === 'agnostic') return true
+  if (entry.host !== host.preset) return false
+  return entry.host !== 'custom' || sameCustomHost(entry.hostName, host.customName)
+}
+
+/** The scope as one line: host and conditions, e.g. "E. coli · M9 minimal medium". */
+export function knowledgeScope(entry: { host?: KnowledgeEntryHost; hostName?: string; scope?: string }): string | undefined {
+  return [entry.host ? hostDisplayName(entry.host, entry.hostName) : '', entry.scope?.trim()].filter(Boolean).join(' · ') || undefined
 }

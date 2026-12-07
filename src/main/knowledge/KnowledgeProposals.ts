@@ -1,4 +1,6 @@
-import type { KnowledgeProposal, KnowledgeProposalInput, KnowledgeSource } from '@shared/knowledge'
+import type {
+  KnowledgeEntryHost, KnowledgeProposal, KnowledgeProposalInput, KnowledgeSource
+} from '@shared/knowledge'
 import type { Store } from '../memory/Store'
 import { genId } from '../util/id'
 import { readJson } from './KnowledgeEntries'
@@ -6,6 +8,15 @@ import { readJson } from './KnowledgeEntries'
 const FILE = 'proposals.json'
 
 const normalize = (statement: string) => statement.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+
+/** Where a proposal came from: the review, the design it interpreted, its recorded results, and the host they were built in. */
+export type KnowledgeProposalOrigin = {
+  designId: string
+  reviewId: string
+  sources: KnowledgeSource[]
+  host?: KnowledgeEntryHost
+  hostName?: string
+}
 
 /**
  * Knowledge entries proposed by calibration reviews, waiting for the scientist
@@ -28,7 +39,7 @@ export class KnowledgeProposals {
    * same results do not pile up duplicates. Returns the proposals that were added.
    */
   async add(
-    projectId: string, designId: string, reviewId: string, sources: KnowledgeSource[], proposals: KnowledgeProposalInput[]
+    projectId: string, origin: KnowledgeProposalOrigin, proposals: KnowledgeProposalInput[]
   ): Promise<KnowledgeProposal[]> {
     const known = new Set((await this.entries.list(projectId)).map(({ statement }) => normalize(statement)))
     return this.store.withKnowledgeDirectory(projectId, async (directory, write) => {
@@ -39,8 +50,10 @@ export class KnowledgeProposals {
         if (!key || known.has(key)) return []
         known.add(key)
         return [{
-          id: genId(12), createdAt: Date.now(), reviewId, designId, statement, kind,
-          scope: scope?.trim() || undefined, notes: notes?.trim() || undefined, sources
+          id: genId(12), createdAt: Date.now(), statement, kind,
+          reviewId: origin.reviewId, designId: origin.designId, sources: origin.sources,
+          host: origin.host, hostName: origin.host === 'custom' ? origin.hostName?.trim() || undefined : undefined,
+          scope: scope?.trim() || undefined, notes: notes?.trim() || undefined
         }]
       })
       if (added.length) await write(FILE, [...added, ...existing])
