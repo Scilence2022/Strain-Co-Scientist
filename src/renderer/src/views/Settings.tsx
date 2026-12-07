@@ -267,7 +267,9 @@ function AppearanceTab({
         <label htmlFor="interface-locale">{t('settings.interfaceLanguage')}</label>
         <select id="interface-locale" value={locale} onChange={(event) => {
           const next = event.target.value
-          if (isLocale(next)) setLocale(next)
+          if (!isLocale(next)) return
+          setLocale(next)
+          patch((d) => { d.ui.locale = next })
         }}>
           {Object.entries(LOCALES).map(([tag, { name }]) => (
             <option key={tag} value={tag} lang={tag}>{name}</option>
