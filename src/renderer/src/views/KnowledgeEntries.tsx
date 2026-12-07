@@ -44,6 +44,8 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
   } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const pathways = useMemo(() => new Map(campaign.engineering?.pathways.map(({ id, title }) => [id, title])),
+    [campaign.engineering?.pathways])
 
   useEffect(() => {
     let cancelled = false
@@ -71,11 +73,18 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
     .filter((entry) => (!status || entry.status === status) && (!sourceRecordId || entry.id === sourceRecordId))
     .filter((entry) => {
       const words = filter.trim().toLowerCase()
-      return !words || [entry.statement, entry.scope, entry.notes, entry.refutation, ...entry.sources.map(({ note }) => note)]
+      return !words || [entry.statement, entry.scope, pathways.get(entry.pathwayId ?? ''), entry.notes, entry.refutation,
+        ...entry.sources.map(({ note }) => note)]
         .some((value) => value?.toLowerCase().includes(words))
     })
     .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.updatedAt - a.updatedAt),
-  [entries, status, filter, sourceRecordId])
+  [entries, status, filter, sourceRecordId, pathways])
+
+  const scopeLabel = (record: KnowledgeEntry | KnowledgeProposal) => {
+    const pathway = record.pathwayId ? pathways.get(record.pathwayId) ?? t('knowledge.pathwayUnavailable') : undefined
+    const scope = knowledgeScope(record, pathway)
+    return scope && <span className="hint">{t('knowledge.scopeLabel', { scope })}</span>
+  }
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true)
@@ -118,7 +127,7 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
               })}</span>
             </div>
             <p className="knowledge-entry-statement">{proposal.statement}</p>
-            {knowledgeScope(proposal) && <span className="hint">{t('knowledge.scopeLabel', { scope: knowledgeScope(proposal) })}</span>}
+            {scopeLabel(proposal)}
             {proposal.notes && <p className="muted knowledge-entry-notes">{proposal.notes}</p>}
             <div className="row gap-sm wrap">
               <span className="hint">{t('knowledge.proposalSources', { count: proposal.sources.length })}</span>
@@ -165,7 +174,7 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
             <div className="row gap-sm wrap">
               <span className="badge accent">{t(`knowledge.entryKind.${entry.kind}`)}</span>
               <EntryStatusBadge status={entry.status} />
-              {knowledgeScope(entry) && <span className="hint">{t('knowledge.scopeLabel', { scope: knowledgeScope(entry) })}</span>}
+              {scopeLabel(entry)}
             </div>
             <p className="knowledge-entry-statement">{entry.statement}</p>
             {entry.sources.length > 0 && <div className="row gap-sm wrap">
@@ -194,7 +203,7 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
         ))}
       </section>
       {editor && <EntryEditor key={editor.entry?.id ?? editor.proposal?.id ?? 'new'} entry={editor.entry} proposal={editor.proposal}
-        status={editor.status} sourceOptions={options} disabled={busy}
+        status={editor.status} sourceOptions={options} pathways={pathways} disabled={busy}
         onSave={(input, id) => void run(async () => {
           setEntries(await window.api.saveKnowledgeEntry(campaign.id, input, id))
           if (editor.proposal) onProposalsChange(await window.api.removeKnowledgeProposal(campaign.id, editor.proposal.id))
@@ -205,12 +214,13 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
   )
 }
 
-function EntryEditor({ entry, proposal, status, sourceOptions, onSave, onClose, disabled }: {
+function EntryEditor({ entry, proposal, status, sourceOptions, pathways, onSave, onClose, disabled }: {
   entry?: KnowledgeEntry
   /** Prefills the form from an agent proposal; saving confirms it. */
   proposal?: KnowledgeProposal
   status?: KnowledgeEntryStatus
   sourceOptions: Record<KnowledgeSourceKind, { id: string; label: string }[]>
+  pathways: ReadonlyMap<string, string>
   onSave: (input: KnowledgeEntryInput, id: string | null) => void
   onClose: () => void
   disabled: boolean
@@ -221,6 +231,7 @@ function EntryEditor({ entry, proposal, status, sourceOptions, onSave, onClose, 
   const [kind, setKind] = useState<KnowledgeEntryKind>(draft?.kind ?? 'finding')
   const [host, setHost] = useState<KnowledgeEntryHost | ''>(draft?.host ?? '')
   const [hostName, setHostName] = useState(draft?.host === 'custom' ? draft.hostName ?? '' : '')
+  const [pathwayId, setPathwayId] = useState(draft?.pathwayId ?? '')
   const [scope, setScope] = useState(draft?.scope ?? '')
   const [sources, setSources] = useState<KnowledgeSource[]>(draft?.sources ?? [])
   const [notes, setNotes] = useState(draft?.notes ?? '')
@@ -235,7 +246,8 @@ function EntryEditor({ entry, proposal, status, sourceOptions, onSave, onClose, 
     event.preventDefault()
     const parsed = knowledgeEntryInputSchema.safeParse({
       statement, kind, status: entryStatus, host: host || undefined,
-      hostName: host === 'custom' ? hostName.trim() || undefined : undefined, scope: scope.trim() || undefined,
+      hostName: host === 'custom' ? hostName.trim() || undefined : undefined,
+      pathwayId: pathwayId || undefined, scope: scope.trim() || undefined,
       sources: sources.filter(({ id }) => id).map(({ kind: sourceKind, id, note }) => ({ kind: sourceKind, id, note: note?.trim() || undefined })),
       notes: notes.trim() || undefined, refutation: refutation.trim() || undefined, author: author.trim() || undefined
     })
@@ -279,6 +291,15 @@ function EntryEditor({ entry, proposal, status, sourceOptions, onSave, onClose, 
               <input value={hostName} maxLength={200} required onChange={(event) => setHostName(event.target.value)} />
             </label>}
           </div>
+          {(pathways.size > 0 || !!pathwayId) && <label className="field">
+            <span>{t('knowledge.pathway')}</span>
+            <select value={pathwayId} onChange={(event) => setPathwayId(event.target.value)}>
+              <option value="">{t('knowledge.anyPathway')}</option>
+              {pathwayId && !pathways.has(pathwayId) &&
+                <option value={pathwayId}>{t('knowledge.pathwayUnavailable')}</option>}
+              {[...pathways].map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+            </select>
+          </label>}
           <label className="field">
             <span>{t('knowledge.scope')}</span>
             <input value={scope} maxLength={500} placeholder={t('knowledge.scopePlaceholder')} onChange={(event) => setScope(event.target.value)} />

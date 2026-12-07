@@ -3,7 +3,7 @@ import type { CampaignSnapshot } from '@shared/domain'
 import type { KnowledgeEntry, KnowledgeEntryKind, KnowledgeSource } from '@shared/knowledge'
 import { knowledgeAppliesTo, knowledgeScope } from '@shared/knowledge'
 import { prefixSearch, tokenize } from '@shared/knowledgeText'
-import { effectiveHost } from '@shared/engineering'
+import { effectiveHost, selectedPathway } from '@shared/engineering'
 import type { LiteraturePassageHit, LiteratureRecord } from '@shared/literature'
 import type { Store } from '../memory/Store'
 import type { LiteratureFullText } from '../reference/LiteratureFullText'
@@ -44,16 +44,20 @@ export class KnowledgeRetrieval {
     if (!snapshot) return
     // A conclusion established in another host must not steer this project's designs.
     const host = effectiveHost(snapshot.campaign)
-    const active = (await this.entries.list(campaignId)).filter(({ status }) => status === 'active')
+    const pathway = selectedPathway(snapshot.campaign)
+    const active = (await this.entries.list(campaignId)).filter((entry) =>
+      entry.status === 'active' && knowledgeAppliesTo(entry, host, pathway?.id))
+    const index = this.indexFor(campaignId, active)
+    const byId = new Map(active.map((entry) => [entry.id, entry]))
     const literature = await this.library.list(campaignId)
 
     const found = new Map<string, KnowledgeEntry>()
     const passages: { record: LiteratureRecord; hit: LiteraturePassageHit }[] = []
     for (const query of terms) {
-      const index = this.indexFor(campaignId, active)
       for (const { id } of index.search(query)) {
-        const entry = active.find(({ id: entryId }) => entryId === id)!
-        if (found.size < ENTRY_LIMIT && knowledgeAppliesTo(entry, host)) found.set(id, entry)
+        if (found.size >= ENTRY_LIMIT) break
+        const entry = byId.get(id)
+        if (entry) found.set(id, entry)
       }
       if (passages.length >= PASSAGE_LIMIT) continue
       for (const match of (await this.fullText.search(campaignId, query)).matches) {
@@ -71,7 +75,7 @@ export class KnowledgeRetrieval {
       const limited = host.preset === 'agnostic' ? '' : ' Host-scoped entries are limited to this project’s host.'
       lines.push(`Recorded conclusions (priors with a stated scope, not measurements of the design at hand; rely on them within scope and cite the sources).${limited}`)
       for (const entry of found.values()) {
-        const scopeLine = knowledgeScope(entry)
+        const scopeLine = knowledgeScope(entry, entry.pathwayId ? pathway?.title : undefined)
         lines.push(`- [${KIND_LABELS[entry.kind]}] ${entry.statement}${scopeLine ? ` (scope: ${scopeLine})` : ''}` +
           `${entry.notes ? ` Notes: ${entry.notes}` : ''}${sourcesLine(entry.sources, snapshot, literature)}`)
       }

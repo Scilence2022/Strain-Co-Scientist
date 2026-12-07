@@ -1,5 +1,6 @@
-import type {
-  KnowledgeEntryHost, KnowledgeProposal, KnowledgeProposalInput, KnowledgeSource
+import {
+  knowledgeAppliesTo, type KnowledgeEntry, type KnowledgeEntryHost, type KnowledgeProposal,
+  type KnowledgeProposalInput, type KnowledgeSource
 } from '@shared/knowledge'
 import type { Store } from '../memory/Store'
 import { genId } from '../util/id'
@@ -16,6 +17,7 @@ export type KnowledgeProposalOrigin = {
   sources: KnowledgeSource[]
   host?: KnowledgeEntryHost
   hostName?: string
+  pathwayId?: string
 }
 
 /**
@@ -26,7 +28,7 @@ export type KnowledgeProposalOrigin = {
 export class KnowledgeProposals {
   constructor(
     private readonly store: Store,
-    private readonly entries: { list(projectId: string): Promise<{ statement: string }[]> }
+    private readonly entries: { list(projectId: string): Promise<Pick<KnowledgeEntry, 'statement' | 'host' | 'hostName' | 'pathwayId'>[]> }
   ) {}
 
   list(projectId: string): Promise<KnowledgeProposal[]> {
@@ -41,10 +43,12 @@ export class KnowledgeProposals {
   async add(
     projectId: string, origin: KnowledgeProposalOrigin, proposals: KnowledgeProposalInput[]
   ): Promise<KnowledgeProposal[]> {
-    const known = new Set((await this.entries.list(projectId)).map(({ statement }) => normalize(statement)))
+    const host = origin.host ? { preset: origin.host, customName: origin.hostName } : undefined
+    const applies = (item: Pick<KnowledgeEntry, 'host' | 'hostName' | 'pathwayId'>) => knowledgeAppliesTo(item, host, origin.pathwayId)
+    const known = new Set((await this.entries.list(projectId)).filter(applies).map(({ statement }) => normalize(statement)))
     return this.store.withKnowledgeDirectory(projectId, async (directory, write) => {
       const existing = await readJson<KnowledgeProposal>(directory, FILE)
-      for (const proposal of existing) known.add(normalize(proposal.statement))
+      for (const proposal of existing.filter(applies)) known.add(normalize(proposal.statement))
       const added = proposals.flatMap(({ statement, kind, scope, notes }) => {
         const key = normalize(statement)
         if (!key || known.has(key)) return []
@@ -53,6 +57,7 @@ export class KnowledgeProposals {
           id: genId(12), createdAt: Date.now(), statement, kind,
           reviewId: origin.reviewId, designId: origin.designId, sources: origin.sources,
           host: origin.host, hostName: origin.host === 'custom' ? origin.hostName?.trim() || undefined : undefined,
+          pathwayId: origin.pathwayId,
           scope: scope?.trim() || undefined, notes: notes?.trim() || undefined
         }]
       })

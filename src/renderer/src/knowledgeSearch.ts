@@ -43,6 +43,7 @@ export function knowledgeRecords(
 ): KnowledgeRecord[] {
   const records: KnowledgeRecord[] = []
   const designTitles = new Map<string, string>()
+  const pathwayTitles = new Map(campaign.engineering?.pathways.map(({ id, title }) => [id, title]))
   const reviewsByDesign = new Map<string, Review[]>()
   for (const review of reviews) {
     if (review.campaignId !== campaign.id) continue
@@ -59,9 +60,10 @@ export function knowledgeRecords(
   }
 
   for (const entry of entries) {
+    const pathway = entry.pathwayId ? pathwayTitles.get(entry.pathwayId) ?? t('knowledge.pathwayUnavailable') : undefined
     records.push({
       kind: 'entry', sourceId: entry.id, title: entry.statement, date: entry.updatedAt,
-      details: [t(`knowledge.entryKind.${entry.kind}`), knowledgeScope(entry), entry.author].filter(Boolean).join(' · '),
+      details: [t(`knowledge.entryKind.${entry.kind}`), knowledgeScope(entry, pathway), entry.author].filter(Boolean).join(' · '),
       entryKind: entry.kind, status: entry.status,
       text: lines([entry.hostName, entry.scope, entry.notes, entry.refutation, ...entry.sources.map(({ note }) => note)])
     })
