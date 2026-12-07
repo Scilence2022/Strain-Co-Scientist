@@ -118,6 +118,7 @@ export async function importProjectArchive(
   }
   for (const ev of src.events ?? []) store.addEvent({ ...structuredClone(ev), campaignId: newId })
   for (const res of src.results ?? []) store.addResult({ ...structuredClone(res), campaignId: newId })
+  for (const strain of src.strains ?? []) store.upsertStrain({ ...structuredClone(strain), campaignId: newId })
   for (const cal of src.calibration ?? []) store.addCalibration({ ...structuredClone(cal), campaignId: newId })
   if (src.usage && src.usage.calls > 0) {
     for (const [agent, counter] of Object.entries(src.usage.byAgent ?? {})) {

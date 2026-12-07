@@ -20,6 +20,7 @@ import { EvolutionAgent } from './agents/EvolutionAgent'
 import { MetaReviewAgent } from './agents/MetaReviewAgent'
 import { parseGoalPrompt, resultsToText, SYSTEM_PREAMBLE, type GenerationStrategy } from './prompts'
 import { calibrationNote, computeCalibration, resultFingerprint } from './learn/Calibration'
+import { lineageSummaryForPrompts } from '@shared/strainLineage'
 import { parseJsonLoose } from '../llm'
 import { uniqueTargets } from './agents/util'
 import { computeCoverageGrid, underexploredPromptHint } from './CoverageGrid'
@@ -457,9 +458,19 @@ export class Supervisor {
     const designs = this.scopedDesigns(campaign)
     const ids = new Set(designs.map((d) => d.id))
     const results = this.ctx.store.getResults(campaign.id).filter((r) => r.status === 'recorded' && ids.has(r.designId))
-    if (!results.length) return undefined
-    const note = calibrationNote(computeCalibration(campaign.id, 0, Date.now(), designs, results) ?? undefined)
-    return [resultsToText(results.slice(-20), designs), note ? `Calibration: ${note}` : ''].filter(Boolean).join('\n')
+    const strains = typeof this.ctx.store.getStrains === 'function' ? this.ctx.store.getStrains(campaign.id) : []
+    const lineage = lineageSummaryForPrompts(strains, results)
+    if (!results.length && !lineage) return undefined
+    const note = results.length
+      ? calibrationNote(computeCalibration(campaign.id, 0, Date.now(), designs, results) ?? undefined)
+      : ''
+    return [
+      results.length ? resultsToText(results.slice(-20), designs) : '',
+      note ? `Calibration: ${note}` : '',
+      lineage
+    ]
+      .filter(Boolean)
+      .join('\n')
   }
 
   private winRateForOrigin(active: StrainDesign[], origin: StrainDesign['origin']): number {

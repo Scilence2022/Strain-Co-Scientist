@@ -118,10 +118,10 @@
 - [x] 实现多目标帕累托前沿与正交湿实验批次组合推荐（`src/shared/pareto.ts`），并在 `DesignsExplorer.tsx` 提供一键批量列入清单能力。
 - [x] 升级 `ProximityAgent` 为生物实体归一化 + 余弦混合相似度，并在 `RankingAgent.ts` 与 `TournamentConfigEditor.tsx` 中新增可选的三阶段分离上下文多智能体对抗辩论（`debateStyle = 'multi-agent'`）。
 
-### P2.3 真实菌株基因型谱系、批量实验导入与 DoE 自动设计
-- 引入 `StrainInstance` 模型记录真实湿实验的增量基因型树（如 `WT → ΔldhA → ΔldhA ΔpflB → +mvaES`），通过父子菌株差分归因自动分离单基因边际效应与上位性冲突。
-- 支持 CSV/Excel 孔板与发酵过程数据批量导入，自动计算重复样本均值±标准差、比生产速率、碳收率及显著性检验。
-- 面向冲突假设与复合改造自动生成 **DoE（部分析因 / Plackett-Burman / 单因素拆解 / 启动子-RBS 文库）实验矩阵**。
+### P2.3 真实菌株基因型谱系、批量实验导入与 DoE 自动设计（PR-B 已完成）
+- [x] 引入 `StrainInstance` 持久化模型（`Store`、`ProjectArchive`、`Engine`、IPC 及 `Supervisor.empiricalPriors` 经验注入）与 `src/shared/strainLineage.ts`，记录真实湿实验亲本→子代增量基因型树并自动分解单基因边际效应及协同/拮抗上位性交互。
+- [x] 实现 CSV/TSV 批量发酵与孔板测定数据解析器（`src/shared/batchImport.ts`），支持对照配对的 Welch 双尾 t 检验、`mean ± SD`、碳收率与比生产速率自动汇总，并在 `LineageDoePanel.tsx` 提供导入预览。
+- [x] 实现 **DoE 自动试验矩阵生成器**（`src/shared/doe.ts`：单因子拆解验证、Plackett-Burman 正交筛选、启动子 × RBS 组合网格）及防公式注入的 96 孔板布局 CSV 导出。
 
-### P2.4 直通实验台的序列与构建包导出（Design → Build）
-- 基于宿主基因组参考自动定位所有靶点坐标，按宿主差异化规则生成 gRNA（含脱靶评估）、适配长度同源臂、Golden Gate / Gibson 组装引物与验证引物，支持导出 **GenBank (`.gb`)**、**SBOL3**、**FASTA** 及 **引物订购表（CSV/XLSX）**。
+### P2.4 直通实验台的序列与构建包导出（Design → Build）（PR-B 已完成）
+- [x] 实现按底盘宿主差异化的分子构建规划引擎（`src/shared/buildPack.ts`）：基于真实 FASTA 位点扫描 SpCas9 `NGG` sgRNA、按宿主同源臂规范截取真实同源臂并设计验证引物（未提供真实序列时严格标记 `sequenceRequired` 而绝不伪造碱基），在 `DesignsExplorer.tsx` 支持一键导出 **GenBank (`.gb`)**、**SBOL3 (`.sbol.json`)**、**FASTA** 及 **引物订购表 CSV**。

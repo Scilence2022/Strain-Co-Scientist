@@ -10,9 +10,11 @@ import type {
   McpServerConfig,
   LabContext,
   Review,
-  StrainDesign
+  StrainDesign,
+  StrainInstance
 } from '@shared/domain'
 import { DEFAULT_TOURNAMENT_CONFIG, evidenceGradeFor, type TournamentConfig } from '@shared/domain'
+import { formatGenotypeSummary, type SaveStrainInstanceInput } from '@shared/strainLineage'
 import { hostDisplayName } from '@shared/hosts'
 import { effectiveHost, engineeringScope, formatHost, inEngineeringScope, resultScopeLabel,
   type EngineeringDecision, type EngineeringPlan, type PlanningStage } from '@shared/engineering'
@@ -632,6 +634,7 @@ export class Engine {
       replicates: input.replicates,
       observations: input.observations,
       author: input.author?.trim() || 'Scientist',
+      strainId: input.strainId,
       runLabel: input.runLabel,
       strainLabel: input.strainLabel,
       controlStrain: input.controlStrain,
@@ -662,6 +665,102 @@ export class Engine {
     }
     await this.store.flush()
     return result
+  }
+
+  /** Record multiple aggregated wet-lab results from a batch CSV/TSV import. */
+  async importExperimentalBatch(campaignId: string, inputs: RecordResultInput[]): Promise<ExperimentalResult[]> {
+    const campaign = this.store.getCampaign(campaignId)
+    if (!campaign) throw new Error('campaign not found')
+    const saved: ExperimentalResult[] = []
+    const touchedDesigns = new Set<string>()
+    for (const input of inputs) {
+      if (input.campaignId !== campaignId) {
+        throw new Error('Batch result campaignId mismatch')
+      }
+      const design = this.store.getDesign(campaignId, input.designId)
+      if (!design) {
+        throw new Error(`Design not found: ${input.designId}`)
+      }
+      const res: ExperimentalResult = {
+        id: genId(12),
+        campaignId,
+        designId: input.designId,
+        createdAt: Date.now(),
+        outcome: input.outcome,
+        targetId: input.targetId,
+        metric: input.metric,
+        measuredValue: input.measuredValue,
+        baselineValue: input.baselineValue,
+        unit: input.unit,
+        replicates: input.replicates,
+        observations: input.observations,
+        author: input.author?.trim() || 'Batch CSV import',
+        strainId: input.strainId,
+        runLabel: input.runLabel,
+        strainLabel: input.strainLabel,
+        controlStrain: input.controlStrain,
+        assay: input.assay,
+        samplingPoint: input.samplingPoint,
+        conditions: input.conditions,
+        status: 'recorded'
+      }
+      this.ctx.addResult(res)
+      saved.push(res)
+      if (!res.targetId) touchedDesigns.add(res.designId)
+    }
+    for (const designId of touchedDesigns) {
+      this.refreshEvidence(campaignId, designId)
+    }
+    if (touchedDesigns.size > 0) {
+      this.recomputeCalibration(campaignId)
+    }
+    if (saved.length > 0) {
+      this.ctx.log(
+        campaignId,
+        'expert',
+        'success',
+        `Imported ${saved.length} batch experimental result(s) via CSV/TSV parser.`
+      )
+      await this.store.flush()
+    }
+    return saved
+  }
+
+  /** Create or update a constructed strain lineage node for genotype/epistasis tracking. */
+  async saveStrainInstance(input: SaveStrainInstanceInput): Promise<StrainInstance> {
+    const campaign = this.store.getCampaign(input.campaignId)
+    if (!campaign) throw new Error('campaign not found')
+    if (input.designId && !this.store.getDesign(input.campaignId, input.designId)) {
+      throw new Error('Linked design not found')
+    }
+    if (input.parentStrainId && input.parentStrainId === input.id) {
+      throw new Error('Strain cannot be its own parent')
+    }
+    const existing = input.id
+      ? this.store.getStrains(input.campaignId).find((s) => s.id === input.id)
+      : undefined
+    const strain: StrainInstance = {
+      id: existing?.id ?? input.id ?? genId(12),
+      campaignId: input.campaignId,
+      label: input.label.trim(),
+      parentStrainId: input.parentStrainId || undefined,
+      designId: input.designId || undefined,
+      appliedEdits: input.appliedEdits,
+      genotypeSummary: input.genotypeSummary?.trim() || formatGenotypeSummary(input.appliedEdits),
+      notes: input.notes?.trim() || undefined,
+      createdAt: existing?.createdAt ?? Date.now()
+    }
+    this.ctx.upsertStrain(strain)
+    await this.store.flush()
+    return strain
+  }
+
+  /** Remove a strain lineage node. */
+  async removeStrainInstance(campaignId: string, strainId: string): Promise<void> {
+    const campaign = this.store.getCampaign(campaignId)
+    if (!campaign) throw new Error('campaign not found')
+    this.ctx.removeStrain(campaignId, strainId)
+    await this.store.flush()
   }
 
   /** Mark a result disputed (drops it from the authoritative grade) or restore it. */

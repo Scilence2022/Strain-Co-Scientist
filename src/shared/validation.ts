@@ -169,12 +169,30 @@ export const campaignInputSchema = z.object({
     .refine((budget) => budget.initialGeneration <= budget.targetDesigns, 'Initial generation cannot exceed target designs')
 })
 
+const interventionSchema = z.object({
+  type: z.enum(Object.keys(INTERVENTION_LABELS) as [string, ...string[]]),
+  targets: strings,
+  details: text
+})
+
+const strainInstanceInputSchema = z.object({
+  campaignId: id,
+  id: id.optional(),
+  label: required,
+  parentStrainId: id.optional(),
+  designId: id.optional(),
+  appliedEdits: z.array(interventionSchema).max(200),
+  genotypeSummary: text.optional(),
+  notes: text.optional()
+})
+
 const result = z.object({
   campaignId: id, designId: id, targetId: id.optional(),
   outcome: z.enum(Object.keys(RESULT_OUTCOME_LABELS) as [string, ...string[]]),
   metric: z.enum(['titer', 'rate', 'yield', 'tolerance', 'other']).optional(),
   measuredValue: finite.optional(), baselineValue: finite.optional(),
   unit: text.optional(), replicates: integer(1, 1_000_000).optional(), observations: required, author: text.optional(),
+  strainId: id.optional(),
   runLabel: text.optional(), strainLabel: text.optional(), conditions: text.optional(),
   controlStrain: text.optional(), assay: text.optional(), samplingPoint: text.optional()
 })
@@ -229,6 +247,10 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   submitExpertDesign: z.tuple([z.object({ campaignId: id, title: required, summary: required, chassis: text, mechanism: text, predictedEffect: text, metabolicTargets: metabolicTargets.optional(),
     interventions: z.array(z.object({ type: z.enum(Object.keys(INTERVENTION_LABELS) as [string, ...string[]]), targets: strings, details: text })).max(1000) })]),
   submitExpertReview: z.tuple([z.object({ campaignId: id, designId: id, verdict: z.enum(['pass', 'revise', 'reject']), narrative: required, scores, author: text })]),
-  recordExperimentalResult: z.tuple([result]), disputeResult: z.tuple([id, id, z.boolean()]),
+  recordExperimentalResult: z.tuple([result]),
+  importExperimentalBatch: z.tuple([id, z.array(result).max(500)]),
+  disputeResult: z.tuple([id, id, z.boolean()]),
+  saveStrainInstance: z.tuple([strainInstanceInputSchema]),
+  removeStrainInstance: z.tuple([id, id]),
   exportFile: z.tuple([z.object({ defaultName: required, contents: z.string().max(50_000_000), filters: z.array(z.object({ name: required, extensions: z.array(required).min(1) })).optional() })])
 }

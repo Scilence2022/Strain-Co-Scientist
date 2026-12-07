@@ -6,17 +6,20 @@ export function ExportButton({
   contents,
   label,
   csv = false,
+  filters,
   disabled = false
 }: {
   name: string
   contents: () => string
   label: string
   csv?: boolean
+  filters?: { name: string; extensions: string[] }[]
   disabled?: boolean
 }): JSX.Element {
   const { t } = useI18n()
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const resolvedFilters = filters ?? [{ name: csv ? 'CSV' : 'Markdown', extensions: [csv ? 'csv' : 'md'] }]
   const exportFile = async () => {
     setBusy(true)
     setMessage('')
@@ -24,7 +27,7 @@ export function ExportButton({
       const result = await window.api.exportFile({
         defaultName: name,
         contents: contents(),
-        filters: [{ name: csv ? 'CSV' : 'Markdown', extensions: [csv ? 'csv' : 'md'] }]
+        filters: resolvedFilters
       })
       if (result.ok) setMessage(t('export.exported'))
       else if (!result.cancelled) setMessage(result.message || t('common.exportFailed'))
