@@ -5,6 +5,7 @@ import type {
   AgentRole,
   AppSettings,
   CalibrationProfile,
+  Citation,
   ExperimentalResult,
   Match,
   MetaReview,
@@ -18,8 +19,15 @@ import type { Store } from '../memory/Store'
 import type { LLMClient } from '../llm'
 import type { DeepResearchClient } from '../mcp/DeepResearchClient'
 import type { CodexomicsClient } from '../mcp/CodexomicsClient'
+import type { McpManager } from '../mcp/McpManager'
 import type { KnowledgeContext, KnowledgeRetrieval } from '../knowledge/KnowledgeRetrieval'
 import type { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
+
+export type CitationVerifierFn = (
+  campaignId: string,
+  design: StrainDesign,
+  signal?: AbortSignal
+) => Promise<{ citations: Citation[]; updated: boolean; summary?: string }>
 
 /**
  * Shared services and persistence/emit helpers handed to every agent. Centralises
@@ -37,7 +45,11 @@ export class EngineContext {
     /** Project knowledge retrieval; absent in tests that do not exercise it. */
     public readonly knowledge?: KnowledgeRetrieval,
     /** Proposals for knowledge entries, recorded by calibration reviews. */
-    public readonly proposals?: KnowledgeProposals
+    public readonly proposals?: KnowledgeProposals,
+    /** Extensible MCP manager (generic registry tools); optional in isolated unit tests. */
+    public readonly mcp?: McpManager,
+    /** Automated citation verifier for Reflection reviews; optional in offline tests. */
+    public readonly verifyCitations?: CitationVerifierFn
   ) {}
 
   /** Give each campaign its own cancellation and token-usage accounting scope while sharing services. */
@@ -54,7 +66,19 @@ export class EngineContext {
       },
       ping: (model) => this.llm.ping(model)
     }
-    return new EngineContext(this.store, llm, this.deepResearch, this.codexomics, this.settings, this.emitter, signal, this.knowledge, this.proposals)
+    return new EngineContext(
+      this.store,
+      llm,
+      this.deepResearch,
+      this.codexomics,
+      this.settings,
+      this.emitter,
+      signal,
+      this.knowledge,
+      this.proposals,
+      this.mcp,
+      this.verifyCitations
+    )
   }
 
   recordUsage(

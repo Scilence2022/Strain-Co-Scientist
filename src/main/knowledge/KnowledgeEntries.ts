@@ -1,14 +1,17 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { KnowledgeEntry, KnowledgeEntryInput } from '@shared/knowledge'
+import { effectiveHost } from '@shared/engineering'
+import { knowledgeAppliesTo, type KnowledgeEntry, type KnowledgeEntryInput } from '@shared/knowledge'
+import type { HostContext } from '@shared/domain'
 import type { Store } from '../memory/Store'
 import { genId } from '../util/id'
 
 /**
- * The scientist-maintained knowledge entries of each project, stored beside the
- * campaign so they are removed with it. Entries cite project records by id; a
- * cited record may later disappear, which the interface reports rather than
- * treating as an error.
+ * Three-tier scientist-maintained knowledge entries:
+ * - `project`: stored beside the campaign (`campaigns/<id>/knowledge/entries.json`)
+ *   and removed with the project.
+ * - `chassis` & `lab`: stored in `<root>/shared-knowledge/entries.json` so
+ *   validated host-specific and lab-wide priors compound across projects.
  */
 export class KnowledgeEntries {
   constructor(private readonly store: Store) {}
@@ -17,43 +20,165 @@ export class KnowledgeEntries {
     return this.store.withKnowledgeDirectory(projectId, (directory) => readJson<KnowledgeEntry>(directory, 'entries.json'))
   }
 
-  /** Create an entry, or replace the one with `entryId` keeping its creation time. */
-  save(projectId: string, input: KnowledgeEntryInput, entryId?: string): Promise<KnowledgeEntry[]> {
-    const entry: KnowledgeEntry = {
-      id: entryId ?? genId(12),
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      author: input.author?.trim() || 'Scientist',
-      statement: input.statement,
-      kind: input.kind,
-      status: input.status,
-      host: input.host,
-      hostName: input.host === 'custom' ? input.hostName?.trim() || undefined : undefined,
-      pathwayId: input.pathwayId,
-      scope: input.scope?.trim() || undefined,
-      sources: input.sources.map(({ kind, id, note }) => ({ kind, id, note: note?.trim() || undefined })),
-      notes: input.notes?.trim() || undefined,
-      refutation: input.refutation?.trim() || undefined
-    }
-    return this.store.withKnowledgeDirectory(projectId, async (directory, write) => {
-      const entries = await readJson<KnowledgeEntry>(directory, 'entries.json')
-      const index = entries.findIndex(({ id }) => id === entryId)
+  /** Cross-project chassis and lab knowledge entries. */
+  listShared(): Promise<KnowledgeEntry[]> {
+    return this.store.withSharedKnowledgeDirectory((directory) => readJson<KnowledgeEntry>(directory, 'entries.json'))
+  }
+
+  /**
+   * Active entries applicable to the given project/host/pathway across all
+   * three tiers (`project` first, then matching `chassis`, then `lab`).
+   */
+  async listEffective(
+    projectId: string,
+    host: HostContext | undefined,
+    pathwayId?: string
+  ): Promise<KnowledgeEntry[]> {
+    const [projectEntries, sharedEntries] = await Promise.all([
+      this.list(projectId),
+      this.listShared().catch(() => [] as KnowledgeEntry[])
+    ])
+    const projectActive = projectEntries
+      .filter((entry) => entry.status === 'active' && knowledgeAppliesTo(entry, host, pathwayId))
+      .map((entry) => ({ ...entry, tier: 'project' as const }))
+    const sharedActive = sharedEntries
+      .filter((entry) => {
+        if (entry.status !== 'active') return false
+        const tier = entry.tier === 'lab' ? 'lab' : 'chassis'
+        if (tier === 'lab') return true
+        return knowledgeAppliesTo({ host: entry.host, hostName: entry.hostName }, host, undefined)
+      })
+      .map((entry) => ({ ...entry, tier: entry.tier === 'lab' ? ('lab' as const) : ('chassis' as const) }))
+    return [...projectActive, ...sharedActive]
+  }
+
+  /** Create a project entry, or replace the one with `entryId` keeping its creation time. */
+  async save(projectId: string, input: KnowledgeEntryInput, entryId?: string): Promise<KnowledgeEntry[]> {
+    const entry = buildEntry(input, 'project', entryId)
+    const entries = await this.store.withKnowledgeDirectory(projectId, async (directory, write) => {
+      const current = await readJson<KnowledgeEntry>(directory, 'entries.json')
+      const index = current.findIndex(({ id }) => id === entryId)
       if (entryId && index < 0) throw new Error('Knowledge entry not found')
-      const next = { ...entry, createdAt: entries[index]?.createdAt ?? entry.createdAt }
-      if (index >= 0) entries[index] = next
-      else entries.unshift(next)
-      await write('entries.json', entries)
-      return entries
+      const next = { ...entry, createdAt: current[index]?.createdAt ?? entry.createdAt }
+      if (index >= 0) current[index] = next
+      else current.unshift(next)
+      await write('entries.json', current)
+      return current
     })
+    this.store.syncKnowledgeIndex('project', projectId, entries)
+    return entries
   }
 
   async remove(projectId: string, entryId: string): Promise<KnowledgeEntry[]> {
-    return this.store.withKnowledgeDirectory(projectId, async (directory, write) => {
-      const entries = await readJson<KnowledgeEntry>(directory, 'entries.json')
-      const remaining = entries.filter(({ id }) => id !== entryId)
-      if (remaining.length !== entries.length) await write('entries.json', remaining)
-      return remaining
+    const remaining = await this.store.withKnowledgeDirectory(projectId, async (directory, write) => {
+      const current = await readJson<KnowledgeEntry>(directory, 'entries.json')
+      const next = current.filter(({ id }) => id !== entryId)
+      if (next.length !== current.length) await write('entries.json', next)
+      return next
     })
+    this.store.syncKnowledgeIndex('project', projectId, remaining)
+    return remaining
+  }
+
+  /** Create or update a shared (`chassis` or `lab`) knowledge entry. */
+  async saveShared(input: KnowledgeEntryInput, entryId?: string, originProjectTitle?: string): Promise<KnowledgeEntry[]> {
+    const tier: 'chassis' | 'lab' = input.tier === 'lab' ? 'lab' : 'chassis'
+    const normalizedInput: KnowledgeEntryInput = tier === 'lab'
+      ? { ...input, tier: 'lab', host: undefined, hostName: undefined, pathwayId: undefined }
+      : { ...input, tier: 'chassis', pathwayId: undefined }
+    const entry = buildEntry(normalizedInput, tier, entryId, originProjectTitle)
+    const entries = await this.store.withSharedKnowledgeDirectory(async (directory, write) => {
+      const current = await readJson<KnowledgeEntry>(directory, 'entries.json')
+      const index = current.findIndex(({ id }) => id === entryId)
+      if (entryId && index < 0) throw new Error('Shared knowledge entry not found')
+      const next: KnowledgeEntry = {
+        ...entry,
+        createdAt: current[index]?.createdAt ?? entry.createdAt,
+        originProjectTitle: originProjectTitle ?? current[index]?.originProjectTitle
+      }
+      if (index >= 0) current[index] = next
+      else current.unshift(next)
+      await write('entries.json', current)
+      return current
+    })
+    this.store.syncKnowledgeIndex('shared', '__shared__', entries)
+    return entries
+  }
+
+  async removeShared(entryId: string): Promise<KnowledgeEntry[]> {
+    const remaining = await this.store.withSharedKnowledgeDirectory(async (directory, write) => {
+      const current = await readJson<KnowledgeEntry>(directory, 'entries.json')
+      const next = current.filter(({ id }) => id !== entryId)
+      if (next.length !== current.length) await write('entries.json', next)
+      return next
+    })
+    this.store.syncKnowledgeIndex('shared', '__shared__', remaining)
+    return remaining
+  }
+
+  /**
+   * Promote a validated project entry into the cross-project `chassis` or `lab`
+   * knowledge base so future campaigns automatically inherit it.
+   */
+  async promoteToShared(
+    projectId: string,
+    entryId: string,
+    targetTier: 'chassis' | 'lab'
+  ): Promise<KnowledgeEntry[]> {
+    const projectEntries = await this.list(projectId)
+    const source = projectEntries.find(({ id }) => id === entryId)
+    if (!source) throw new Error('Knowledge entry not found')
+    const campaign = this.store.getCampaign(projectId)
+    const campaignHost = campaign ? effectiveHost(campaign) : undefined
+    let host = source.host
+    let hostName = source.hostName
+    if (targetTier === 'chassis' && !host && campaignHost && campaignHost.preset !== 'agnostic') {
+      host = campaignHost.preset
+      hostName = campaignHost.preset === 'custom' ? campaignHost.customName : undefined
+    }
+    if (targetTier === 'chassis' && !host) {
+      throw new Error('Select a host on the entry or project before promoting to chassis knowledge')
+    }
+    const input: KnowledgeEntryInput = {
+      statement: source.statement,
+      kind: source.kind,
+      status: source.status,
+      tier: targetTier,
+      host: targetTier === 'chassis' ? host : undefined,
+      hostName: targetTier === 'chassis' && host === 'custom' ? hostName : undefined,
+      scope: source.scope,
+      sources: [],
+      notes: source.notes,
+      refutation: source.refutation,
+      author: source.author
+    }
+    return this.saveShared(input, undefined, campaign?.title)
+  }
+}
+
+function buildEntry(
+  input: KnowledgeEntryInput,
+  tier: 'project' | 'chassis' | 'lab',
+  entryId?: string,
+  originProjectTitle?: string
+): KnowledgeEntry {
+  return {
+    id: entryId ?? genId(12),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    author: input.author?.trim() || 'Scientist',
+    statement: input.statement,
+    kind: input.kind,
+    status: input.status,
+    ...(tier !== 'project' ? { tier } : {}),
+    ...(originProjectTitle ? { originProjectTitle } : {}),
+    host: input.host,
+    hostName: input.host === 'custom' ? input.hostName?.trim() || undefined : undefined,
+    pathwayId: tier === 'project' ? input.pathwayId : undefined,
+    scope: input.scope?.trim() || undefined,
+    sources: input.sources.map(({ kind, id, note }) => ({ kind, id, note: note?.trim() || undefined })),
+    notes: input.notes?.trim() || undefined,
+    refutation: input.refutation?.trim() || undefined
   }
 }
 

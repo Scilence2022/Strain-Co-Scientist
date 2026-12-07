@@ -16,6 +16,15 @@ export const knowledgeEntryStatuses = ['active', 'refuted', 'retired'] as const
 export type KnowledgeEntryStatus = (typeof knowledgeEntryStatuses)[number]
 
 /**
+ * Three-tier knowledge scoping:
+ * - `project`: scoped to the current campaign (and optionally a project pathway).
+ * - `chassis`: shared across projects targeting the same microbial host.
+ * - `lab`: lab-wide operational/tooling knowledge applicable across hosts and projects.
+ */
+export const knowledgeEntryTiers = ['project', 'chassis', 'lab'] as const
+export type KnowledgeEntryTier = (typeof knowledgeEntryTiers)[number]
+
+/**
  * The hosts an entry can be scoped to. A claim established in E. coli must not
  * steer a yeast design, so retrieval skips entries whose host differs from the
  * project's; an entry without a host is treated as host-independent.
@@ -39,6 +48,8 @@ export const knowledgeEntryInputSchema = z.object({
   statement: text(2000).trim().min(1),
   kind: z.enum(knowledgeEntryKinds),
   status: z.enum(knowledgeEntryStatuses),
+  /** Storage & sharing tier; defaults to `project` when omitted. */
+  tier: z.enum(knowledgeEntryTiers).optional(),
   /** Host the claim was established in; absent means any host. */
   host: z.enum(knowledgeEntryHosts).optional(),
   /** Name of the custom host, required when host is custom. */
@@ -68,6 +79,10 @@ export type KnowledgeEntry = {
   statement: string
   kind: KnowledgeEntryKind
   status: KnowledgeEntryStatus
+  /** Sharing tier: project (default), cross-project chassis, or lab-global. */
+  tier?: KnowledgeEntryTier
+  /** Title of the source project when an entry was promoted into shared knowledge. */
+  originProjectTitle?: string
   host?: KnowledgeEntryHost
   hostName?: string
   pathwayId?: string

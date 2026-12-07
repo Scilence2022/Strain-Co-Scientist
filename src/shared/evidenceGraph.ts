@@ -1,5 +1,7 @@
 import { DataFactory, Store } from 'n3'
 import type { Citation, ExperimentalResult, StrainDesign } from './domain'
+import { RESULT_OUTCOME_LABELS } from './domain'
+import { canonicalBioTerm } from './bioSynonyms'
 
 const { namedNode, literal } = DataFactory
 const ns = 'urn:strain-co-scientist:'
@@ -43,6 +45,7 @@ export function buildEvidenceGraph(campaignId: string, designs: StrainDesign[], 
   const byDesign = new Map<string, StrainDesign>()
   const byResult = new Map<string, ExperimentalResult>()
   const sourcesByDesign = new Map<string, Map<string, Citation>>()
+  const displayNamesByCanonical = new Map<string, Map<string, string>>()
 
   for (const design of designs) {
     if (design.campaignId !== campaignId) continue
@@ -64,10 +67,15 @@ export function buildEvidenceGraph(campaignId: string, designs: StrainDesign[], 
     for (const target of targets)
       store.addQuad(node, hasTarget, targetNode(design.id, target.id))
     const names = [...targets.map(t => t.name), ...(design.interventions ?? []).flatMap(i => i.targets)]
+    const displayMap = new Map<string, string>()
     for (const name of names) {
       const label = name.trim().replace(/\s+/g, ' ')
-      if (label) store.addQuad(node, mentions, literal(label))
+      const key = canonicalBioTerm(label)
+      if (!label || !key) continue
+      if (!displayMap.has(key)) displayMap.set(key, label)
+      store.addQuad(node, mentions, literal(key))
     }
+    displayNamesByCanonical.set(node.value, displayMap)
   }
   for (const result of results) {
     const owner = designNode(result.designId)
@@ -100,9 +108,13 @@ export function buildEvidenceGraph(campaignId: string, designs: StrainDesign[], 
       for (const node of store.getSubjects(cites, namedNode(url), null))
         match(node.value)?.sharedSources.push(citation)
     }
-    for (const label of store.getObjects(focus, mentions, null)) {
-      for (const node of store.getSubjects(mentions, label, null))
-        match(node.value)?.matchingNames.push(label.value)
+    const focusLabels = displayNamesByCanonical.get(focus.value)
+    for (const keyNode of store.getObjects(focus, mentions, null)) {
+      const display = focusLabels?.get(keyNode.value) ?? keyNode.value
+      for (const node of store.getSubjects(mentions, keyNode, null)) {
+        const entry = match(node.value)
+        if (entry && !entry.matchingNames.includes(display)) entry.matchingNames.push(display)
+      }
     }
     for (const [key, entry] of matches) {
       const node = namedNode(key)
@@ -114,4 +126,41 @@ export function buildEvidenceGraph(campaignId: string, designs: StrainDesign[], 
     return [...matches.values()].sort((a, b) => a.design.title.localeCompare(b.design.title) || a.design.id.localeCompare(b.design.id))
   }
   return { relatedTo }
+}
+
+/**
+ * Summarise measured evidence from designs linked via lineage, shared sources,
+ * or normalized target entities so Reflection and Evolution agents see
+ * supporting or conflicting neighbor experiments within the campaign.
+ */
+export function evidenceSummaryForDesign(
+  campaignId: string,
+  designId: string,
+  designs: StrainDesign[],
+  results: ExperimentalResult[],
+  limit = 5
+): string | undefined {
+  const related = buildEvidenceGraph(campaignId, designs, results)
+    .relatedTo(designId)
+    .map((entry) => ({
+      ...entry,
+      recorded: entry.results.filter((r) => r.status === 'recorded')
+    }))
+    .filter((entry) => entry.recorded.length > 0)
+    .slice(0, limit)
+  if (!related.length) return undefined
+
+  const lines = related.map((entry) => {
+    const relations = [
+      ...entry.lineage,
+      ...(entry.matchingNames.length ? [`shared targets: ${entry.matchingNames.join(', ')}`] : []),
+      ...(entry.sharedSources.length ? [`${entry.sharedSources.length} shared citation(s)`] : [])
+    ].join('; ')
+    const outcomes = entry.recorded
+      .slice(-2)
+      .map((r) => `${RESULT_OUTCOME_LABELS[r.outcome]}: ${r.observations.slice(0, 140)}`)
+      .join(' | ')
+    return `- "${entry.design.title}" (${relations}): ${outcomes}`
+  })
+  return lines.join('\n')
 }

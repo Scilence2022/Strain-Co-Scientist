@@ -1,7 +1,9 @@
 import type { Campaign, EvolutionStrategy, StrainDesign } from '@shared/domain'
+import { evidenceSummaryForDesign } from '@shared/evidenceGraph'
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
 import { evolutionPrompt, knowledgeQueries, SYSTEM_PREAMBLE } from '../prompts'
+import { gatherToolEvidence } from '../ToolLoop'
 import { coerceDesign, groundingMeta } from './util'
 
 /**
@@ -37,8 +39,21 @@ export class EvolutionAgent {
       this.ctx.store.getResultsForDesign(campaign.id, p.id)
     )
     // What the project has recorded about the parents' targets.
+    const parentTargets = parents.flatMap((parent) => parent.interventions.flatMap(({ targets }) => targets))
     const knowledge = await this.ctx.knowledgeContext(campaign.id, knowledgeQueries(campaign,
-      parents.flatMap((parent) => parent.interventions.flatMap(({ targets }) => targets)), parents.map((parent) => parent.title)))
+      parentTargets, parents.map((parent) => parent.title)))
+    const relatedEvidence = typeof this.ctx.store?.getDesigns === 'function' && typeof this.ctx.store?.getResults === 'function'
+      ? parents
+          .map((parent) => evidenceSummaryForDesign(campaign.id, parent.id, this.ctx.store.getDesigns(campaign.id), this.ctx.store.getResults(campaign.id), 3))
+          .filter((text): text is string => !!text)
+          .join('\n') || undefined
+      : undefined
+    const toolEvidence = await gatherToolEvidence(
+      this.ctx,
+      campaign.id,
+      'evolution',
+      `Evolve parent design(s) [${parents.map((p) => p.title).join(', ')}] via ${strategy} targeting [${parentTargets.join(', ')}] for ${campaign.productTarget}.`
+    )
     const res = await this.ctx.llm.complete({
       agent: 'evolution',
       system: SYSTEM_PREAMBLE,
@@ -47,7 +62,9 @@ export class EvolutionAgent {
         metaFeedback,
         empiricalPriors,
         parentResults,
-        knowledge: knowledge?.text
+        knowledge: knowledge?.text,
+        relatedEvidence,
+        toolEvidence
       }),
       effort: 'medium',
       think: true,

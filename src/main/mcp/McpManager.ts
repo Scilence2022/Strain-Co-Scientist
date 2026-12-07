@@ -1,32 +1,61 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import type { McpServerConfig } from '@shared/domain'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import type { AgentRole, McpRegistryServerConfig, McpServerConfig } from '@shared/domain'
+
+export interface DiscoveredMcpTool {
+  name: string
+  description?: string
+  inputSchema?: Record<string, unknown>
+}
+
+export interface AgentMcpTool extends DiscoveredMcpTool {
+  serverId: string
+  serverName: string
+}
+
+const DEFAULT_ALLOWED_AGENTS: readonly AgentRole[] = ['generation', 'reflection', 'evolution']
+
+type AnyMcpConfig =
+  | (McpServerConfig & { transport?: 'streamable-http' })
+  | McpRegistryServerConfig
+
+function isStdio(config: AnyMcpConfig): config is McpRegistryServerConfig & { transport: 'stdio' } {
+  return config.transport === 'stdio'
+}
+
+function configSignature(config: AnyMcpConfig): string {
+  if (isStdio(config)) {
+    return JSON.stringify([config.enabled, 'stdio', config.command ?? '', config.args ?? [], config.env ?? {}])
+  }
+  return JSON.stringify([config.enabled, 'streamable-http', config.url ?? '', config.accessToken ?? ''])
+}
 
 /**
- * A thin, resilient wrapper around one MCP server (streamable-http transport).
- * Connections are lazy and self-healing: a failed call drops the client so the
- * next call reconnects. All errors are surfaced to callers as thrown errors so
- * the agent layer can degrade gracefully.
+ * A thin, resilient wrapper around one MCP server supporting both
+ * `streamable-http` and local `stdio` transports. Connections are lazy and
+ * self-healing: a failed call drops the client so the next call reconnects.
  */
 export class McpConnection {
   private client: Client | null = null
   private connecting: Promise<Client> | null = null
-  private toolNames: string[] = []
+  private toolCatalog: DiscoveredMcpTool[] = []
   private revision = 0
 
   constructor(
     public readonly label: string,
-    private config: McpServerConfig
+    private config: AnyMcpConfig
   ) {}
 
-  updateConfig(config: McpServerConfig): void {
-    const changed = config.url !== this.config.url || config.accessToken !== this.config.accessToken || config.enabled !== this.config.enabled
+  updateConfig(config: AnyMcpConfig): void {
+    const changed = configSignature(config) !== configSignature(this.config)
     this.config = config
     if (changed) this.reset()
   }
 
   get enabled(): boolean {
-    return this.config.enabled && !!this.config.url
+    if (!this.config.enabled) return false
+    return isStdio(this.config) ? !!this.config.command?.trim() : !!this.config.url?.trim()
   }
 
   private reset(): Promise<void> {
@@ -34,7 +63,7 @@ export class McpConnection {
     const closing = this.client?.close().catch(() => {}) ?? Promise.resolve()
     this.client = null
     this.connecting = null
-    this.toolNames = []
+    this.toolCatalog = []
     return closing
   }
 
@@ -60,24 +89,39 @@ export class McpConnection {
   }
 
   private async openClient(revision: number): Promise<Client> {
-    const headers: Record<string, string> = {}
-    if (this.config.accessToken) {
-      headers['Authorization'] = `Bearer ${this.config.accessToken}`
-    }
-    const transport = new StreamableHTTPClientTransport(new URL(this.config.url), {
-      requestInit: { headers },
-      fetch: (url, init) => fetch(url, {
-        ...init,
-        signal: init?.signal
-          ? AbortSignal.any([init.signal, AbortSignal.timeout(30_000)])
-          : AbortSignal.timeout(30_000)
-      })
-    })
+    const transport = isStdio(this.config)
+      ? new StdioClientTransport({
+          command: this.config.command!.trim(),
+          args: this.config.args ?? [],
+          ...(this.config.env ? { env: { ...safeProcessEnv(), ...this.config.env } } : {})
+        })
+      : (() => {
+          const headers: Record<string, string> = {}
+          if (this.config.accessToken) {
+            headers['Authorization'] = `Bearer ${this.config.accessToken}`
+          }
+          return new StreamableHTTPClientTransport(new URL(this.config.url!), {
+            requestInit: { headers },
+            fetch: (url, init) => fetch(url, {
+              ...init,
+              signal: init?.signal
+                ? AbortSignal.any([init.signal, AbortSignal.timeout(30_000)])
+                : AbortSignal.timeout(30_000)
+            })
+          })
+        })()
+
     const client = new Client({ name: 'strain-co-scientist', version: '0.1.0' })
     try {
       await client.connect(transport)
       const tools = await client.listTools()
-      if (revision === this.revision) this.toolNames = tools.tools.map((t) => t.name)
+      if (revision === this.revision) {
+        this.toolCatalog = tools.tools.map((t) => ({
+          name: t.name,
+          description: t.description ?? undefined,
+          inputSchema: (t as { inputSchema?: Record<string, unknown> }).inputSchema
+        }))
+      }
       return client
     } catch (err) {
       await client.close().catch(() => {})
@@ -93,10 +137,15 @@ export class McpConnection {
     try {
       const client = await this.getClient()
       const res = await client.listTools()
-      this.toolNames = res.tools.map((t) => t.name)
+      this.toolCatalog = res.tools.map((t) => ({
+        name: t.name,
+        description: t.description ?? undefined,
+        inputSchema: (t as { inputSchema?: Record<string, unknown> }).inputSchema
+      }))
+      const endpoint = isStdio(this.config) ? this.config.command : this.config.url
       return {
         ok: true,
-        message: `Connected to ${this.config.url}`,
+        message: `Connected to ${endpoint}`,
         toolCount: res.tools.length,
         tools: res.tools.map((t) => ({ name: t.name, description: t.description ?? undefined }))
       }
@@ -107,13 +156,19 @@ export class McpConnection {
   }
 
   hasTool(name: string): boolean {
-    return this.toolNames.includes(name)
+    return this.toolCatalog.some((t) => t.name === name)
   }
 
   async availableTools(): Promise<string[]> {
     if (!this.enabled) return []
     await this.getClient()
-    return [...this.toolNames]
+    return this.toolCatalog.map((t) => t.name)
+  }
+
+  async discoveredTools(): Promise<DiscoveredMcpTool[]> {
+    if (!this.enabled) return []
+    await this.getClient()
+    return this.toolCatalog.map((t) => ({ ...t }))
   }
 
   async close(): Promise<void> {
@@ -140,6 +195,14 @@ export class McpConnection {
   }
 }
 
+function safeProcessEnv(): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) {
+    if (typeof v === 'string') out[k] = v
+  }
+  return out
+}
+
 function textOf(res: any): string {
   if (!res?.content) return ''
   return res.content
@@ -148,22 +211,135 @@ function textOf(res: any): string {
     .join('\n')
 }
 
-/** Owns both MCP connections and lets the engine reconfigure them live. */
+interface RegistryEntry {
+  config: McpRegistryServerConfig
+  connection: McpConnection
+}
+
+/**
+ * Owns both built-in MCP connections (`deepResearch`, `codexomics`) and the
+ * extensible generic MCP Server Registry (stdio + streamable-http) with
+ * per-agent and per-tool allowlists.
+ */
 export class McpManager {
   readonly deepResearch: McpConnection
   readonly codexomics: McpConnection
+  private registry = new Map<string, RegistryEntry>()
 
-  constructor(deepResearchCfg: McpServerConfig, codexomicsCfg: McpServerConfig) {
+  constructor(
+    deepResearchCfg: McpServerConfig,
+    codexomicsCfg: McpServerConfig,
+    registryServers: McpRegistryServerConfig[] = []
+  ) {
     this.deepResearch = new McpConnection('Deep Research', deepResearchCfg)
     this.codexomics = new McpConnection('CodeXomics', codexomicsCfg)
+    this.reconcileRegistry(registryServers)
   }
 
-  update(deepResearchCfg: McpServerConfig, codexomicsCfg: McpServerConfig): void {
+  update(
+    deepResearchCfg: McpServerConfig,
+    codexomicsCfg: McpServerConfig,
+    registryServers: McpRegistryServerConfig[] = []
+  ): void {
     this.deepResearch.updateConfig(deepResearchCfg)
     this.codexomics.updateConfig(codexomicsCfg)
+    this.reconcileRegistry(registryServers)
+  }
+
+  private reconcileRegistry(servers: McpRegistryServerConfig[]): void {
+    const keep = new Set<string>()
+    for (const server of servers) {
+      keep.add(server.id)
+      const existing = this.registry.get(server.id)
+      if (existing) {
+        existing.config = server
+        existing.connection.updateConfig(server)
+      } else {
+        this.registry.set(server.id, {
+          config: server,
+          connection: new McpConnection(server.name, server)
+        })
+      }
+    }
+    for (const [id, entry] of this.registry) {
+      if (!keep.has(id)) {
+        void entry.connection.close()
+        this.registry.delete(id)
+      }
+    }
+  }
+
+  listRegistryServers(): McpRegistryServerConfig[] {
+    return [...this.registry.values()].map(({ config }) => structuredClone(config))
+  }
+
+  private isAgentAllowed(config: McpRegistryServerConfig, role: AgentRole): boolean {
+    const allowed = config.allowedAgents?.length ? config.allowedAgents : DEFAULT_ALLOWED_AGENTS
+    return allowed.includes(role)
+  }
+
+  private isToolAllowed(config: McpRegistryServerConfig, toolName: string): boolean {
+    if (!config.allowedTools?.length) return true
+    return config.allowedTools.includes(toolName)
+  }
+
+  /** Discover all registry tools permitted for `role`. Never throws on a single offline server. */
+  async toolsForAgent(role: AgentRole): Promise<AgentMcpTool[]> {
+    const entries = [...this.registry.values()].filter(
+      ({ config, connection }) => connection.enabled && this.isAgentAllowed(config, role)
+    )
+    if (!entries.length) return []
+    const batches = await Promise.all(entries.map(async ({ config, connection }) => {
+      try {
+        const tools = await connection.discoveredTools()
+        return tools
+          .filter((tool) => this.isToolAllowed(config, tool.name))
+          .map((tool): AgentMcpTool => ({
+            ...tool,
+            serverId: config.id,
+            serverName: config.name
+          }))
+      } catch {
+        return []
+      }
+    }))
+    return batches.flat()
+  }
+
+  /** Invoke a registry tool on behalf of `role`, strictly enforcing agent & tool allowlists. */
+  async callAgentTool(
+    role: AgentRole,
+    serverId: string,
+    toolName: string,
+    args: Record<string, unknown>
+  ): Promise<string> {
+    const entry = this.registry.get(serverId)
+    if (!entry || !entry.connection.enabled) {
+      throw new Error(`MCP server "${serverId}" is not available`)
+    }
+    if (!this.isAgentAllowed(entry.config, role)) {
+      throw new Error(`Agent "${role}" is not permitted to use MCP server "${entry.config.name}"`)
+    }
+    if (!this.isToolAllowed(entry.config, toolName)) {
+      throw new Error(`Tool "${toolName}" is not allowlisted on MCP server "${entry.config.name}"`)
+    }
+    return entry.connection.callText(toolName, args)
+  }
+
+  async testRegistryServer(config: McpRegistryServerConfig) {
+    const connection = new McpConnection(config.name, config)
+    try {
+      return { serverId: config.id, ...(await connection.test()) }
+    } finally {
+      await connection.close()
+    }
   }
 
   async close(): Promise<void> {
-    await Promise.all([this.deepResearch.close(), this.codexomics.close()])
+    await Promise.all([
+      this.deepResearch.close(),
+      this.codexomics.close(),
+      ...[...this.registry.values()].map(({ connection }) => connection.close())
+    ])
   }
 }

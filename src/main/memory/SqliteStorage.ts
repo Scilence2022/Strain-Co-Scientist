@@ -1,0 +1,312 @@
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import type { CampaignSnapshot } from '@shared/domain'
+import type { GlobalSearchHit } from '@shared/ipc'
+import type { KnowledgeEntry, KnowledgeEntryTier } from '@shared/knowledge'
+
+interface SqliteStatement {
+  run(...params: unknown[]): unknown
+  all(...params: unknown[]): Record<string, unknown>[]
+  get(...params: unknown[]): Record<string, unknown> | undefined
+}
+
+interface SqliteDatabase {
+  exec(sql: string): void
+  prepare(sql: string): SqliteStatement
+  close(): void
+}
+
+type DatabaseSyncCtor = new (location: string) => SqliteDatabase
+
+function loadDatabaseSync(): DatabaseSyncCtor | null {
+  try {
+    const req = typeof require === 'function' ? require : createRequire(import.meta.url)
+    const modName = ['node', 'sqlite'].join(':')
+    const mod = req(modName) as { DatabaseSync?: DatabaseSyncCtor }
+    return typeof mod?.DatabaseSync === 'function' ? mod.DatabaseSync : null
+  } catch {
+    return null
+  }
+}
+
+/** Convert user text into a safe FTS5 prefix-AND query that never raises syntax errors. */
+function buildFtsQuery(raw: string): string {
+  const tokens = raw
+    .normalize('NFKC')
+    .match(/[\p{L}\p{N}_-]+/gu)
+    ?.map((t) => t.replace(/"/g, '').trim())
+    .filter((t) => t.length >= 2 || /\p{Script=Han}/u.test(t))
+  if (!tokens?.length) return ''
+  return [...new Set(tokens)].slice(0, 12).map((t) => `"${t}"*`).join(' AND ')
+}
+
+/**
+ * Embedded SQLite (WAL + FTS5) persistence and cross-project full-text search
+ * engine backed by Node's built-in `node:sqlite`. Degrades cleanly to null when
+ * running on older runtimes without `node:sqlite`.
+ */
+export class SqliteStorage {
+  private db: SqliteDatabase
+  private closed = false
+
+  private constructor(db: SqliteDatabase) {
+    this.db = db
+    this.migrate()
+  }
+
+  static open(rootDir: string): SqliteStorage | null {
+    const DatabaseSync = loadDatabaseSync()
+    if (!DatabaseSync) return null
+    try {
+      const db = new DatabaseSync(join(rootDir, 'strain-co-scientist.db'))
+      return new SqliteStorage(db)
+    } catch (err) {
+      console.error('Could not initialize SQLite storage; falling back to JSON files', err)
+      return null
+    }
+  }
+
+  private migrate(): void {
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA foreign_keys = ON;
+
+      CREATE TABLE IF NOT EXISTS campaigns (
+        id TEXT PRIMARY KEY,
+        updated_at INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        product_target TEXT NOT NULL,
+        host_preset TEXT NOT NULL,
+        status TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS knowledge_entries (
+        id TEXT PRIMARY KEY,
+        tier TEXT NOT NULL,
+        campaign_id TEXT NOT NULL,
+        host TEXT,
+        pathway_id TEXT,
+        status TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        statement TEXT NOT NULL,
+        scope TEXT,
+        notes TEXT,
+        updated_at INTEGER NOT NULL,
+        entry_json TEXT NOT NULL
+      );
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
+        record_id UNINDEXED,
+        kind UNINDEXED,
+        campaign_id UNINDEXED,
+        campaign_title UNINDEXED,
+        title,
+        body,
+        tokenize = 'unicode61'
+      );
+    `)
+  }
+
+  listCampaignSnapshots(): CampaignSnapshot[] {
+    if (this.closed) return []
+    const rows = this.db.prepare('SELECT snapshot_json FROM campaigns ORDER BY updated_at DESC').all()
+    const snapshots: CampaignSnapshot[] = []
+    for (const row of rows) {
+      try {
+        snapshots.push(JSON.parse(String(row.snapshot_json)) as CampaignSnapshot)
+      } catch {
+        // Skip damaged rows rather than failing startup.
+      }
+    }
+    return snapshots
+  }
+
+  upsertCampaignSnapshot(snap: CampaignSnapshot): void {
+    if (this.closed) return
+    const { campaign } = snap
+    const tx = () => {
+      this.db.prepare(`
+        INSERT INTO campaigns (id, updated_at, title, product_target, host_preset, status, snapshot_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          updated_at = excluded.updated_at,
+          title = excluded.title,
+          product_target = excluded.product_target,
+          host_preset = excluded.host_preset,
+          status = excluded.status,
+          snapshot_json = excluded.snapshot_json
+      `).run(
+        campaign.id,
+        campaign.updatedAt,
+        campaign.title,
+        campaign.productTarget,
+        campaign.host.preset,
+        campaign.status,
+        JSON.stringify(snap)
+      )
+
+      // Refresh campaign-scoped FTS rows (keep knowledge rows managed by syncKnowledgeEntries).
+      this.db.prepare("DELETE FROM search_fts WHERE campaign_id = ? AND kind != 'knowledge'").run(campaign.id)
+      const insertFts = this.db.prepare(
+        'INSERT INTO search_fts (record_id, kind, campaign_id, campaign_title, title, body) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      for (const d of snap.designs) {
+        const body = [
+          d.summary,
+          d.mechanism,
+          d.predictedEffect,
+          ...d.interventions.map((iv) => `${iv.type} ${iv.targets.join(' ')} ${iv.details}`),
+          ...(d.metabolicTargets ?? []).map((t) => `${t.name} ${t.hypothesis} ${t.readout}`),
+          ...d.risks,
+          ...d.citations.map((c) => `${c.title} ${c.note ?? ''}`)
+        ].filter(Boolean).join('\n')
+        insertFts.run(d.id, 'design', campaign.id, campaign.title, d.title, body)
+      }
+      for (const r of snap.reviews) {
+        insertFts.run(r.id, 'review', campaign.id, campaign.title, `${r.type} review (${r.verdict})`, [r.narrative, ...r.evidence].join('\n'))
+      }
+      for (const res of snap.results) {
+        const title = [res.runLabel, res.strainLabel, res.outcome].filter(Boolean).join(' · ') || res.outcome
+        const body = [res.observations, res.conditions, res.assay, res.controlStrain].filter(Boolean).join('\n')
+        insertFts.run(res.id, 'result', campaign.id, campaign.title, title, body)
+      }
+      for (const meta of snap.metaReviews) {
+        const body = [
+          meta.overview.summary,
+          ...meta.critiquePatterns,
+          ...meta.overview.areas.map((a) => `${a.title} ${a.justification} ${a.exampleExperiments.join(' ')}`)
+        ].filter(Boolean).join('\n')
+        insertFts.run(meta.id, 'roadmap', campaign.id, campaign.title, `Cycle ${meta.cycle} roadmap`, body)
+      }
+    }
+    this.runTransaction(tx)
+  }
+
+  deleteCampaign(id: string): void {
+    if (this.closed) return
+    this.runTransaction(() => {
+      this.db.prepare('DELETE FROM campaigns WHERE id = ?').run(id)
+      this.db.prepare('DELETE FROM knowledge_entries WHERE campaign_id = ?').run(id)
+      this.db.prepare('DELETE FROM search_fts WHERE campaign_id = ?').run(id)
+    })
+  }
+
+  syncKnowledgeEntries(
+    tierScope: 'project' | 'shared',
+    campaignId: string,
+    campaignTitle: string,
+    entries: KnowledgeEntry[]
+  ): void {
+    if (this.closed) return
+    this.runTransaction(() => {
+      if (tierScope === 'shared') {
+        this.db.prepare("DELETE FROM knowledge_entries WHERE tier IN ('chassis', 'lab')").run()
+        this.db.prepare("DELETE FROM search_fts WHERE campaign_id = '__shared__' AND kind = 'knowledge'").run()
+      } else {
+        this.db.prepare("DELETE FROM knowledge_entries WHERE campaign_id = ? AND tier = 'project'").run(campaignId)
+        this.db.prepare("DELETE FROM search_fts WHERE campaign_id = ? AND kind = 'knowledge'").run(campaignId)
+      }
+      const insertEntry = this.db.prepare(`
+        INSERT OR REPLACE INTO knowledge_entries
+          (id, tier, campaign_id, host, pathway_id, status, kind, statement, scope, notes, updated_at, entry_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      const insertFts = this.db.prepare(
+        'INSERT INTO search_fts (record_id, kind, campaign_id, campaign_title, title, body) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      for (const entry of entries) {
+        const tier: KnowledgeEntryTier = tierScope === 'shared'
+          ? (entry.tier === 'lab' ? 'lab' : 'chassis')
+          : 'project'
+        const ownerId = tierScope === 'shared' ? '__shared__' : campaignId
+        const ownerTitle = tierScope === 'shared'
+          ? (tier === 'lab' ? 'Lab knowledge' : 'Chassis knowledge')
+          : campaignTitle
+        insertEntry.run(
+          entry.id,
+          tier,
+          ownerId,
+          entry.host ?? null,
+          entry.pathwayId ?? null,
+          entry.status,
+          entry.kind,
+          entry.statement,
+          entry.scope ?? null,
+          entry.notes ?? null,
+          entry.updatedAt,
+          JSON.stringify({ ...entry, tier })
+        )
+        insertFts.run(
+          entry.id,
+          'knowledge',
+          ownerId,
+          ownerTitle,
+          entry.statement,
+          [entry.scope, entry.notes, entry.refutation, entry.hostName].filter(Boolean).join('\n')
+        )
+      }
+    })
+  }
+
+  searchGlobal(query: string, opts: { campaignId?: string; limit?: number } = {}): GlobalSearchHit[] {
+    if (this.closed) return []
+    const ftsQuery = buildFtsQuery(query)
+    if (!ftsQuery) return []
+    const limit = Math.max(1, Math.min(100, opts.limit ?? 30))
+    const sql = opts.campaignId
+      ? `
+        SELECT record_id, kind, campaign_id, campaign_title, title,
+               snippet(search_fts, 5, '[', ']', '…', 24) AS snippet,
+               bm25(search_fts, 2.0, 1.0) AS rank
+        FROM search_fts
+        WHERE search_fts MATCH ? AND (campaign_id = ? OR campaign_id = '__shared__')
+        ORDER BY rank
+        LIMIT ?
+      `
+      : `
+        SELECT record_id, kind, campaign_id, campaign_title, title,
+               snippet(search_fts, 5, '[', ']', '…', 24) AS snippet,
+               bm25(search_fts, 2.0, 1.0) AS rank
+        FROM search_fts
+        WHERE search_fts MATCH ?
+        ORDER BY rank
+        LIMIT ?
+      `
+    const rows = opts.campaignId
+      ? this.db.prepare(sql).all(ftsQuery, opts.campaignId, limit)
+      : this.db.prepare(sql).all(ftsQuery, limit)
+
+    return rows.map((row) => ({
+      recordId: String(row.record_id),
+      kind: row.kind as GlobalSearchHit['kind'],
+      campaignId: String(row.campaign_id),
+      campaignTitle: String(row.campaign_title),
+      title: String(row.title),
+      snippet: String(row.snippet || row.title).slice(0, 260),
+      score: Math.round(Math.abs(Number(row.rank) || 0) * 1000) / 1000
+    }))
+  }
+
+  private runTransaction(fn: () => void): void {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      fn()
+      this.db.exec('COMMIT')
+    } catch (err) {
+      try { this.db.exec('ROLLBACK') } catch { /* ignore rollback error */ }
+      throw err
+    }
+  }
+
+  close(): void {
+    if (this.closed) return
+    this.closed = true
+    try {
+      this.db.close()
+    } catch {
+      // ignore close errors on shutdown
+    }
+  }
+}

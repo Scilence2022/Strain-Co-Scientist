@@ -82,23 +82,26 @@
 
 ---
 
-## 4. P1 阶段 — 知识复利、引文防幻觉与通用工具生态
+## 4. P1 阶段 — 知识复利、引文防幻觉与通用工具生态（已完成）
+
+> 状态：**已完成** — 已通过 `npm run check` 全量验证（`typecheck` + 26 个测试文件共 194 项测试 + `electron-vite build`）。
 
 ### P1.1 自动化引文核验与论点蕴含检查（Claim-Evidence Grounding）
-- 将 `citationReview` 自动化前置到 `ReflectionAgent`（`full` / `deep-verification`）：自动通过 Crossref / PubMed / Europe PMC 核查每条 `design.citations` 的元数据真实性，并拉取摘要或本地库全文核验论点是否真正支持该设计（输出 `verified` / `metadata-mismatch` / `unverified` / `contradicted` 状态）。
-- 在 `DesignsExplorer` 与导出的 `experimentBrief` 中显式呈现引文核验标签。
+- [x] 将自动化引文核验（`src/main/reference/citationVerifier.ts`）前置接入 `ReflectionAgent`（`full` / `deep-verification`）：自动对照本地项目文献库、Crossref（DOI 与标题检索）及 Europe PMC 核查每条 `design.citations`（输出 `verified` / `metadata-mismatch` / `unverified` / `contradicted` 状态并写入评审上下文）。
+- [x] 在 `DesignsExplorer` 与导出的 `experimentBrief` 中显式呈现引文核验徽章与解析 DOI。
 
 ### P1.2 三级知识作用域与混合检索（Hybrid RAG）
-- 扩展知识库为三级结构：**项目/通路级（Project/Pathway）→ 跨项目底盘级（Chassis/Host）→ 实验室全局级（Lab Global）**，支持将已验证的项目经验一键沉淀为底盘常识。
-- 升级 `KnowledgeRetrieval`，以 **BM25 + 生物基因/酶同义词展开 + 向量语义检索（RRF 融合排序）** 替代当前严格 `AND` 关键词检索，大幅提升负结果与异名靶点的召回率。
-- 强化 `evidenceGraph.ts` 的生物实体归一化，并将证据图谱中的支持/冲突邻接关系反向注入 Agent 推理上下文。
+- [x] 扩展知识库为三级结构：**项目/通路级（Project/Pathway）→ 跨项目底盘级（Chassis/Host）→ 实验室全局级（Lab Global）**，在 `KnowledgeEntries.tsx` 中支持一键将已验证的项目经验沉淀为底盘或实验室先验（`promoteKnowledgeEntry`）。
+- [x] 升级 `KnowledgeRetrieval`，采用 **严格 BM25 + 生物基因/酶同义词展开（`src/shared/bioSynonyms.ts`）+ TF-IDF 余弦相似度（RRF 倒数排名融合）** 的混合检索策略，显著提升异名靶点召回率。
+- [x] 强化 `evidenceGraph.ts` 的生物实体归一化，并将证据图谱中的邻接实测结果（`evidenceSummaryForDesign`）反向注入 `ReflectionAgent` 与 `EvolutionAgent` 推理上下文。
 
 ### P1.3 通用 MCP 注册中心与受控 Agent Tool-Use
-- 将 `McpManager` 从硬编码两个 HTTP 服务升级为**通用 MCP Server Registry**（同时支持 `stdio` 本地进程与 `streamable-http` 远程服务、动态工具发现及分角色只读/读写权限策略）。
-- 在 `Generation`、`Reflection`、`Evolution` 中引入受控的多步 Tool-Use（ReAct）循环，让 Agent 按需调用外部生物信息学、ELN 或计算仿真服务。
+- [x] 将 `McpManager` 扩展为**通用 MCP Server Registry**（`settings.mcp.servers`），同时支持 `stdio` 本地进程与 `streamable-http` 远程服务、凭据加密、动态工具发现及分角色/分工具白名单策略。
+- [x] 实现有界多步 Tool-Use（ReAct）引擎（`src/main/engine/ToolLoop.ts`）并接入 `GenerationAgent`、`ReflectionAgent` 与 `EvolutionAgent`（未配置扩展工具时零额外 LLM 开销）。
 
-### P1.4 存储引擎迁移至 SQLite（WAL + FTS5）
-- 在保持现有 `Store` 仓储接口稳定的前提下，将持久化后端迁移至嵌入式 SQLite（支持旧版 `snapshot.json` 自动无损迁移），彻底消除全量 JSON 重写瓶颈，原生支持跨项目 FTS5 全文检索、事务安全与 `.scs` 项目归档包导入导出。
+### P1.4 存储引擎迁移至 SQLite（WAL + FTS5）与便携 `.scs` 归档包
+- [x] 在 `Store` 内落地嵌入式 SQLite（`node:sqlite` WAL + FTS5）引擎（`src/main/memory/SqliteStorage.ts`），支持旧版 `snapshot.json` 自动无损迁移与跨项目 FTS5 BM25 全文检索（`searchGlobalKnowledge`）。
+- [x] 新增便携式 `.scs` 项目归档导出与校验导入（`src/main/memory/ProjectArchive.ts`），自动重映射嵌套记录 ID，并在 `Campaigns.tsx` 提供导入/导出入口。
 
 ---
 

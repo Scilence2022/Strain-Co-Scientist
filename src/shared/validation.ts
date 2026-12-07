@@ -53,6 +53,23 @@ const mcpServer = z.enum(['deepResearch', 'codexomics'])
 const server = z.object({ enabled: z.boolean(), url: z.union([httpUrl, z.literal('')]), accessToken: text.optional() })
   .refine((value) => !value.enabled || !!value.url, 'An enabled server needs a URL')
 
+export const mcpRegistryServerSchema = z.object({
+  id,
+  name: z.string().trim().min(1).max(120),
+  enabled: z.boolean(),
+  transport: z.enum(['streamable-http', 'stdio']),
+  url: optionalUrl,
+  accessToken: text.optional(),
+  command: z.string().trim().max(500).optional(),
+  args: z.array(z.string().max(1000)).max(64).optional(),
+  env: z.record(z.string().max(128), z.string().max(4000)).optional(),
+  allowedAgents: z.array(agentRole).max(10).optional(),
+  allowedTools: z.array(z.string().trim().min(1).max(200)).max(200).optional()
+}).refine(
+  (value) => !value.enabled || (value.transport === 'streamable-http' ? !!value.url : !!value.command),
+  'An enabled MCP server requires a URL (HTTP) or command (stdio)'
+)
+
 export const settingsSchema = z.object({
   llm: z.object({
     provider,
@@ -63,7 +80,11 @@ export const settingsSchema = z.object({
     temperature: finite.min(0).max(2),
     maxTokens: integer(0, 1_000_000)
   }),
-  mcp: z.object({ deepResearch: server, codexomics: server }),
+  mcp: z.object({
+    deepResearch: server,
+    codexomics: server,
+    servers: z.array(mcpRegistryServerSchema).max(32).optional()
+  }),
   run: z.object({ concurrency: integer(1, 32) }),
   safety: z.object({ enforceBiosafety: z.boolean() }),
   ui: z.object({ theme: z.enum(['dark', 'light']), locale: z.enum(['en', 'zh-CN']).optional() })
@@ -155,6 +176,7 @@ const result = z.object({
 export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   getSettings: z.tuple([]), saveSettings: z.tuple([settingsSchema]),
   testMcp: z.union([z.tuple([mcpServer]), z.tuple([mcpServer, server])]),
+  testRegistryMcp: z.tuple([mcpRegistryServerSchema]),
   pingLlm: z.union([z.tuple([]), z.tuple([providerModelProbe])]),
   listProviderModels: z.union([z.tuple([provider]), z.tuple([provider, providerCredentialsSchema])]),
   runCitationReview: z.tuple([citationReviewInputSchema]),
@@ -175,8 +197,18 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   listKnowledgeEntries: z.tuple([id]),
   saveKnowledgeEntry: z.tuple([id, knowledgeEntryInputSchema, id.nullable()]),
   removeKnowledgeEntry: z.tuple([id, id]),
+  listSharedKnowledgeEntries: z.tuple([]),
+  saveSharedKnowledgeEntry: z.tuple([knowledgeEntryInputSchema, id.nullable()]),
+  removeSharedKnowledgeEntry: z.tuple([id]),
+  promoteKnowledgeEntry: z.tuple([id, id, z.enum(['chassis', 'lab'])]),
+  searchGlobalKnowledge: z.union([
+    z.tuple([z.string().trim().max(300)]),
+    z.tuple([z.string().trim().max(300), z.object({ campaignId: id.optional(), limit: integer(1, 100).optional() }).optional()])
+  ]),
   listKnowledgeProposals: z.tuple([id]),
   removeKnowledgeProposal: z.tuple([id, id]),
+  exportProjectArchive: z.tuple([id]),
+  importProjectArchive: z.union([z.tuple([]), z.tuple([z.string().max(50_000_000).optional()])]),
   listCampaigns: z.tuple([]), createCampaign: z.tuple([campaignInputSchema]), deleteCampaign: z.tuple([id]), getSnapshot: z.tuple([id]),
   updateTournamentConfig: z.tuple([id, tournamentConfigSchema]),
   suggestEngineeringOptions: z.tuple([id, z.enum(['hosts', 'pathways'])]),

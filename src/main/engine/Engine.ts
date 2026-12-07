@@ -6,6 +6,7 @@ import type {
   CampaignStatus,
   ExperimentalResult,
   LLMProvider,
+  McpRegistryServerConfig,
   McpServerConfig,
   LabContext,
   Review,
@@ -21,6 +22,7 @@ import type {
   EngineEvent,
   ExpertDesignInput,
   ExpertReviewInput,
+  GlobalSearchHit,
   McpTestResult,
   LlmPingResult,
   ProviderCredentials,
@@ -41,9 +43,11 @@ import { MetaReviewAgent, isEmptyOverview } from './agents/MetaReviewAgent'
 import { decideMatch, INITIAL_ELO, updateElo, weightedTotal } from './tournament/Elo'
 import { LiteratureLibrary } from '../reference/LiteratureLibrary'
 import { LiteratureFullText } from '../reference/LiteratureFullText'
+import { verifyCitationsForDesign } from '../reference/citationVerifier'
 import { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
 import { KnowledgeRetrieval } from '../knowledge/KnowledgeRetrieval'
 import { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
+import { importProjectArchive, serializeProjectArchive } from '../memory/ProjectArchive'
 import { literatureResearch, type LiteratureResearchStatus } from '@shared/literature'
 
 /**
@@ -80,9 +84,13 @@ export class Engine {
     this.knowledgeProposals = new KnowledgeProposals(this.store, this.knowledge)
     this.knowledgeRetrieval = new KnowledgeRetrieval(this.store, this.knowledge, this.fullText, this.literature)
     const settings = this.store.getSettings()
-    this.mcp = new McpManager(settings.mcp.deepResearch, settings.mcp.codexomics)
+    this.mcp = new McpManager(settings.mcp.deepResearch, settings.mcp.codexomics, settings.mcp.servers ?? [])
     this.llm = createLLMClient(settings)
     this.ctx = this.buildContext(settings)
+    // Hydrate SQLite FTS5 index with shared knowledge entries asynchronously on startup.
+    void this.knowledge.listShared()
+      .then((shared) => { if (shared.length) this.store.syncKnowledgeIndex('shared', '__shared__', shared) })
+      .catch(() => {})
   }
 
   private buildContext(settings: AppSettings): EngineContext {
@@ -95,7 +103,12 @@ export class Engine {
       this.emit,
       undefined,
       this.knowledgeRetrieval,
-      this.knowledgeProposals
+      this.knowledgeProposals,
+      this.mcp,
+      async (campaignId, design, signal) => {
+        const libraryRecords = await this.literature.list(campaignId).catch(() => [])
+        return verifyCitationsForDesign(design, { libraryRecords, signal })
+      }
     )
   }
 
@@ -107,7 +120,7 @@ export class Engine {
 
   async saveSettings(settings: AppSettings): Promise<AppSettings> {
     const saved = await this.store.saveSettings(settings)
-    this.mcp.update(saved.mcp.deepResearch, saved.mcp.codexomics)
+    this.mcp.update(saved.mcp.deepResearch, saved.mcp.codexomics, saved.mcp.servers ?? [])
     this.llm = createLLMClient(saved)
     this.ctx = this.buildContext(saved)
     return saved
@@ -121,6 +134,25 @@ export class Engine {
     } finally {
       if (draft) await connection.close()
     }
+  }
+
+  async testRegistryMcp(server: McpRegistryServerConfig) {
+    return this.mcp.testRegistryServer(server)
+  }
+
+  searchGlobalKnowledge(query: string, opts?: { campaignId?: string; limit?: number }): GlobalSearchHit[] {
+    return this.store.searchGlobal(query, opts)
+  }
+
+  async exportProjectArchive(campaignId: string): Promise<{ filename: string; contents: string }> {
+    return serializeProjectArchive(this.store, this.knowledge, this.literature, campaignId)
+  }
+
+  async importProjectArchive(rawJson: string): Promise<{ campaign: Campaign; knowledgeEntries: number; literatureRecords: number }> {
+    const imported = await importProjectArchive(this.store, this.knowledge, this.literature, rawJson)
+    this.emit({ kind: 'campaign-upsert', campaignId: imported.campaign.id, campaign: imported.campaign })
+    this.ctx.log(imported.campaign.id, 'system', 'info', 'Project imported from archive')
+    return imported
   }
 
   async pingLlm(draft?: ProviderModelProbe): Promise<LlmPingResult> {
@@ -684,6 +716,6 @@ export class Engine {
     }
     await Promise.all(runs.map(([, run]) => run.done))
     await this.mcp.close()
-    await this.store.flush()
+    await this.store.close()
   }
 }

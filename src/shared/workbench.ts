@@ -192,9 +192,13 @@ export function experimentBrief(snapshot: CampaignSnapshot, designs: StrainDesig
         : ['No measurements recorded.']),
       '',
       '### References supplied with proposal',
-      ...d.citations.map(
-        (r) => `- ${r.title}${r.url ? ` (${r.url})` : ''}${r.note ? ` — ${r.note}` : ''}`
-      ),
+      ...d.citations.map((r) => {
+        const tag = r.verification ? ` [${r.verification.status}]` : ''
+        const doi = r.verification?.resolvedDoi && !r.url?.includes(r.verification.resolvedDoi)
+          ? ` [DOI: ${r.verification.resolvedDoi}]`
+          : ''
+        return `- ${r.title}${r.url ? ` (${r.url})` : ''}${tag}${doi}${r.note ? ` — ${r.note}` : ''}`
+      }),
       ''
     )
   }
