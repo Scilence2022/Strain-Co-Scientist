@@ -92,14 +92,12 @@ Allowed preset IDs: ${HOST_PRESET_LIST.filter((h) => h.id !== 'agnostic').map((h
 Already listed: ${plan.hosts.map((h) => formatHost(h.host)).join(', ') || 'none'}.
 Return a JSON array with objects shaped like:
 {"host": {"preset": "allowed ID", "customName": "required only for custom", "strainBackground": "omit if unknown", "notes": "optional"}, "rationale": "fit to the brief", "limitations": "tradeoffs and evidence gaps", ${citationShape}}`
-    : `Compare up to six distinct pathway options for ${formatHost(host)}. Explore four lenses: shorter time to first experimental validation (days, not production rate), higher yield, fewer reaction steps within the same start and end boundaries, and new unvalidated alternatives. Include each lens where scientifically plausible. Explain tradeoffs and host compatibility. Use the same explicit basis strings where quantities share assumptions. Omit unsupported numeric estimates; in limitations describe why they are unknown. Describe pathways at the planning level. A reported pathway needs a specific source. Treat an unvalidated route as a hypothesis.
+    : `Compare up to six distinct pathway options for ${formatHost(host)}. Consider fewer reaction steps within the same start and end boundaries and new unvalidated alternatives where scientifically plausible. Explain tradeoffs and host compatibility. Use the same explicit basis strings where step counts share assumptions. Omit unsupported step counts; in limitations describe why they are unknown. Describe pathways at the planning level. A reported pathway needs a specific source. Treat an unvalidated route as a hypothesis.
 Already listed for this host: ${availablePathways(campaign).map((p) => p.title).join(', ') || 'none'}.
 Return a JSON array with objects shaped like:
 {"title": "route name", "summary": "route concept and starting material", "limitations": "tradeoffs and evidence gaps", "evidence": "unknown|hypothetical|reported-other-host|reported-in-host",
-"timeToValidation": {"days": 10, "basis": "definition of first validation, starting point and resource assumptions"},
-"yield": {"value": 0.3, "unit": "g/g", "basis": "product, substrate and conditions", "kind": "theoretical|estimated|reported"},
 "steps": {"count": 3, "basis": "starting metabolite to product, including or excluding transport explicitly"}, ${citationShape}}
-Numbers in this example are placeholders. Omit optional fields when unknown. Use only citations you can identify.`
+The example step count is a placeholder. Omit optional fields when unknown. Use only citations you can identify.`
   const response = await ctx.llm.complete({
     agent: 'supervisor',
     system: SYSTEM_PREAMBLE,

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import type { HostContext } from '@shared/domain'
 import {
   availablePathways, effectiveHost, formatHost, hostKey, PATHWAY_EVIDENCE,
-  selectedHost, selectedPathway, YIELD_KINDS,
+  selectedHost, selectedPathway,
   type EngineeringDecision, type PathwayDraft, type PlanningStage
 } from '@shared/engineering'
 import { HOST_PRESET_LIST } from '@shared/hosts'
@@ -63,7 +63,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
           <p className="muted">
             {stage === 'hosts'
               ? t('planning.compareHostFitStrainBackgroundAnd')
-              : t('planning.hostCompareTimeToFirstValidation', { host: hostLabel(t, host) })}
+              : t('planning.hostComparePathwayEvidence', { host: hostLabel(t, host) })}
           </p>
         </div>
         <div className="row wrap gap-sm">
@@ -254,8 +254,6 @@ function PathwayEditor({ disabled, onSave }: {
         const parsed = pathwayDraftSchema.safeParse({
           title: read('title'), summary: read('summary'), evidence, limitations: read('limitations'),
           citations: reference || url ? [{ title: reference || url, url: url || undefined }] : undefined,
-          timeToValidation: read('days') ? { days: Number(read('days')), basis: read('timeBasis') } : undefined,
-          yield: read('yield') ? { value: Number(read('yield')), unit: read('yieldUnit'), basis: read('yieldBasis'), kind: read('yieldKind') } : undefined,
           steps: read('steps') ? { count: Number(read('steps')), basis: read('stepBasis') } : undefined
         })
         if (!parsed.success) {
@@ -279,32 +277,11 @@ function PathwayEditor({ disabled, onSave }: {
           <PlanField name="summary" label={t('planning.routeConceptAndStartingMaterial')} required multiline />
           <PlanField name="limitations" label={t('planning.tradeoffsAndEvidenceGaps')} required multiline />
         </div>
-        <div className="pathway-metrics">
-          <fieldset className="card col gap-sm">
-            <legend>{t('planning.timeToFirstValidation')}</legend>
-            <PlanField name="days" label={t('planning.estimatedDays')} type="number" />
-            <PlanField name="timeBasis" label={t('planning.startingPointEndpointAndResources')} />
-          </fieldset>
-          <fieldset className="card col gap-sm">
-            <legend>{t('common.yield')}</legend>
-            <div className="grid grid-2">
-              <PlanField name="yield" label={t('planning.value')} type="number" />
-              <PlanField name="yieldUnit" label={t('common.unit')} />
-            </div>
-            <div className="field">
-              <label htmlFor="pathway-yieldKind">{t('planning.yieldType')}</label>
-              <select id="pathway-yieldKind" name="yieldKind">
-                {YIELD_KINDS.map((kind) => <option key={kind} value={kind}>{t(`yield.${kind}`)}</option>)}
-              </select>
-            </div>
-            <PlanField name="yieldBasis" label={t('planning.productSubstrateAndConditions')} />
-          </fieldset>
-          <fieldset className="card col gap-sm">
-            <legend>{t('planning.reactionSteps')}</legend>
-            <PlanField name="steps" label={t('planning.numberOfSteps')} type="number" />
-            <PlanField name="stepBasis" label={t('planning.startEndAndCountingConvention')} />
-          </fieldset>
-        </div>
+        <fieldset className="card grid grid-2">
+          <legend>{t('planning.reactionSteps')}</legend>
+          <PlanField name="steps" label={t('planning.numberOfSteps')} type="number" />
+          <PlanField name="stepBasis" label={t('planning.startEndAndCountingConvention')} />
+        </fieldset>
         <div className="grid grid-2">
           <PlanField name="reference" label={t('planning.referenceTitleOrDoi')} />
           <PlanField name="referenceUrl" label={t('planning.referenceUrl')} type="url" />

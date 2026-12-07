@@ -71,7 +71,7 @@ export function PathwayExplorer({ pathways, selectedId, disabled, saveError, onD
           action={<button className="btn btn-sm" onClick={() => { setQuery(''); setEvidence('') }}>{t('common.clearFilters')}</button>} />
       ) : view === 'comparison' ? (
         <>
-          <p className="hint">{t('pathways.highlightsCompareAvailableValuesOnA')}</p>
+          <p className="hint">{t('pathways.compareStepCountsOnSharedBasis')}</p>
           <PathwayTable pathways={matches} selectedId={selectedId} disabled={disabled} onSelect={select} onPreview={viewNetwork} />
         </>
       ) : (
@@ -134,14 +134,12 @@ function PathwayTable({ pathways, selectedId, disabled, onSelect, onPreview }: {
   onSelect: (id: string) => void; onPreview: (id: string) => void
 }): JSX.Element {
   const { t } = useI18n()
-  const leaders = pathwayLeaders(pathways)
+  const { steps: stepLeaders } = pathwayLeaders(pathways)
   return (
     <div className="table-scroll" tabIndex={0} role="region" aria-label={t('pathways.pathwayComparison')}>
       <table className="table pathway-table">
         <thead><tr>
           <th scope="col">{t('pathways.pathwayAndEvidence')}</th>
-          <th scope="col">{t('planning.timeToFirstValidation')}</th>
-          <th scope="col">{t('common.yield')}</th>
           <th scope="col">{t('planning.reactionSteps')}</th>
           <th scope="col">{t('pathways.selection')}</th>
         </tr></thead>
@@ -158,12 +156,8 @@ function PathwayTable({ pathways, selectedId, disabled, onSelect, onPreview }: {
                 <p className="hint">{p.limitations}</p>
                 <References citations={p.citations} />
               </th>
-              <td><Metric value={p.timeToValidation && t('pathways.estimatedDays', { count: p.timeToValidation.days })}
-                basis={p.timeToValidation?.basis} leader={leaders.time.has(p.id) ? t('pathways.shortestEstimate') : undefined} /></td>
-              <td><Metric value={p.yield && `${p.yield.value} ${p.yield.unit} (${t(`yield.${p.yield.kind}`)})`}
-                basis={p.yield?.basis} leader={leaders.yield.has(p.id) ? t('pathways.highestComparableYield') : undefined} /></td>
               <td><Metric value={p.steps && String(p.steps.count)} basis={p.steps?.basis}
-                leader={leaders.steps.has(p.id) ? t('pathways.fewestSteps') : undefined} /></td>
+                leader={stepLeaders.has(p.id) ? t('pathways.fewestSteps') : undefined} /></td>
               <td><button className={selectedId === p.id ? 'btn btn-sm' : 'btn btn-primary btn-sm'}
                 disabled={disabled || selectedId === p.id} onClick={() => onSelect(p.id)}>
                 {selectedId === p.id ? t('common.selected') : t('pathways.usePathway')}
