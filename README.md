@@ -221,13 +221,12 @@ them as measurements of the design at hand; refuted and retired entries are not
 injected. The Activity log shows, beside each generation, review, and evolution
 event, how many entries and passages grounded the task.
 
-An entry can be scoped to a **host** (one of the chassis presets, or a named
-custom host) in addition to free-text conditions. Retrieval then skips entries
-whose host differs from the project's selected host, so a conclusion established
-in *E. coli* never steers a yeast design, while entries without a host and
-host-agnostic projects are matched as before. Proposals from calibration reviews
-inherit the host of the design they came from, and the scope line of an entry
-shows host and conditions together, e.g. "E. coli · M9 minimal medium".
+An entry can be scoped to a **host** and a **project pathway**, with conditions
+recorded as free text. Retrieval checks the selected host and pathway before
+using a scoped entry. Entries with a pathway apply only while the project has
+that same pathway selected. Entries with an empty pathway apply across routes.
+Calibration proposals inherit the host and pathway from their source design
+when recorded. The review editor lets the scientist adjust either field.
 
 Calibration reviews also propose entries themselves. After interpreting a
 design's recorded results, the review may distil up to three conclusions, which
@@ -235,8 +234,8 @@ appear under **Proposed by agents** in the Knowledge entries tab and as a count 
 that tab. Choose **Review and save** to open the editor prefilled with the
 statement, type, scope, notes, and the design and results it cites — edit it if
 needed, then save it as an entry — or dismiss it. A proposal is neither searched
-nor injected into prompts until it is confirmed, and a statement that an entry or
-a pending proposal already carries is not proposed again.
+nor injected into prompts until it is confirmed. Existing entries and pending
+proposals suppress repeated statements when their scope covers the source design.
 
 ### 1. Define a research project
 

@@ -44,7 +44,7 @@ export class ReflectionAgent {
       { designId: design.id, type, ...groundingMeta(knowledge) }
     )
     if (proposals.length) {
-      const host = effectiveHost(campaign)
+      const host = design.engineeringScope?.host ?? effectiveHost(campaign)
       const sources = [
         { kind: 'design' as const, id: design.id },
         ...this.ctx.store.getResultsForDesign(campaign.id, design.id)
@@ -53,7 +53,8 @@ export class ReflectionAgent {
       ].slice(0, 20)
       const added = await this.ctx.proposals?.add(campaign.id, {
         designId: design.id, reviewId: review.id, sources,
-        host: host.preset === 'agnostic' ? undefined : host.preset, hostName: host.customName
+        host: host.preset === 'agnostic' ? undefined : host.preset, hostName: host.customName,
+        pathwayId: design.engineeringScope?.pathway?.id
       }, proposals)
       if (added?.length) {
         this.ctx.log(campaign.id, 'reflection', 'info',

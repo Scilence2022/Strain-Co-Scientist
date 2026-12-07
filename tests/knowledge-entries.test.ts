@@ -63,11 +63,13 @@ describe('knowledge entries', () => {
     await expect(entries.save('two', { ...input, scope: ' ', notes: '' })).resolves.toMatchObject([
       { scope: undefined, notes: undefined }
     ])
-    const [custom] = await entries.save('two', { ...input, host: 'custom', hostName: ' Lactococcus lactis ' })
-    expect(custom).toMatchObject({ host: 'custom', hostName: 'Lactococcus lactis' })
+    const [custom] = await entries.save('two', { ...input, host: 'custom', hostName: ' Lactococcus lactis ', pathwayId: 'route-a' })
+    expect(custom).toMatchObject({ host: 'custom', hostName: 'Lactococcus lactis', pathwayId: 'route-a' })
+    expect((await new KnowledgeEntries(new Store(root)).list('two'))[0].pathwayId).toBe('route-a')
     const edited = await entries.save('two', { ...input, host: 'scerevisiae', hostName: 'ignored' }, custom.id)
     expect(edited[0]).toMatchObject({ id: custom.id, host: 'scerevisiae' })
     expect(edited[0].hostName).toBeUndefined()
+    expect(edited[0].pathwayId).toBeUndefined()
     expect(edited[1]).not.toHaveProperty('host')
     await store.deleteCampaign('one')
     await expect(entries.list('one')).rejects.toThrow('project not found')
@@ -88,6 +90,7 @@ describe('knowledge entries', () => {
     expect(valid({ status: 'active', host: 'custom' })).toBe(false)
     expect(valid({ status: 'active', host: 'custom', hostName: '  ' })).toBe(false)
     expect(valid({ status: 'active', host: 'custom', hostName: 'Mycobacterium smegmatis' })).toBe(true)
+    expect(valid({ status: 'active', pathwayId: '../escape' })).toBe(false)
   })
 
   it('keeps agent proposals apart from entries and skips ones the project already records', async () => {
@@ -117,6 +120,17 @@ describe('knowledge entries', () => {
     expect(await proposals.remove('one', first[0].id)).toMatchObject([{ statement: 'Acetate accumulates' }])
     await store.deleteCampaign('one')
     await expect(proposals.list('one')).rejects.toThrow('project not found')
+  })
+
+  it('deduplicates a conclusion within its scope and lets another pathway record the same statement', async () => {
+    const proposals = new KnowledgeProposals(store, entries)
+    const origin = { designId: 'design1', reviewId: 'review1', sources: [], host: 'ecoli' as const }
+    const draft = { statement: 'Run had no measurable change', kind: 'finding' as const }
+    await entries.save('one', { ...draft, status: 'active', sources: [], host: 'ecoli', pathwayId: 'route-a' })
+    await expect(proposals.add('one', { ...origin, pathwayId: 'route-a' }, [draft])).resolves.toEqual([])
+    await expect(proposals.add('one', { ...origin, pathwayId: 'route-b' }, [draft]))
+      .resolves.toMatchObject([{ statement: draft.statement, pathwayId: 'route-b' }])
+    await expect(proposals.add('one', { ...origin, pathwayId: 'route-b' }, [draft])).resolves.toEqual([])
   })
 })
 

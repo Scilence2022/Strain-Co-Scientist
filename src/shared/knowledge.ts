@@ -43,6 +43,8 @@ export const knowledgeEntryInputSchema = z.object({
   host: z.enum(knowledgeEntryHosts).optional(),
   /** Name of the custom host, required when host is custom. */
   hostName: text(200).optional(),
+  /** Project pathway the claim applies to; absent means any pathway. */
+  pathwayId: recordId.optional(),
   /** Conditions or batch the claim holds for. */
   scope: text(500).optional(),
   sources: z.array(z.object({
@@ -68,6 +70,7 @@ export type KnowledgeEntry = {
   status: KnowledgeEntryStatus
   host?: KnowledgeEntryHost
   hostName?: string
+  pathwayId?: string
   /** Conditions or batch the claim holds for. */
   scope?: string
   sources: KnowledgeSource[]
@@ -98,6 +101,8 @@ export type KnowledgeProposal = {
   /** The host the reviewed design was built in, offered as the entry's scope. */
   host?: KnowledgeEntryHost
   hostName?: string
+  /** The pathway recorded on the reviewed design. */
+  pathwayId?: string
   scope?: string
   notes?: string
   /** The design and the recorded results the review was interpreting. */
@@ -111,16 +116,20 @@ const sameCustomHost = (entry: string | undefined, host: string | undefined) => 
   return !!a && !!b && (a.includes(b) || b.includes(a))
 }
 
-/** Whether an entry's scope covers the given host; host-free entries and host-agnostic projects always match. */
-export function knowledgeAppliesTo(entry: { host?: KnowledgeEntryHost; hostName?: string }, host: HostContext | undefined): boolean {
+/** Whether an entry's structured scope covers the selected host and pathway. */
+export function knowledgeAppliesTo(
+  entry: Pick<KnowledgeEntry, 'host' | 'hostName' | 'pathwayId'>, host: HostContext | undefined, pathwayId?: string
+): boolean {
+  if (entry.pathwayId && entry.pathwayId !== pathwayId) return false
   if (!entry.host || !host || host.preset === 'agnostic') return true
   if (entry.host !== host.preset) return false
   return entry.host !== 'custom' || sameCustomHost(entry.hostName, host.customName)
 }
 
-/** The scope as one line: host and conditions, e.g. "E. coli · M9 minimal medium". */
-export function knowledgeScope(entry: { host?: KnowledgeEntryHost; hostName?: string; scope?: string }): string | undefined {
-  return [entry.host ? hostDisplayName(entry.host, entry.hostName) : '', entry.scope?.trim()].filter(Boolean).join(' · ') || undefined
+/** Display the host, pathway title and conditions as one scope line. */
+export function knowledgeScope(entry: Pick<KnowledgeEntry, 'host' | 'hostName' | 'scope'>, pathwayTitle?: string): string | undefined {
+  return [entry.host && hostDisplayName(entry.host, entry.hostName), pathwayTitle, entry.scope?.trim()]
+    .filter(Boolean).join(' · ') || undefined
 }
 
 /** Count source links in saved entries, including entries retained for historical review. */

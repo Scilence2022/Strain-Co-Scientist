@@ -9,6 +9,7 @@ import { LiteratureFullText } from '@main/reference/LiteratureFullText'
 import { LiteratureLibrary } from '@main/reference/LiteratureLibrary'
 import { knowledgeQueries } from '@main/engine/prompts'
 import { knowledgeAppliesTo, knowledgeScope } from '@shared/knowledge'
+import { hostKey, type PathwayOption } from '@shared/engineering'
 import { campaign, design } from './fixtures'
 
 vi.mock('electron', () => ({ app: {} }))
@@ -111,6 +112,34 @@ describe('knowledge retrieval for agent prompts', () => {
     // Without a chosen host, every host-scoped entry is still informative.
     c.host = { preset: 'agnostic' }
     expect((await retrieval.context('one', ['ldhA']))!.entries).toBe(3)
+  })
+
+  it('follows pathway selection and keeps pathway-free entries available', async () => {
+    const c = store.getCampaign('one')!
+    const pathway = (id: string): PathwayOption => ({
+      id, title: 'Route with a shared title', summary: '', limitations: '', evidence: 'unknown',
+      source: 'scientist', hostKey: hostKey(c.host)
+    })
+    c.engineering = { hosts: [], pathways: [pathway('route-a'), pathway('route-b')], selectedPathwayId: 'route-a' }
+    const base = { kind: 'finding' as const, status: 'active' as const, sources: [] }
+    await entries.save('one', { ...base, statement: 'Control observation A', pathwayId: 'route-a' })
+    await entries.save('one', { ...base, statement: 'Control observation B', pathwayId: 'route-b' })
+    await entries.save('one', { ...base, statement: 'General control observation' })
+
+    const first = (await retrieval.context('one', ['control']))!
+    expect(first.entries).toBe(2)
+    expect(first.text).toContain('Control observation A (scope: Route with a shared title)')
+    expect(first.text).toContain('General control observation')
+    expect(first.text).not.toContain('Control observation B')
+
+    c.engineering.selectedPathwayId = 'route-b'
+    const second = (await retrieval.context('one', ['control']))!
+    expect(second.entries).toBe(2)
+    expect(second.text).toContain('Control observation B')
+    expect(second.text).not.toContain('Control observation A')
+
+    c.engineering.selectedPathwayId = undefined
+    expect(await retrieval.context('one', ['control'])).toMatchObject({ entries: 1, text: expect.stringContaining('General control observation') })
   })
 })
 
