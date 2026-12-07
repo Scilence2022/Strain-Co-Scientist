@@ -5,6 +5,13 @@ export const METABOLIC_REFERENCE_PATHWAYS = [
   { id: 'map00020', title: 'Citrate cycle (TCA)' }
 ] as const
 
+export interface MetabolicSearchHit {
+  id: string
+  kind: 'pathway' | 'reaction' | 'enzyme'
+  name: string
+  subtitle?: string
+}
+
 export interface ReferenceReaction {
   id: string
   name: string
@@ -16,5 +23,13 @@ export interface ReferenceReaction {
 }
 
 export type MetabolicReference =
-  | { kind: 'enzyme'; id: string; name: string; activity: string; url: string }
+  | {
+    kind: 'enzyme'
+    id: string
+    name: string
+    activity: string
+    url: string
+    rheaEquations?: string[]
+    uniprotSummary?: string
+  }
   | { kind: 'pathway' | 'reaction'; id: string; name: string; reactions: ReferenceReaction[]; url: string }

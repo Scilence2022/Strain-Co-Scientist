@@ -1,0 +1,200 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { solveLP } from '../src/main/simulation/LpSolver'
+import { verifyDesignStoichiometry, verifyDesignWithFallback } from '../src/main/simulation/MetabolicVerifier'
+import { lookupMetabolicReference, searchMetabolicDatabase } from '../src/main/reference/metabolicReference'
+import { ReflectionAgent } from '../src/main/engine/agents/ReflectionAgent'
+import type { EngineContext } from '../src/main/engine/context'
+import { experimentBrief } from '../src/shared/workbench'
+import { campaign, design, snapshot } from './fixtures'
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('P2.1 pure-TS LP solver, metabolic verifier, and dynamic KEGG/Rhea lookup', () => {
+  it('solves bounded linear programs accurately and detects infeasibility', () => {
+    // Maximize 3x + 2y subject to x + y <= 4, x <= 2, y <= 3, x,y >= 0 -> optimum at (2, 2) = 10
+    const opt = solveLP({
+      c: [3, 2],
+      A: [[1, 1]],
+      b: [4],
+      sense: ['<='],
+      lb: [0, 0],
+      ub: [2, 3]
+    })
+    expect(opt.status).toBe('optimal')
+    expect(opt.objective).toBeCloseTo(10, 5)
+    expect(opt.x[0]).toBeCloseTo(2, 5)
+    expect(opt.x[1]).toBeCloseTo(2, 5)
+
+    // Infeasible bounds: x >= 5 and x <= 2
+    const inf = solveLP({
+      c: [1],
+      A: [[1]],
+      b: [5],
+      sense: ['>='],
+      lb: [0],
+      ub: [2]
+    })
+    expect(inf.status).toBe('infeasible')
+  })
+
+  it('flags essential and synthetic-lethal knockouts as infeasible while allowing non-essential edits', () => {
+    const c = campaign()
+    c.host = { preset: 'ecoli' }
+    c.productTarget = 'mevalonate'
+
+    const viable = {
+      ...design('viable'),
+      interventions: [{ type: 'knockout' as const, targets: ['ldhA', 'ackA'], details: 'Remove fermentation byproducts' }]
+    }
+    const simViable = verifyDesignStoichiometry(c, viable)
+    expect(simViable.backend).toBe('core-ts')
+    expect(simViable.verdict).toBe('feasible')
+    expect(simViable.growthRatio).toBeGreaterThan(0.8)
+    expect(simViable.essentialityAlerts).toEqual([])
+    expect(simViable.theoreticalYield?.maxYieldGPerG).toBeCloseTo(0.759, 2)
+
+    const essentialKo = {
+      ...design('lethal'),
+      interventions: [{ type: 'knockout' as const, targets: ['pgk'], details: 'Delete phosphoglycerate kinase' }]
+    }
+    const simEssential = verifyDesignStoichiometry(c, essentialKo)
+    expect(simEssential.verdict).toBe('infeasible')
+    expect(simEssential.growthRatio).toBe(0)
+    expect(simEssential.essentialityAlerts[0]).toContain('Essential gene knockout')
+
+    const synthLethal = {
+      ...design('sl'),
+      interventions: [{ type: 'knockout' as const, targets: ['pfkA', 'pfkB'], details: 'Double PFK deletion' }]
+    }
+    const simSL = verifyDesignStoichiometry(c, synthLethal)
+    expect(simSL.verdict).toBe('infeasible')
+    expect(simSL.essentialityAlerts[0]).toContain('Synthetic lethal')
+  })
+
+  it('detects thermodynamic yield ceiling violations and computes pathway MDF & cofactor balance', () => {
+    const c = campaign()
+    c.host = { preset: 'ecoli' }
+    c.productTarget = 'lactate'
+    c.labContext = {
+      metric: 'yield',
+      baselineValue: 0.75,
+      targetValue: 0.95,
+      unit: 'g/g',
+      carbonSource: 'glucose'
+    }
+    c.engineering = {
+      hosts: [],
+      selectedPathwayId: 'p1',
+      pathways: [{
+        id: 'p1',
+        hostKey: '["ecoli","",""]',
+        source: 'scientist',
+        title: 'Homofermentative lactate',
+        summary: 'Pyruvate to lactate',
+        limitations: 'None',
+        evidence: 'reported-in-host',
+        citations: [{ title: 'Ref' }],
+        reactions: [
+          { name: 'LDH', reactants: ['Pyruvate', 'NADH'], products: ['Lactate', 'NAD+'], reversible: false }
+        ]
+      }]
+    }
+
+    const overOptimistic = {
+      ...design('over'),
+      quantPrediction: { metric: 'yield' as const, direction: 'increase' as const, relativeChange: 0.5 },
+      interventions: [{ type: 'overexpression' as const, targets: ['ldhA'], details: 'Boost LDH' }]
+    }
+    const sim = verifyDesignStoichiometry(c, overOptimistic)
+    // Max theoretical yield of lactate from glucose by electron balance is 1.0 g/g (24/12 * 90.08/180.16 = 1.000)
+    // 0.75 * 1.5 = 1.125 > 1.000 -> exceeds thermodynamic ceiling!
+    expect(sim.theoreticalYield?.exceedsThermodynamicLimit).toBe(true)
+    expect(sim.verdict).toBe('infeasible')
+    expect(sim.cofactorBalance?.summary).toContain('NADH')
+    expect(typeof sim.mdfKjMol).toBe('number')
+    expect(sim.mdfKjMol!).toBeGreaterThan(0)
+  })
+
+  it('falls back cleanly to core-ts when optional Python GEM sidecar is disabled or unavailable', async () => {
+    const c = campaign()
+    c.host = { preset: 'scerevisiae' }
+    const d = {
+      ...design('y1'),
+      interventions: [{ type: 'knockout' as const, targets: ['ADH1'], details: 'Reduce ethanol' }]
+    }
+    const sim = await verifyDesignWithFallback(c, d, { enabled: true, pythonCommand: 'nonexistent-python-binary', modelPaths: { scerevisiae: '/no/such/model.xml' } })
+    expect(sim.backend).toBe('core-ts')
+    expect(sim.modelId).toBe('yeast-core-ts')
+  })
+
+  it('runs deterministic simulation inside ReflectionAgent and includes summary in experimentBrief', async () => {
+    const c = campaign()
+    c.host = { preset: 'ecoli' }
+    const d = {
+      ...design('sim1'),
+      interventions: [{ type: 'knockout' as const, targets: ['ldhA'], details: 'Delete ldhA' }]
+    }
+    const complete = vi.fn(async () => ({
+      text: JSON.stringify({ verdict: 'pass', scores: { safety: 9, plausibility: 8 }, narrative: 'Mechanistically sound.' }),
+      model: 'test',
+      usage: { inputTokens: 10, outputTokens: 10 }
+    }))
+    const ctx = {
+      llm: { complete },
+      store: { getResultsForDesign: () => [], getDesigns: () => [d], getResults: () => [] },
+      deepResearch: { available: false },
+      codexomics: { available: false },
+      settings: { safety: { enforceBiosafety: true } },
+      upsertDesign: vi.fn(),
+      addReview: vi.fn(),
+      log: vi.fn(),
+      newId: () => 'rev1',
+      knowledgeContext: vi.fn().mockResolvedValue(undefined),
+      simulateDesign: async (camp: typeof c, target: typeof d) => verifyDesignStoichiometry(camp, target)
+    } as unknown as EngineContext
+
+    await new ReflectionAgent(ctx).review(c, d, 'simulation')
+    expect(d.simulation?.backend).toBe('core-ts')
+    const prompt = (complete.mock.calls[0] as unknown as [{ prompt: string }])[0].prompt
+    expect(prompt).toContain('DETERMINISTIC METABOLIC & THERMODYNAMIC SIMULATION')
+    expect(prompt).toContain('ecoli-core-ts')
+
+    const snap = snapshot()
+    snap.designs = [d]
+    expect(experimentBrief(snap, [d])).toContain('Deterministic metabolic & thermodynamic verification')
+  })
+
+  it('supports dynamic KEGG pathways/reactions and free-text search', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response('ENTRY       map00900\nNAME        Terpenoid backbone biosynthesis\n///'))
+      .mockResolvedValueOnce(new Response('path:map00900\trn:R02061\n'))
+      .mockResolvedValueOnce(new Response([
+        'ENTRY       R02061                      Reaction',
+        'NAME        HMG-CoA reductase',
+        'DEFINITION  (R)-Mevalonate + CoA + 2 NADP+ <=> (S)-3-Hydroxy-3-methylglutaryl-CoA + 2 NADPH + 2 H+',
+        'EQUATION    C00418 + C00010 + 2 C00006 <=> C00356 + 2 C00005 + 2 C00080',
+        'ENZYME      1.1.1.34',
+        '///'
+      ].join('\n')))
+    vi.stubGlobal('fetch', fetch)
+
+    const dyn = await lookupMetabolicReference('map00900')
+    expect(dyn).toMatchObject({
+      kind: 'pathway',
+      id: 'map00900',
+      name: 'Terpenoid backbone biosynthesis'
+    })
+    if (dyn.kind !== 'enzyme') {
+      expect(dyn.reactions[0].ecNumbers).toEqual(['1.1.1.34'])
+      expect(dyn.reactions[0].networkReaction.reactants).toContain('(R)-Mevalonate')
+    }
+
+    const searchFetch = vi.fn()
+      .mockResolvedValueOnce(new Response('path:map00900\tTerpenoid backbone biosynthesis\n'))
+      .mockResolvedValueOnce(new Response('rn:R02061\t(R)-Mevalonate + CoA\n'))
+      .mockResolvedValueOnce(new Response('ec:1.1.1.34\thydroxymethylglutaryl-CoA reductase\n'))
+    vi.stubGlobal('fetch', searchFetch)
+    const hits = await searchMetabolicDatabase('mevalonate')
+    expect(hits.map((h) => h.id)).toEqual(['map00900', 'R02061', '1.1.1.34'])
+  })
+})

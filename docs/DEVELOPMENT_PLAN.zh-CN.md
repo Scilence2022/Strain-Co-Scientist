@@ -107,20 +107,16 @@
 
 ## 5. P2 阶段 — 计算生物学硬核验证与实验科学化
 
-### P2.1 混合神经-符号代谢验证引擎（GEM / FBA / 热力学 MDF）
-- 通过本地 Sidecar 或计算型 MCP 接入 COBRApy + eQuilibrator，内置常见工业底盘标准代谢模型（*E. coli* `iML1515`、*S. cerevisiae* `Yeast9`、*C. glutamicum* `iCW773`、*B. subtilis* `iYO844`、*P. putida* `iJN1463`）。
-- 在 `Reflection` 中引入确定性硬门控验证：
-  - 目标碳源与培养基下的基因必需性与合成致死检查；
-  - 化学计量理论最大产率、碳/电子守恒与辅因子（NADH/NADPH/ATP）平衡校验；
-  - 异源通路热力学 MDF（Max-min Driving Force）瓶颈反应定位；
-  - FBA / pFBA / MOMA / OptKnock 通量重分配仿真结果结构化写入 `SimulationEvidence`。
-- 将静态两条通路的 `metabolicReference.ts` 升级为对接 KEGG / Rhea / BRENDA / UniProt 的动态通路与酶动力学查询引擎。
+### P2.1 混合神经-符号代谢验证引擎（GEM / FBA / 热力学 MDF）（PR-A 已完成）
+- [x] 构建双层确定性验证引擎（`src/main/simulation/`）：零依赖纯 TS 两阶段单纯形 LP 求解器（`LpSolver.ts`）、覆盖 6 大内建底盘的中心碳代谢化学计量模型库（`CoreModels.ts`）、集成 FBA 生长比/必需基因/合成致死/电子守恒产率上限/热力学 MDF 瓶颈定位的校验器（`MetabolicVerifier.ts`），以及可选的本地 Python COBRApy/GEM Sidecar 适配器（`GemSidecar.ts` + `scripts/metabolic_sidecar.py`）。
+- [x] 将确定性仿真结果接入 `ReflectionAgent`（`full` / `deep-verification` / `simulation`）、`designToText()`、`DesignsExplorer.tsx`（支持单方案即时仿真）及 `experimentBrief` 导出报告。
+- [x] 升级 `src/main/reference/metabolicReference.ts` 与 `MetabolicReference.tsx`，支持动态 KEGG 通路（`mapXXXXX`）/反应（`RXXXXX`）/EC 号查询、关键词目录检索（`searchMetabolicDatabase`）及一键导入至当前候选通路反应网络。
 
-### P2.2 覆盖率驱动搜索、帕累托前沿与不确定度排序
-- 以 **质量-多样性（MAP-Elites）覆盖矩阵** 替代固定取模调度，基于 `researchPlan.focusAreas` × 代谢机制类别 × 改造复杂度动态分配算力。
-- 将朴素 Elo 升级为**不确定度感知的 Bradley-Terry / OpenSkill 排序**（保留确定性权重回放），按信息增益安排赛程。
-- 新增**帕累托前沿与下一批湿实验组合推荐（Batch Portfolio Selector）**，推荐机制正交、风险互补、构建成本可控的 4–8 株并行湿实验组合。
-- 将 `ProximityAgent` 升级为实体特征 + 语义嵌入聚类，并为头部设计引入独立上下文的多轮正反方对抗辩论。
+### P2.2 覆盖率驱动搜索、帕累托前沿与不确定度排序（PR-A 已完成）
+- [x] 实现 MAP-Elites 质量-多样性覆盖网格（`src/main/engine/CoverageGrid.ts`），联合代谢机制类别 × 改造复杂度与 `researchPlan.focusAreas` 缺口动态引导 `Supervisor` 与 `GenerationAgent` 探索。
+- [x] 实现不确定度感知的 OpenSkill $(\mu, \sigma)$ 评分回放与同轮不相交的信息增益赛程配对（`src/main/engine/tournament/Rating.ts`），完整保留原有确定性 Elo 权重回放。
+- [x] 实现多目标帕累托前沿与正交湿实验批次组合推荐（`src/shared/pareto.ts`），并在 `DesignsExplorer.tsx` 提供一键批量列入清单能力。
+- [x] 升级 `ProximityAgent` 为生物实体归一化 + 余弦混合相似度，并在 `RankingAgent.ts` 与 `TournamentConfigEditor.tsx` 中新增可选的三阶段分离上下文多智能体对抗辩论（`debateStyle = 'multi-agent'`）。
 
 ### P2.3 真实菌株基因型谱系、批量实验导入与 DoE 自动设计
 - 引入 `StrainInstance` 模型记录真实湿实验的增量基因型树（如 `WT → ΔldhA → ΔldhA ΔpflB → +mvaES`），通过父子菌株差分归因自动分离单基因边际效应与上位性冲突。

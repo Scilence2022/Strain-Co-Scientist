@@ -158,6 +158,16 @@ export function experimentBrief(snapshot: CampaignSnapshot, designs: StrainDesig
       predictionLabel(d),
       `Prediction reference: ${d.quantPrediction?.baselineNote || 'Not specified'}`,
       '',
+      ...(d.simulation ? [
+        '### Deterministic metabolic & thermodynamic verification',
+        `- Solver: ${d.simulation.backend} (${d.simulation.modelId}) · Verdict: ${d.simulation.verdict}`,
+        ...(typeof d.simulation.growthRatio === 'number' ? [`- FBA growth ratio (mutant/WT): ${(d.simulation.growthRatio * 100).toFixed(1)}%`] : []),
+        ...(d.simulation.theoreticalYield ? [`- Theoretical yield ceiling (${d.simulation.theoreticalYield.carbonSource}): ${d.simulation.theoreticalYield.maxYieldGPerG} g/g${d.simulation.theoreticalYield.exceedsThermodynamicLimit ? ' [EXCEEDS LIMIT]' : ''}`] : []),
+        ...(d.simulation.cofactorBalance ? [`- Cofactor balance: ${d.simulation.cofactorBalance.summary}`] : []),
+        ...(typeof d.simulation.mdfKjMol === 'number' ? [`- Thermodynamic MDF: ${d.simulation.mdfKjMol.toFixed(2)} kJ/mol`] : []),
+        ...d.simulation.essentialityAlerts.map((a) => `- Essentiality alert: ${a}`),
+        ''
+      ] : []),
       ...(d.metabolicTargets?.length ? [
         '### Metabolic target hypotheses',
         ...d.metabolicTargets.map((target) => {

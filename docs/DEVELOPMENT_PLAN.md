@@ -108,20 +108,16 @@ A full review of `src/main/`, `src/shared/`, `src/renderer/`, and `tests/` ident
 
 ## 5. Phase P2 — Mechanistic Computational Core & Experimental Science
 
-### P2.1 Hybrid Neuro-Symbolic Metabolic Verification (GEM / FBA / Thermodynamics)
-- Integrate a containerized/sidecar computational biology service (COBRApy + eQuilibrator) with curated BiGG/GEM models for built-in hosts (*E. coli* `iML1515`, *S. cerevisiae* `Yeast9`, *C. glutamicum* `iCW773`, *B. subtilis* `iYO844`, *P. putida* `iJN1463`).
-- Run deterministic hard checks during `Reflection`:
-  - Gene essentiality and synthetic lethality under the project's carbon source and medium;
-  - Stoichiometric theoretical yield, carbon/electron balance, and cofactor (NADH/NADPH/ATP) conservation;
-  - Thermodynamic Max-min Driving Force (MDF) bottleneck detection for heterologous routes;
-  - FBA / pFBA / MOMA / OptKnock flux rerouting simulations attached as structured `SimulationEvidence`.
-- Replace the static two-pathway `metabolicReference.ts` catalog with live KEGG / Rhea / BRENDA / UniProt reaction and enzyme kinetics lookup.
+### P2.1 Hybrid Neuro-Symbolic Metabolic Verification (GEM / FBA / Thermodynamics) (Completed in PR-A)
+- [x] Build a dual-layer verification engine (`src/main/simulation/`): zero-dependency pure-TypeScript two-phase Simplex LP solver (`LpSolver.ts`), curated central-carbon stoichiometric models for all 6 built-in chassis (`CoreModels.ts`), deterministic FBA growth-ratio / essentiality / synthetic-lethality / electron-balance yield / MDF bottleneck verifier (`MetabolicVerifier.ts`), and an optional Python COBRApy/eQuilibrator GEM sidecar adapter (`GemSidecar.ts` + `scripts/metabolic_sidecar.py`) with automatic fallback.
+- [x] Wire deterministic simulation into `ReflectionAgent` (`full` / `deep-verification` / `simulation`), `designToText()`, `DesignsExplorer.tsx` (with on-demand simulation trigger), and `experimentBrief` exports.
+- [x] Upgrade `src/main/reference/metabolicReference.ts` and `MetabolicReference.tsx` to support dynamic KEGG pathway (`mapXXXXX`), reaction (`RXXXXX`), and EC lookups, keyword search (`searchMetabolicDatabase`), and one-click reaction import into the project's selected pathway.
 
-### P2.2 Adaptive Coverage-Guided Search, Pareto Frontier & Uncertainty-Aware Ranking
-- Replace modulo scheduling in `Supervisor` with **Quality-Diversity (MAP-Elites)** coverage tracking across `researchPlan.focusAreas` × metabolic mechanism categories × intervention complexity.
-- Upgrade Elo to **uncertainty-aware Bradley-Terry / OpenSkill** rating ($\mu, \sigma$) while retaining deterministic weight replay; schedule matches by information gain.
-- Add a **Pareto Frontier & Batch Portfolio Selector** to recommend orthogonal, risk-balanced 4–8 strain wet-lab batches rather than a flat top-K list.
-- Replace bag-of-words Jaccard in `ProximityAgent` with entity + embedding similarity and upgrade top-tier `debate` matches to multi-turn separated-context Advocate/Critic/Judge debates.
+### P2.2 Adaptive Coverage-Guided Search, Pareto Frontier & Uncertainty-Aware Ranking (Completed in PR-A)
+- [x] Implement MAP-Elites quality-diversity coverage tracking (`src/main/engine/CoverageGrid.ts`) across metabolic categories × intervention complexity and `researchPlan.focusAreas` to guide `Supervisor` and `GenerationAgent`.
+- [x] Add uncertainty-aware OpenSkill $(\mu, \sigma)$ rating replay and disjoint information-gain tournament pairing (`src/main/engine/tournament/Rating.ts`) alongside deterministic Elo weight replay.
+- [x] Implement multi-objective Pareto frontier extraction and orthogonal wet-lab batch portfolio selection (`src/shared/pareto.ts`), surfaced in `DesignsExplorer.tsx`.
+- [x] Upgrade `ProximityAgent` with `canonicalBioTerm` + cosine hybrid similarity, and add opt-in 3-stage separated-context multi-agent debate (`TournamentConfig.debateStyle = 'multi-agent'`) in `RankingAgent.ts` and `TournamentConfigEditor.tsx`.
 
 ### P2.3 Strain Genotype Lineage, Batch Assay Ingestion & DoE
 - Introduce `StrainInstance` to model incremental real-world genotype stacks (e.g., `WT → ΔldhA → ΔldhA ΔpflB → +mvaES`), allowing differential attribution of single-edit effects and epistasis.

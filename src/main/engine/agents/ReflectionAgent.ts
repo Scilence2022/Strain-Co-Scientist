@@ -9,6 +9,7 @@ import { knowledgeQueries, reviewPrompt, SYSTEM_PREAMBLE } from '../prompts'
 import { gatherToolEvidence } from '../ToolLoop'
 import { clampScore, groundingMeta, uniqueTargets, type Grounding } from './util'
 import { resultFingerprint } from '../learn/Calibration'
+import { formatSimulationEvidence } from '../../simulation/MetabolicVerifier'
 
 const PROPOSAL_LIMIT = 3
 
@@ -76,6 +77,19 @@ export class ReflectionAgent {
     let literature: string | undefined
     let geneEvidence: string | undefined
     let citationEvidence: string | undefined
+    let simulationEvidence = formatSimulationEvidence(design.simulation)
+
+    if ((type === 'full' || type === 'deep-verification' || type === 'simulation') && this.ctx.simulateDesign && !design.simulation) {
+      try {
+        design.simulation = await this.ctx.simulateDesign(campaign, design, this.ctx.signal)
+        simulationEvidence = formatSimulationEvidence(design.simulation)
+      } catch (err) {
+        this.ctx.signal?.throwIfAborted()
+        this.ctx.log(campaign.id, 'reflection', 'warning',
+          `Metabolic simulation skipped: ${err instanceof Error ? err.message : String(err)}`,
+          { designId: design.id })
+      }
+    }
 
     if (type === 'full' || type === 'deep-verification') {
       if (this.ctx.deepResearch.available) {
@@ -138,7 +152,7 @@ export class ReflectionAgent {
       geneEvidence,
       results.length ? results : undefined,
       knowledge?.text,
-      { citationEvidence, relatedEvidence, toolEvidence }
+      { citationEvidence, relatedEvidence, toolEvidence, simulationEvidence }
     )}${metaFeedback ? `\n\nMETA-REVIEW FEEDBACK TO HONOUR:\n${metaFeedback}` : ''}`
 
     const res = await this.ctx.llm.complete({

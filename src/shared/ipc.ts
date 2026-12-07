@@ -1,5 +1,5 @@
 import type { EngineeringDecision, MetabolicTargetDraft, PlanningStage } from './engineering'
-import type { MetabolicReference } from './metabolicReference'
+import type { MetabolicReference, MetabolicSearchHit } from './metabolicReference'
 import type { CitationReviewInput, CitationReviewResult } from './citationReview'
 import type { KnowledgeEntry, KnowledgeEntryInput, KnowledgeProposal } from './knowledge'
 import type {
@@ -34,6 +34,7 @@ import type {
   CalibrationProfile,
   ResultOutcome,
   QuantPrediction,
+  SimulationEvidence,
   UsageTotals
 } from './domain'
 
@@ -227,6 +228,8 @@ export interface IpcApi {
   suggestEngineeringOptions(campaignId: string, stage: PlanningStage): Promise<Campaign>
   updateEngineeringPlan(campaignId: string, decision: EngineeringDecision): Promise<Campaign>
   lookupMetabolicReference(id: string): Promise<MetabolicReference>
+  searchMetabolicDatabase(query: string): Promise<MetabolicSearchHit[]>
+  runDesignSimulation(campaignId: string, designId: string): Promise<SimulationEvidence>
 
   // Engine control
   startCampaign(campaignId: string): Promise<void>

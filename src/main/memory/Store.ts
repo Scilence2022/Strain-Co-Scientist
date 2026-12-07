@@ -584,6 +584,7 @@ function mergeSettings(base: AppSettings, raw: Partial<AppSettings>): AppSetting
     },
     run: { ...base.run, ...raw.run },
     safety: { ...base.safety, ...raw.safety },
+    ...(raw.simulation && typeof raw.simulation === 'object' ? { simulation: raw.simulation } : {}),
     ui: { ...base.ui, ...raw.ui }
   }
 }

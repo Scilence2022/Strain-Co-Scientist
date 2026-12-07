@@ -182,6 +182,8 @@ export interface TournamentConfig {
   tieHandling: 'higher-elo' | 'draw'
   /** Elo K-factor (rating volatility per match). */
   kFactor: number
+  /** Single-call simulated debate (default) vs 3-stage separated-context multi-agent debate. */
+  debateStyle?: 'single-call' | 'multi-agent'
 }
 
 export const DEFAULT_TOURNAMENT_CONFIG: TournamentConfig = {
@@ -191,7 +193,8 @@ export const DEFAULT_TOURNAMENT_CONFIG: TournamentConfig = {
   maxPairsPerCycle: 6,
   randomizeOrder: true,
   tieHandling: 'higher-elo',
-  kFactor: 32
+  kFactor: 32,
+  debateStyle: 'single-call'
 }
 
 export interface Campaign {
@@ -419,6 +422,38 @@ export interface DesignLineage {
   strategy?: EvolutionStrategy
 }
 
+export type SimulationBackend = 'core-ts' | 'cobrapy-gem'
+export type SimulationVerdict = 'feasible' | 'caution' | 'infeasible'
+
+export interface SimulationEvidence {
+  backend: SimulationBackend
+  modelId: string
+  computedAt: number
+  verdict: SimulationVerdict
+  /** Mutant / wild-type FBA max growth ratio (0..1+). */
+  growthRatio?: number
+  /** Detected essential single knockouts or synthetic lethal pairs. */
+  essentialityAlerts: string[]
+  /** Carbon/electron-balance theoretical maximum yield estimate. */
+  theoreticalYield?: {
+    maxYieldGPerG: number
+    carbonSource: string
+    exceedsThermodynamicLimit?: boolean
+    note?: string
+  }
+  /** Net cofactor balance across curated pathway reactions / target annotations. */
+  cofactorBalance?: {
+    nadhNet: number
+    nadphNet: number
+    atpNet: number
+    summary: string
+  }
+  /** Max-min Driving Force (kJ/mol) from thermodynamic LP when pathway reactions exist. */
+  mdfKjMol?: number
+  bottleneckReactions?: string[]
+  notes: string[]
+}
+
 export interface StrainDesign {
   id: string
   campaignId: string
@@ -467,6 +502,9 @@ export interface StrainDesign {
 
   /** Proximity clustering assignment (set by Proximity agent). */
   clusterId?: number
+
+  /** Deterministic metabolic/thermodynamic verification evidence (P2.1). */
+  simulation?: SimulationEvidence
 }
 
 // ---------------------------------------------------------------------------
@@ -893,6 +931,13 @@ export interface AppSettings {
   safety: {
     /** Hard gate: reject designs that fail the safety criterion. */
     enforceBiosafety: boolean
+  }
+  simulation?: {
+    /** Enable optional local Python COBRApy/eQuilibrator GEM sidecar when configured. */
+    enabled: boolean
+    pythonCommand?: string
+    sidecarScriptPath?: string
+    modelPaths?: Partial<Record<HostPresetId, string>>
   }
   ui: {
     /** Colour theme for the interface. */

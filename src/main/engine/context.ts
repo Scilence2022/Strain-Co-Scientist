@@ -5,11 +5,13 @@ import type {
   AgentRole,
   AppSettings,
   CalibrationProfile,
+  Campaign,
   Citation,
   ExperimentalResult,
   Match,
   MetaReview,
   Review,
+  SimulationEvidence,
   StrainDesign,
   SystemStatistics,
   TaskRecord
@@ -28,6 +30,12 @@ export type CitationVerifierFn = (
   design: StrainDesign,
   signal?: AbortSignal
 ) => Promise<{ citations: Citation[]; updated: boolean; summary?: string }>
+
+export type DesignSimulatorFn = (
+  campaign: Campaign,
+  design: StrainDesign,
+  signal?: AbortSignal
+) => Promise<SimulationEvidence>
 
 /**
  * Shared services and persistence/emit helpers handed to every agent. Centralises
@@ -49,7 +57,9 @@ export class EngineContext {
     /** Extensible MCP manager (generic registry tools); optional in isolated unit tests. */
     public readonly mcp?: McpManager,
     /** Automated citation verifier for Reflection reviews; optional in offline tests. */
-    public readonly verifyCitations?: CitationVerifierFn
+    public readonly verifyCitations?: CitationVerifierFn,
+    /** Deterministic metabolic & thermodynamic simulator (P2.1). */
+    public readonly simulateDesign?: DesignSimulatorFn
   ) {}
 
   /** Give each campaign its own cancellation and token-usage accounting scope while sharing services. */
@@ -77,7 +87,8 @@ export class EngineContext {
       this.knowledge,
       this.proposals,
       this.mcp,
-      this.verifyCitations
+      this.verifyCitations,
+      this.simulateDesign
     )
   }
 

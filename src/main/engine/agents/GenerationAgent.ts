@@ -20,7 +20,8 @@ export class GenerationAgent {
     count: number,
     cycle: number,
     metaFeedback?: string,
-    empiricalPriors?: string
+    empiricalPriors?: string,
+    underexploredHint?: string
   ): Promise<StrainDesign[]> {
     const existingTitles = this.ctx.store.getDesigns(campaign.id).filter((d) => inEngineeringScope(campaign, d)).map((d) => d.title)
 
@@ -50,6 +51,7 @@ export class GenerationAgent {
       literature,
       knowledge: knowledge?.text,
       toolEvidence,
+      underexploredHint,
       metaFeedback,
       empiricalPriors,
       existingTitles: existingTitles.slice(-20)
