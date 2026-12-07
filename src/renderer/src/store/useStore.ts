@@ -310,5 +310,6 @@ function patchSnapshot(snap: CampaignSnapshot, event: EngineEvent): CampaignSnap
       ...snap,
       calibration: [...(snap.calibration ?? []).filter((c) => c.at !== event.calibration.at || c.cycle !== event.calibration.cycle), event.calibration]
     }
+    case 'usage-updated': return { ...snap, usage: event.usage }
   }
 }

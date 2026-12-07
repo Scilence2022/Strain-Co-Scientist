@@ -1,14 +1,128 @@
 import { resolveMaxOutputTokens } from '@shared/models'
-import type { ClientConfig, LLMClient, LLMResponse, ModelRequest } from './types'
+import type { ClientConfig, LLMClient, LLMResponse, LLMUsage, ModelRequest } from './types'
 import { getProvider, resolveBaseUrl, type ProviderDefinition } from '@shared/providers'
+import type { LLMProvider } from '@shared/domain'
+
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504])
+const DEFAULT_MAX_RETRIES = 2
+const DEFAULT_RETRY_BASE_DELAY_MS = 500
+const MAX_RETRY_DELAY_MS = 15_000
+
+/**
+ * Provider/model-specific request parameter overrides isolated from transport
+ * logic so gateway quirks don't scatter inline across `complete()`.
+ */
+function providerRequestExtras(provider: LLMProvider, model: string): Record<string, unknown> {
+  // The Zhongkeyu gateway enables thinking by default on this alias, which can
+  // consume the entire output budget before bounded JSON requests emit text.
+  if (provider === 'zhongkeyu' && model === 'deepseek-v4.1-flash') {
+    return { thinking: { type: 'disabled' }, reasoning_effort: 'none' }
+  }
+  return {}
+}
+
+function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined
+  const seconds = Number(header.trim())
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(MAX_RETRY_DELAY_MS, Math.round(seconds * 1000))
+  }
+  const timestamp = Date.parse(header)
+  if (Number.isFinite(timestamp)) {
+    return Math.min(MAX_RETRY_DELAY_MS, Math.max(0, timestamp - Date.now()))
+  }
+  return undefined
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    signal.throwIfAborted()
+    return Promise.resolve()
+  }
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason)
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function extractUsage(raw: any): LLMUsage {
+  const cached = raw?.prompt_tokens_details?.cached_tokens ?? raw?.prompt_cache_hit_tokens
+  return {
+    inputTokens: raw?.prompt_tokens ?? 0,
+    outputTokens: raw?.completion_tokens ?? 0,
+    ...(typeof cached === 'number' && Number.isFinite(cached) ? { cacheReadTokens: cached } : {})
+  }
+}
+
+async function readSseCompletion(res: Response, model: string): Promise<LLMResponse> {
+  if (!res.body) throw new Error('LLM returned an empty event stream')
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let text = ''
+  let stopReason: string | undefined
+  let usage: LLMUsage = { inputTokens: 0, outputTokens: 0 }
+
+  const consumeLine = (line: string) => {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('data:')) return
+    const payload = trimmed.slice(5).trim()
+    if (!payload || payload === '[DONE]') return
+    let chunk: any
+    try {
+      chunk = JSON.parse(payload)
+    } catch {
+      return
+    }
+    const choice = chunk?.choices?.[0]
+    const piece = choice?.delta?.content ?? choice?.message?.content
+    if (typeof piece === 'string') text += piece
+    if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
+      stopReason = choice.finish_reason
+    }
+    if (chunk?.usage) usage = extractUsage(chunk.usage)
+  }
+
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() ?? ''
+      for (const line of lines) consumeLine(line)
+    }
+    buffer += decoder.decode()
+    if (buffer) {
+      for (const line of buffer.split(/\r?\n/)) consumeLine(line)
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+  }
+
+  if (!text.trim()) throw new Error('LLM returned no text content')
+  return { text, model, stopReason, usage }
+}
 
 /**
  * OpenAI-compatible chat-completions client.
  *
  * Drives every non-Anthropic provider in the catalogue. Built from a
  * {@link ClientConfig} for a single provider account; the model id for each
- * request is supplied by the router via `req.model`. Temperature is honoured
- * here (unlike the Anthropic path, where it is removed on Opus 4.8).
+ * request is supplied by the router via `req.model`. Supports SSE streaming,
+ * bounded retries with exponential backoff on transient 429/5xx responses, and
+ * cache-hit token accounting where reported by the provider.
  */
 export class OpenAICompatibleClient implements LLMClient {
   private cfg: ClientConfig
@@ -39,14 +153,13 @@ export class OpenAICompatibleClient implements LLMClient {
     // Adaptive output budget: clamp to the model's real max-output ceiling
     // (e.g. DeepSeek V4 emits up to 384K tokens, far above Claude's 128K).
     const maxTokens = resolveMaxOutputTokens(model, req.maxTokens ?? this.cfg.maxTokensFallback)
-    const isZhongkeyuFlash = this.cfg.provider === 'zhongkeyu' && model === 'deepseek-v4.1-flash'
+    const wantsStream = req.stream ?? maxTokens >= 8_000
     const body = {
       model,
-      // The gateway enables thinking by default, which can consume the entire
-      // output budget before a bounded planning or review request returns JSON.
-      ...(isZhongkeyuFlash ? { thinking: { type: 'disabled' }, reasoning_effort: 'none' } : {}),
+      ...providerRequestExtras(this.cfg.provider, model),
       max_tokens: maxTokens,
       temperature: this.cfg.temperature,
+      ...(wantsStream ? { stream: true, stream_options: { include_usage: true } } : {}),
       messages: [
         { role: 'system', content: req.system },
         { role: 'user', content: req.prompt }
@@ -61,42 +174,67 @@ export class OpenAICompatibleClient implements LLMClient {
     if (this.cfg.apiKey.trim()) {
       headers['Authorization'] = `Bearer ${this.cfg.apiKey}`
     }
-    // Non-streaming completions with large outputs may take several minutes.
+    // Completions with large outputs may take several minutes.
     const defaultTimeout = Math.max(this.provider?.completionTimeoutSeconds ?? 120, maxTokens >= 8_000 ? 300 : 120)
     const timeoutMs = (this.cfg.timeoutSeconds ?? defaultTimeout) * 1000
     const deadline = AbortSignal.timeout(timeoutMs)
     const signal = req.signal ? AbortSignal.any([req.signal, deadline]) : deadline
     const providerLabel = this.provider?.label ?? this.cfg.provider
+    const maxRetries = Math.max(0, req.maxRetries ?? this.cfg.maxRetries ?? DEFAULT_MAX_RETRIES)
+    const baseDelayMs = Math.max(0, this.cfg.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS)
+
+    let lastHttpError: Error | undefined
     try {
-      const res = await fetch(`${this.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal
-      })
-      if (!res.ok) {
-        const errText = await res.text().catch(() => {
-          signal.throwIfAborted()
-          return ''
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        const res = await fetch(`${this.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal
         })
-        const detail = errText || res.statusText
-        const safeDetail = this.cfg.apiKey ? detail.replaceAll(this.cfg.apiKey, '[redacted]') : detail
-        throw new Error(`LLM request failed (${providerLabel} ${res.status}): ${safeDetail}`)
-      }
-      const json: any = await res.json()
-      const text = json.choices?.[0]?.message?.content
-      if (typeof text !== 'string' || !text.trim()) {
-        throw new Error('LLM returned no text content')
-      }
-      return {
-        text,
-        model,
-        stopReason: json.choices?.[0]?.finish_reason ?? undefined,
-        usage: {
-          inputTokens: json.usage?.prompt_tokens ?? 0,
-          outputTokens: json.usage?.completion_tokens ?? 0
+        if (!res || typeof res.ok !== 'boolean') {
+          if (lastHttpError) throw lastHttpError
+          throw new Error(`LLM request failed (${providerLabel}): invalid HTTP response`)
+        }
+        if (!res.ok) {
+          const errText = await res.text().catch(() => {
+            signal.throwIfAborted()
+            return ''
+          })
+          const detail = errText || res.statusText
+          const safeDetail = this.cfg.apiKey ? detail.replaceAll(this.cfg.apiKey, '[redacted]') : detail
+          const error = new Error(`LLM request failed (${providerLabel} ${res.status}): ${safeDetail}`)
+          if (RETRYABLE_STATUSES.has(res.status) && attempt < maxRetries) {
+            lastHttpError = error
+            const retryAfter = parseRetryAfterMs(res.headers.get('retry-after'))
+            const backoff = retryAfter ?? Math.min(
+              MAX_RETRY_DELAY_MS,
+              Math.round(baseDelayMs * (2 ** attempt) * (0.75 + Math.random() * 0.5))
+            )
+            await sleepAbortable(backoff, signal)
+            continue
+          }
+          throw error
+        }
+
+        const contentType = res.headers.get('content-type')?.toLowerCase() ?? ''
+        if (contentType.includes('text/event-stream')) {
+          return await readSseCompletion(res, model)
+        }
+
+        const json: any = await res.json()
+        const text = json.choices?.[0]?.message?.content
+        if (typeof text !== 'string' || !text.trim()) {
+          throw new Error('LLM returned no text content')
+        }
+        return {
+          text,
+          model,
+          stopReason: json.choices?.[0]?.finish_reason ?? undefined,
+          usage: extractUsage(json.usage)
         }
       }
+      throw lastHttpError ?? new Error(`LLM request failed (${providerLabel})`)
     } catch (err) {
       if (deadline.aborted && signal.reason === deadline.reason) {
         throw new Error(`LLM request to ${providerLabel} (${model}) timed out after ${timeoutMs / 1000} seconds`, { cause: err })
@@ -111,7 +249,9 @@ export class OpenAICompatibleClient implements LLMClient {
       system: 'You are a connectivity probe.',
       prompt: 'Reply with the single word: ready',
       maxTokens: 16,
-      effort: 'low'
+      effort: 'low',
+      stream: false,
+      maxRetries: 0
     })
     return res.text.trim()
   }

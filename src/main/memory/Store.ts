@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type {
   ActivityEvent,
+  AgentRole,
   AppSettings,
   CalibrationProfile,
   Campaign,
@@ -30,10 +31,18 @@ import type {
   Review,
   StrainDesign,
   SystemStatistics,
-  TaskRecord
+  TaskRecord,
+  UsageCounter,
+  UsageTotals
 } from '@shared/domain'
-import { DEFAULT_SETTINGS, evidenceGradeFor } from '@shared/domain'
+import { DEFAULT_SETTINGS, emptyUsageCounter, emptyUsageTotals, evidenceGradeFor } from '@shared/domain'
 import { completionTimeoutSchema, modelPresetsSchema, providerProfilesSchema, settingsSchema } from '@shared/validation'
+import {
+  decryptSettingsSecrets,
+  electronSecretCipher,
+  encryptSettingsSecrets,
+  type SecretCipher
+} from './SecretStore'
 
 const MAX_EVENTS = 2000
 
@@ -48,15 +57,40 @@ function emptySnapshot(campaign: Campaign): CampaignSnapshot {
     tasks: [],
     events: [],
     results: [],
-    calibration: []
+    calibration: [],
+    usage: emptyUsageTotals()
   }
+}
+
+function normalizeUsageCounter(raw: Partial<UsageCounter> | undefined): UsageCounter {
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+  return {
+    inputTokens: num(raw?.inputTokens),
+    outputTokens: num(raw?.outputTokens),
+    cacheReadTokens: num(raw?.cacheReadTokens),
+    cacheCreationTokens: num(raw?.cacheCreationTokens),
+    calls: num(raw?.calls)
+  }
+}
+
+function normalizeUsageTotals(raw: Partial<UsageTotals> | undefined): UsageTotals {
+  const base = normalizeUsageCounter(raw)
+  const byAgent: Partial<Record<AgentRole, UsageCounter>> = {}
+  if (raw?.byAgent && typeof raw.byAgent === 'object') {
+    for (const [role, counter] of Object.entries(raw.byAgent)) {
+      if (counter && typeof counter === 'object') {
+        byAgent[role as AgentRole] = normalizeUsageCounter(counter)
+      }
+    }
+  }
+  return { ...base, byAgent }
 }
 
 /**
  * Backfill collections added after a snapshot was first written. `loadAll` casts
  * persisted JSON straight to CampaignSnapshot (no schema migration), so older
- * stores lack `results`/`calibration`; without this they'd be `undefined` and
- * every reader would have to guard. Also recomputes each design's cached
+ * stores lack `results`/`calibration`/`usage`; without this they'd be `undefined`
+ * and every reader would have to guard. Also recomputes each design's cached
  * evidence grade from its results so the comparators stay authoritative even if
  * the cache was written by an older build.
  */
@@ -64,6 +98,7 @@ function normalizeSnapshot(snap: CampaignSnapshot): CampaignSnapshot {
   for (const key of ['designs', 'reviews', 'matches', 'metaReviews', 'statistics', 'tasks', 'events', 'results', 'calibration'] as const) {
     if (!Array.isArray(snap[key])) (snap[key] as unknown[]) = []
   }
+  snap.usage = normalizeUsageTotals(snap.usage)
   for (const d of snap.designs) {
     d.evidence = evidenceGradeFor(snap.results.filter((r) => r.designId === d.id))
   }
@@ -79,8 +114,10 @@ export class Store {
   private flushTimer: NodeJS.Timeout | null = null
   private settings: AppSettings = structuredClone(DEFAULT_SETTINGS)
   private writes: Promise<unknown> = Promise.resolve()
+  private cipher: SecretCipher
 
-  constructor(rootOverride?: string) {
+  constructor(rootOverride?: string, cipher: SecretCipher = electronSecretCipher()) {
+    this.cipher = cipher
     this.root = rootOverride ?? join(app.getPath('userData'), 'data')
     this.campaignsDir = join(this.root, 'campaigns')
     this.settingsPath = join(this.root, 'settings.json')
@@ -96,8 +133,9 @@ export class Store {
 
   async saveSettings(settings: AppSettings): Promise<AppSettings> {
     const copy = structuredClone(settings)
+    const onDisk = encryptSettingsSecrets(copy, this.cipher)
     return this.enqueue(async () => {
-      await this.atomicWrite(this.settingsPath, copy)
+      await this.atomicWrite(this.settingsPath, onDisk)
       this.settings = copy
       return this.getSettings()
     })
@@ -109,8 +147,11 @@ export class Store {
     if (existsSync(this.settingsPath)) {
       try {
         const raw = JSON.parse(readFileSync(this.settingsPath, 'utf8'))
-        // Merge to tolerate older settings files missing new keys.
-        this.settings = settingsSchema.parse(mergeSettings(DEFAULT_SETTINGS, raw)) as AppSettings
+        // Merge to tolerate older settings files missing new keys, then decrypt
+        // any OS-keychain-encrypted credentials (passing legacy plaintext through).
+        const merged = mergeSettings(DEFAULT_SETTINGS, raw)
+        const decrypted = decryptSettingsSecrets(merged, this.cipher)
+        this.settings = settingsSchema.parse(decrypted) as AppSettings
       } catch {
         this.settings = structuredClone(DEFAULT_SETTINGS)
       }
@@ -344,6 +385,33 @@ export class Store {
       snap.events.splice(0, snap.events.length - MAX_EVENTS)
     }
     this.markDirty(event.campaignId)
+  }
+
+  /** Accumulate token usage for a completed LLM call and return the updated totals. */
+  recordUsage(
+    campaignId: string,
+    agent: AgentRole,
+    usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number }
+  ): UsageTotals | undefined {
+    const snap = this.cache.get(campaignId)
+    if (!snap) return undefined
+    const totals = snap.usage ?? (snap.usage = emptyUsageTotals())
+    const add = (target: UsageCounter) => {
+      target.inputTokens += Math.max(0, Math.round(usage.inputTokens || 0))
+      target.outputTokens += Math.max(0, Math.round(usage.outputTokens || 0))
+      target.cacheReadTokens += Math.max(0, Math.round(usage.cacheReadTokens || 0))
+      target.cacheCreationTokens += Math.max(0, Math.round(usage.cacheCreationTokens || 0))
+      target.calls += 1
+    }
+    add(totals)
+    const perAgent = totals.byAgent[agent] ?? (totals.byAgent[agent] = emptyUsageCounter())
+    add(perAgent)
+    this.markDirty(campaignId)
+    return structuredClone(totals)
+  }
+
+  getUsage(campaignId: string): UsageTotals {
+    return structuredClone(this.cache.get(campaignId)?.usage ?? emptyUsageTotals())
   }
 
   /** Latest meta-review feedback (used to inject into agent prompts). */

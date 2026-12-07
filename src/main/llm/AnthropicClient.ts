@@ -33,24 +33,33 @@ export class AnthropicClient implements LLMClient {
     const maxTokens = resolveMaxOutputTokens(model, req.maxTokens ?? this.cfg.maxTokensFallback)
 
     // Built as `any` so newer API fields (output_config.effort, adaptive
-    // thinking) pass through regardless of the installed SDK's static types.
+    // thinking, prompt caching cache_control) pass through regardless of the
+    // installed SDK's static types.
+    const system = req.system
+      ? [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }]
+      : undefined
     const params: any = {
       model,
       max_tokens: maxTokens,
-      system: req.system,
+      ...(system ? { system } : {}),
       messages: [{ role: 'user', content: req.prompt }],
       // effort is GA on Opus 4.6+/Sonnet 4.6 (no beta header needed).
       output_config: { effort: req.effort ?? 'high' },
       ...(req.think ? { thinking: { type: 'adaptive' } } : {})
     }
 
-    const stream = this.client.messages.stream(params, { signal: req.signal, timeout: 120_000, maxRetries: 1 })
+    const stream = this.client.messages.stream(params, {
+      signal: req.signal,
+      timeout: 120_000,
+      maxRetries: req.maxRetries ?? this.cfg.maxRetries ?? 2
+    })
     const message = await stream.finalMessage()
 
     const text = message.content
       .filter((b): b is Anthropic.TextBlock => b.type === 'text')
       .map((b) => b.text)
       .join('')
+    const usageAny = message.usage as unknown as Record<string, number | undefined>
 
     return {
       text,
@@ -58,7 +67,13 @@ export class AnthropicClient implements LLMClient {
       stopReason: message.stop_reason ?? undefined,
       usage: {
         inputTokens: message.usage.input_tokens,
-        outputTokens: message.usage.output_tokens
+        outputTokens: message.usage.output_tokens,
+        ...(typeof usageAny?.cache_read_input_tokens === 'number'
+          ? { cacheReadTokens: usageAny.cache_read_input_tokens }
+          : {}),
+        ...(typeof usageAny?.cache_creation_input_tokens === 'number'
+          ? { cacheCreationTokens: usageAny.cache_creation_input_tokens }
+          : {})
       }
     }
   }

@@ -40,18 +40,31 @@ export class EngineContext {
     public readonly proposals?: KnowledgeProposals
   ) {}
 
-  /** Give each campaign its own cancellation scope while sharing services. */
-  forRun(signal: AbortSignal): EngineContext {
+  /** Give each campaign its own cancellation and token-usage accounting scope while sharing services. */
+  forRun(signal?: AbortSignal, campaignId?: string): EngineContext {
     const llm: LLMClient = {
       complete: async (req) => {
-        signal.throwIfAborted()
+        signal?.throwIfAborted()
         const result = await this.llm.complete({ ...req, signal })
-        signal.throwIfAborted()
+        signal?.throwIfAborted()
+        if (campaignId && result?.usage) {
+          this.recordUsage(campaignId, req.agent, result.usage)
+        }
         return result
       },
       ping: (model) => this.llm.ping(model)
     }
     return new EngineContext(this.store, llm, this.deepResearch, this.codexomics, this.settings, this.emitter, signal, this.knowledge, this.proposals)
+  }
+
+  recordUsage(
+    campaignId: string,
+    agent: AgentRole,
+    usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number }
+  ): void {
+    if (typeof this.store?.recordUsage !== 'function') return
+    const totals = this.store.recordUsage(campaignId, agent, usage)
+    if (totals) this.emit({ kind: 'usage-updated', campaignId, usage: totals })
   }
 
   emit(event: EngineEvent): void {

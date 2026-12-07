@@ -21,8 +21,10 @@ import { MetaReviewAgent } from './agents/MetaReviewAgent'
 import { parseGoalPrompt, resultsToText, SYSTEM_PREAMBLE, type GenerationStrategy } from './prompts'
 import { calibrationNote, computeCalibration, resultFingerprint } from './learn/Calibration'
 import { parseJsonLoose } from '../llm'
+import { uniqueTargets } from './agents/util'
 
 const GEN_STRATEGIES: GenerationStrategy[] = ['literature', 'debate', 'assumptions', 'expansion']
+const DEEP_REVIEW_TYPES: ReviewType[] = ['deep-verification', 'simulation', 'observation', 'tournament']
 const EVO_STRATEGIES: EvolutionStrategy[] = [
   'grounding-enhancement',
   'feasibility',
@@ -55,7 +57,7 @@ export class Supervisor {
     private ctx: EngineContext,
     private campaignId: string
   ) {
-    ctx = this.ctx = ctx.forRun(this.abortController.signal)
+    ctx = this.ctx = ctx.forRun(this.abortController.signal, campaignId)
     this.generation = new GenerationAgent(ctx)
     this.reflection = new ReflectionAgent(ctx)
     this.ranking = new RankingAgent(ctx)
@@ -142,6 +144,12 @@ export class Supervisor {
       if (current.status === 'paused') return 'paused'
       this.ctx.signal?.throwIfAborted()
 
+      if (this.tokenBudgetReached(current)) {
+        this.ctx.log(current.id, 'supervisor', 'info', 'Token budget reached; finalising campaign')
+        await this.finalize(current, cycle)
+        return 'completed'
+      }
+
       if (!current.researchPlan) await this.parseGoal(current)
 
       cycle += 1
@@ -223,10 +231,11 @@ export class Supervisor {
     }
     if (scopeCycle % 3 === 0) {
       const top = [...standardReview].sort(compareDesigns).slice(0, 2)
-      for (const d of top) {
-        const types: ReviewType[] = ['deep-verification', 'simulation']
-        tasks.push(this.reviewTask(campaign, d, types[scopeCycle % 2], cycle, feedback?.reflection))
-      }
+      const base = Math.max(0, Math.floor(scopeCycle / 3) - 1)
+      top.forEach((d, idx) => {
+        const type = DEEP_REVIEW_TYPES[(base * 2 + idx) % DEEP_REVIEW_TYPES.length]
+        tasks.push(this.reviewTask(campaign, d, type, cycle, feedback?.reflection))
+      })
     }
 
     // 2b) Calibration reviews + empirical refinement for designs with new wet-lab
@@ -249,13 +258,13 @@ export class Supervisor {
 
     // 3) Tournament matches among active designs.
     const tournamentCfg = campaign.tournamentConfig ?? DEFAULT_TOURNAMENT_CONFIG
-    for (const [a, b, mode] of this.selectMatchPairs(active, tournamentCfg)) {
+    for (const [a, b, mode] of this.selectMatchPairs(campaign, active, tournamentCfg)) {
       tasks.push({
         agent: 'ranking',
         label: `${mode} match: ${truncate(a.title)} vs ${truncate(b.title)}`,
         cycle,
         run: async () => {
-          await this.ranking.match(campaign, a, b, mode, cycle)
+          await this.ranking.match(campaign, a, b, mode, cycle, feedback?.ranking)
         }
       })
     }
@@ -320,20 +329,22 @@ export class Supervisor {
       })
     }
 
-    // 7) Construct augmentation for top designs lacking suggestions.
-    const needConstructs = active
-      .filter((d) => d.constructSuggestions.length === 0)
-      .sort((a, b) => b.elo - a.elo)
-      .slice(0, 1)
-    for (const d of needConstructs) {
-      tasks.push({
-        agent: 'reflection',
-        label: `Construct suggestions for ${truncate(d.title)}`,
-        cycle,
-        run: async () => {
-          await this.augmentConstructs(campaign, d)
-        }
-      })
+    // 7) Construct augmentation for top designs lacking suggestions (only when CodeXomics is connected).
+    if (this.ctx.codexomics.available) {
+      const needConstructs = active
+        .filter((d) => d.constructSuggestions.length === 0)
+        .sort((a, b) => b.elo - a.elo)
+        .slice(0, 1)
+      for (const d of needConstructs) {
+        tasks.push({
+          agent: 'reflection',
+          label: `Construct suggestions for ${truncate(d.title)}`,
+          cycle,
+          run: async () => {
+            await this.augmentConstructs(campaign, d)
+          }
+        })
+      }
     }
 
     // 8) Meta-review every 4 cycles.
@@ -376,8 +387,14 @@ export class Supervisor {
     }
   }
 
-  /** Pick tournament pairs: newest + top designs, paired with a proximity-close partner. */
+  /**
+   * Pick disjoint tournament pairs for a cycle: top designs debate each other,
+   * and newest unused designs get a proximity-close single-turn match. Every
+   * design participates in at most one match per batch so concurrent workers
+   * never race on Elo updates.
+   */
   private selectMatchPairs(
+    campaign: Campaign,
     active: StrainDesign[],
     cfg: TournamentConfig
   ): [StrainDesign, StrainDesign, 'debate' | 'single-turn'][] {
@@ -385,20 +402,39 @@ export class Supervisor {
     const pairs: [StrainDesign, StrainDesign, 'debate' | 'single-turn'][] = []
     const used = new Set<string>()
     const paired = new Set<string>()
+    const priorPairs = new Set(
+      this.ctx.store.getMatches(campaign.id).map((m) => [m.designAId, m.designBId].sort().join(':'))
+    )
     const byElo = [...active].sort((a, b) => b.elo - a.elo)
     const byRecency = [...active].sort((a, b) => b.createdAt - a.createdAt)
 
-    // A few top-vs-top debates (config: topDebates pairs).
+    // Top-vs-top debates (config: topDebates pairs). Mark participants used so
+    // the same design is never concurrently mutated by a second match in this batch.
     let debates = 0
     for (let i = 0; i + 1 < byElo.length && debates < cfg.topDebates; i += 2) {
-      pairs.push([byElo[i], byElo[i + 1], 'debate'])
-      paired.add([byElo[i].id, byElo[i + 1].id].sort().join(':'))
+      const a = byElo[i]
+      const b = byElo[i + 1]
+      pairs.push([a, b, 'debate'])
+      used.add(a.id)
+      used.add(b.id)
+      paired.add([a.id, b.id].sort().join(':'))
       debates++
     }
-    // Newest designs get a proximity-close single-turn match to find their level.
-    for (const d of byRecency.slice(0, Math.max(0, cfg.singleTurnMatches))) {
+    // Newest unused designs get a proximity-close single-turn match to find their level,
+    // preferring a close partner they have not already faced in a prior cycle.
+    for (const d of byRecency) {
+      if (pairs.length >= Math.max(1, cfg.maxPairsPerCycle)) break
+      if (pairs.length - debates >= Math.max(0, cfg.singleTurnMatches)) break
       if (used.has(d.id)) continue
-      const partner = this.proximity.closest(this.campaignAt(d.campaignId), d, new Set([d.id, ...used]))
+      const alreadyFaced = new Set<string>([d.id, ...used])
+      for (const other of active) {
+        if (other.id !== d.id && priorPairs.has([d.id, other.id].sort().join(':'))) {
+          alreadyFaced.add(other.id)
+        }
+      }
+      const partner =
+        this.proximity.closest(campaign, d, alreadyFaced) ??
+        this.proximity.closest(campaign, d, new Set([d.id, ...used]))
       const pairKey = partner ? [d.id, partner.id].sort().join(':') : ''
       if (partner && !paired.has(pairKey)) {
         pairs.push([d, partner, 'single-turn'])
@@ -410,38 +446,24 @@ export class Supervisor {
     return pairs.slice(0, Math.max(1, cfg.maxPairsPerCycle))
   }
 
-  private campaignAt(id: string): Campaign {
-    return this.ctx.store.getCampaign(id)!
-  }
-
-  private async augmentConstructs(campaign: Campaign, design: StrainDesign): Promise<void> {
-    const target = design.interventions.flatMap((i) => i.targets)[0] ?? design.title
-    if (!this.ctx.codexomics.available) {
-      design.constructSuggestions = [
-        {
-          label: `Forward primer for ${target}`,
-          detail: 'Anneal Tm ≈ 60°C; add 40 nt homology arms for recombineering.',
-          source: 'model'
-        },
-        {
-          label: `Reverse primer for ${target}`,
-          detail: 'Pair with the forward primer to amplify the edit/cassette.',
-          source: 'model'
-        }
-      ]
-    } else {
-      const primers = await this.ctx.codexomics.designPrimers(target)
-      this.ctx.signal?.throwIfAborted()
-      if (primers && primers.length) {
-        design.constructSuggestions = primers.map((p) => ({
-          label: p.label,
-          detail: p.detail,
-          sequence: p.sequence,
-          source: 'codexomics'
-        }))
-      }
+  private async augmentConstructs(_campaign: Campaign, design: StrainDesign): Promise<void> {
+    if (!this.ctx.codexomics.available) return
+    const targets = uniqueTargets(design, 6)
+    const queries = targets.length ? targets : [design.title]
+    const results = await Promise.all(queries.map((target) => this.ctx.codexomics.designPrimers(target)))
+    this.ctx.signal?.throwIfAborted()
+    const suggestions = results.flatMap((primers) =>
+      (primers ?? []).map((p) => ({
+        label: p.label,
+        detail: p.detail,
+        sequence: p.sequence,
+        source: 'codexomics' as const
+      }))
+    )
+    if (suggestions.length) {
+      design.constructSuggestions = suggestions
+      this.ctx.upsertDesign(design)
     }
-    this.ctx.upsertDesign(design)
   }
 
   // -- Statistics & termination --------------------------------------------
@@ -543,7 +565,18 @@ export class Supervisor {
     return Math.min(1, Math.max(cycleP, designP * 0.9))
   }
 
+  private tokenBudgetReached(campaign: Campaign): boolean {
+    const cap = campaign.computeBudget.maxTotalTokens
+    if (!cap || cap <= 0) return false
+    const usage = this.ctx.store.getUsage(campaign.id)
+    return usage.inputTokens + usage.outputTokens >= cap
+  }
+
   private isTerminal(campaign: Campaign, cycle: number): boolean {
+    if (this.tokenBudgetReached(campaign)) {
+      this.ctx.log(campaign.id, 'supervisor', 'info', 'Token budget reached; finalising campaign')
+      return true
+    }
     if (cycle + this.scopeCycleOffset >= campaign.computeBudget.maxCycles) return true
     // Never terminate while there is wet-lab data the agents haven't learned from
     // yet — a result that just arrived must drive at least one calibration cycle.

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AnthropicClient } from '../src/main/llm/AnthropicClient'
 import { OpenAICompatibleClient } from '../src/main/llm/OpenAICompatibleClient'
 import { listModels, LlmRouter } from '../src/main/llm'
 import { DEFAULT_SETTINGS } from '../src/shared/domain'
@@ -6,8 +7,16 @@ import { effectiveModelIds, getProvider, getProviderProfile } from '../src/share
 import { ipcArguments, settingsSchema } from '../src/shared/validation'
 
 const request = { agent: 'generation' as const, system: 'Test', prompt: 'Test', model: 'test-model' }
-function client() {
-  return new OpenAICompatibleClient({ provider: 'local', apiKey: '', baseUrl: 'http://localhost:11434/v1', temperature: 0.5, maxTokensFallback: 1000 })
+function client(overrides: Partial<ConstructorParameters<typeof OpenAICompatibleClient>[0]> = {}) {
+  return new OpenAICompatibleClient({
+    provider: 'local',
+    apiKey: '',
+    baseUrl: 'http://localhost:11434/v1',
+    temperature: 0.5,
+    maxTokensFallback: 1000,
+    retryBaseDelayMs: 0,
+    ...overrides
+  })
 }
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -66,6 +75,94 @@ describe('LLM request reliability', () => {
     vi.stubGlobal('fetch', fetch)
     await expect(new LlmRouter(settings).complete(request)).rejects.toThrow('disabled')
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('retries transient 429/503 responses and succeeds when a later attempt recovers', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response('Rate limited', { status: 429, headers: { 'retry-after': '0' } }))
+      .mockResolvedValueOnce(new Response('Gateway down', { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ message: { content: 'Recovered' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 120, completion_tokens: 30, prompt_tokens_details: { cached_tokens: 80 } }
+      })))
+    vi.stubGlobal('fetch', fetch)
+    const res = await client({ maxRetries: 2, retryBaseDelayMs: 0 }).complete(request)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(res).toMatchObject({
+      text: 'Recovered',
+      stopReason: 'stop',
+      usage: { inputTokens: 120, outputTokens: 30, cacheReadTokens: 80 }
+    })
+  })
+
+  it('aborts promptly while waiting on retry backoff', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response('Rate limited', { status: 429, headers: { 'retry-after': '10' } })))
+    const controller = new AbortController()
+    const pending = client({ maxRetries: 2, retryBaseDelayMs: 5000 }).complete({ ...request, signal: controller.signal })
+    const reason = new Error('User paused')
+    setTimeout(() => controller.abort(reason), 10)
+    await expect(pending).rejects.toBe(reason)
+  })
+
+  it('parses OpenAI-compatible SSE streams and collects final usage', async () => {
+    const sse = [
+      'data: {"choices":[{"delta":{"content":"Hello "},"finish_reason":null}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"world"},"finish_reason":"stop"}]}\n\n',
+      'data: {"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":18,"prompt_cache_hit_tokens":20}}\n\n',
+      'data: [DONE]\n\n'
+    ].join('')
+    const fetch = vi.fn(async (_url, init: RequestInit) => {
+      const payload = JSON.parse(String(init.body))
+      expect(payload.stream).toBe(true)
+      expect(payload.stream_options).toEqual({ include_usage: true })
+      return new Response(sse, { headers: { 'content-type': 'text/event-stream; charset=utf-8' } })
+    })
+    vi.stubGlobal('fetch', fetch)
+    const res = await client().complete({ ...request, stream: true })
+    expect(res).toEqual({
+      text: 'Hello world',
+      model: 'test-model',
+      stopReason: 'stop',
+      usage: { inputTokens: 42, outputTokens: 18, cacheReadTokens: 20 }
+    })
+  })
+
+  it('sends Anthropic system prompts with ephemeral cache_control and captures cache token usage', async () => {
+    const anthropic = new AnthropicClient({
+      provider: 'anthropic',
+      apiKey: 'test-key',
+      temperature: 0.7,
+      maxTokensFallback: 4000
+    })
+    const streamSpy = vi.fn().mockReturnValue({
+      finalMessage: async () => ({
+        model: 'claude-sonnet-4-6',
+        stop_reason: 'end_turn',
+        content: [{ type: 'text', text: 'Cached reply' }],
+        usage: {
+          input_tokens: 200,
+          output_tokens: 50,
+          cache_read_input_tokens: 150,
+          cache_creation_input_tokens: 40
+        }
+      })
+    })
+    ;(anthropic as any).client = { messages: { stream: streamSpy } }
+    const res = await anthropic.complete({
+      model: 'claude-sonnet-4-6',
+      system: 'Shared system preamble',
+      prompt: 'User task'
+    })
+    expect(streamSpy).toHaveBeenCalledOnce()
+    expect(streamSpy.mock.calls[0][0].system).toEqual([
+      { type: 'text', text: 'Shared system preamble', cache_control: { type: 'ephemeral' } }
+    ])
+    expect(res).toEqual({
+      text: 'Cached reply',
+      model: 'claude-sonnet-4-6',
+      stopReason: 'end_turn',
+      usage: { inputTokens: 200, outputTokens: 50, cacheReadTokens: 150, cacheCreationTokens: 40 }
+    })
   })
 })
 

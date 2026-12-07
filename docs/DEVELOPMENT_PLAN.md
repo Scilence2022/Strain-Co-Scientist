@@ -1,0 +1,129 @@
+# Strain Co-Scientist — Deep Improvement Development Plan
+
+> Language / 语言: **English** | [简体中文](./DEVELOPMENT_PLAN.zh-CN.md)
+
+## 1. Executive Summary
+
+**Strain Co-Scientist** implements a multi-agent Co-Scientist architecture adapted to industrial microbial strain engineering, combined with a closed Design–Build–Test–Learn (DBTL) loop, scoped project knowledge, and deterministic Elo replay.
+
+This roadmap defines a three-phase evolution (**P0 → P1 → P2**) to transition the application from a rigorous LLM-driven hypothesis workspace into a **computationally grounded, auditable, wet-lab-ready strain engineering platform**.
+
+| Phase | Horizon | Theme | Core Outcome |
+| :--- | :--- | :--- | :--- |
+| **P0** | Immediate | Reliability, Pipeline Reconnection, Security & Cost Observability | Eliminate latent bugs/races, connect dormant reasoning inputs, secure credentials at rest, harden LLM transport, and expose token usage & caching |
+| **P1** | Mid-term | Knowledge Compounding, Citation Grounding & Extensible Tooling | Prevent citation hallucinations, introduce three-tier lab knowledge with hybrid retrieval, generalize MCP tool-use, and migrate storage to SQLite + FTS5 |
+| **P2** | Long-term | Mechanistic Computational Core & Experimental Design | Add deterministic GEM/FBA/thermodynamics hard verification, dynamic metabolic databases, strain genotype lineage, DoE batch optimization, and build-ready sequence exports |
+
+---
+
+## 2. Codebase Audit Summary (Baseline Findings)
+
+A full review of `src/main/`, `src/shared/`, `src/renderer/`, and `tests/` identified high-impact gaps in the baseline architecture:
+
+1. **Disconnected reasoning inputs**:
+   - `Supervisor.parseGoal()` spends an LLM call producing `campaign.researchPlan` (`focusAreas`, `derivedConstraints`, `evaluationRubric`), but no agent prompt reads it.
+   - Curated `pathway.reactions` (reactants, products, reversibility) are never injected into `hostBlock()` in `src/main/engine/prompts/index.ts`.
+   - `MetaReviewAgent` generates `agentFeedback.ranking`, but `Supervisor` does not pass it to `RankingAgent`.
+   - `observation` and `tournament` review modes are defined in prompts but never scheduled by `Supervisor`.
+2. **Concurrency & initialization bugs**:
+   - `Engine` instantiates `LiteratureLibrary` twice in its constructor (`Engine.ts`), leaving `KnowledgeRetrieval` holding a stale reference separate from `Engine.literature`.
+   - `Supervisor.selectMatchPairs()` does not mark `topDebates` participants in `used`, allowing a top+recent design to run two overlapping matches in one `TaskQueue` batch and race on in-place `elo` / `wins` / `losses` mutations.
+3. **Single-target genomic blind spot & host-incorrect fallback**:
+   - `ReflectionAgent` and `Supervisor.augmentConstructs()` only inspect `targets[0]` across multi-gene designs.
+   - When CodeXomics is disconnected, `augmentConstructs()` injects hardcoded *E. coli* lambda-Red advice (`40 nt homology arms`), which is misleading for hosts such as *C. glutamicum* or *P. pastoris*.
+4. **Credential & transport hardening gaps**:
+   - API keys and MCP tokens are persisted in plaintext inside `settings.json` rather than encrypted via OS keychain (`safeStorage`).
+   - `OpenAICompatibleClient` lacks SSE streaming support, transient `429`/`5xx` exponential backoff retries, and structured capability handling.
+   - LLM `usage` is discarded rather than accumulated per campaign/agent, and Anthropic Prompt Caching is unused.
+
+---
+
+## 3. Phase P0 — Immediate Reliability, Pipeline Reconnection & Observability (Completed)
+
+> Status: **Completed** — verified via `npm run check` (`typecheck` + 180 tests across 22 suites + `electron-vite build`).
+
+### P0.1 Core Correctness & Concurrency Safety
+- [x] **Single `LiteratureLibrary` instance**: Remove duplicate construction in `src/main/engine/Engine.ts` so `Engine.literature` and `KnowledgeRetrieval` share one instance.
+- [x] **Disjoint tournament match pairs per cycle**: Update `Supervisor.selectMatchPairs()` (`src/main/engine/Supervisor.ts`) to record all `topDebates` participants in `used`, preventing concurrent matches from mutating the same `StrainDesign` in parallel. Also prefer unplayed pairs over repeated rematches when alternatives exist.
+
+### P0.2 Reconnecting Dormant Reasoning Pipelines
+- [x] **Inject `campaign.researchPlan`**: Include `restatedGoal`, `focusAreas`, `derivedConstraints`, and `evaluationRubric` in `goalContext()` (`src/main/engine/prompts/index.ts`) whenever present.
+- [x] **Inject structured `pathway.reactions`**: Render the curated reaction stoichiometry (`reactants <=> / => products`) inside `hostBlock()` so Generation, Reflection, Ranking, Evolution, and Meta-Review reason over the actual reaction network.
+- [x] **Deliver `metaFeedback.ranking`**: Pass `feedback?.ranking` from `Supervisor` → `RankingAgent.match()` → `matchPrompt()`.
+- [x] **Activate all Co-Scientist review modes**: Rotate `deep-verification`, `simulation`, `observation`, and `tournament` reviews cleanly in `Supervisor.planCycle()`.
+
+### P0.3 Multi-Target Genomic Grounding & Honest Construct Augmentation
+- [x] **Multi-target verification in `ReflectionAgent`**: Extract all unique gene targets from `design.interventions` (capped at 6 per review) and query `codexomics.checkGene()` concurrently, aggregating all findings into `geneEvidence`.
+- [x] **Multi-target primer design without misleading templates**: In `Supervisor`, only schedule `augmentConstructs` when `ctx.codexomics.available` is true, and design primers across all unique targets (capped at 6). Never fabricate host-incorrect fallback primer advice when CodeXomics is offline.
+
+### P0.4 Encrypted Credential Storage (`safeStorage`)
+- [x] Add `src/main/memory/SecretStore.ts` wrapping Electron's `safeStorage` (`encryptString` / `decryptString`) with a versioned prefix (`enc:v1:<base64>`).
+- [x] Encrypt all provider `apiKey` fields (default and named `profiles`) and MCP `accessToken` fields before writing `settings.json`, and decrypt transparently on load.
+- [x] Maintain seamless backward compatibility with legacy plaintext `settings.json` files and degrade safely when OS keychain encryption is unavailable (e.g., headless CI/unit tests).
+
+### P0.5 LLM Reliability, Prompt Caching & Token Usage Observability
+- [x] **Anthropic Prompt Caching**: Send `system` as a structured text block with `cache_control: { type: 'ephemeral' }` in `AnthropicClient.ts`, and capture `cache_read_input_tokens` and `cache_creation_input_tokens` in `LLMUsage`.
+- [x] **OpenAI-Compatible Streaming & Retry**:
+  - Add bounded exponential backoff retry with jitter for transient HTTP `429`, `502`, `503`, `504` (honoring `Retry-After` and `AbortSignal`).
+  - Support SSE streaming responses (`text/event-stream`) while seamlessly accepting standard JSON responses for non-streaming gateways and tests.
+  - Extract provider/model compatibility quirks into an explicit capability helper instead of inline ad-hoc checks.
+- [x] **Campaign Token Usage Tracking & UI Telemetry**:
+  - Add `UsageTotals` (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, `calls`, `byAgent`) to `CampaignSnapshot` (backfilled on legacy snapshots) and emit `usage-updated` events via `EngineContext` on every completed LLM call.
+  - Add optional `maxTotalTokens` budget guard on `ComputeBudget` (backward-compatible) so the Supervisor terminates cleanly if a campaign hits its token cap.
+  - Surface live token usage and cache-read efficiency in the Research Monitor (`Dashboard.tsx`) with full English and Simplified Chinese translations.
+
+### P0 Acceptance Criteria
+- `npm run check` (`typecheck` + `vitest` + `electron-vite build`) passes with zero errors.
+- New unit and integration tests cover:
+  - Disjoint match scheduling & zero duplicate `LiteratureLibrary` instances;
+  - `researchPlan`, `pathway.reactions`, `metaFeedback.ranking`, and `observation`/`tournament` review scheduling;
+  - Multi-target CodeXomics checks & absence of fake fallback primers;
+  - `safeStorage` round-trip encryption + legacy plaintext migration;
+  - OpenAI-compatible retry + SSE streaming + Anthropic prompt caching + campaign usage accounting & token budget termination.
+
+---
+
+## 4. Phase P1 — Knowledge Compounding, Citation Grounding & Extensible Tooling
+
+### P1.1 Automated Citation Verification & Claim-Evidence Grounding
+- Integrate `citationReview` directly into `ReflectionAgent` (`full` / `deep-verification`): verify every `design.citations` entry against Crossref / PubMed / Europe PMC, fetch abstracts or attached full text where available, and score claim entailment (`verified`, `metadata-mismatch`, `unverified`, `contradicted`).
+- Display per-citation verification badges in `DesignsExplorer` and exported `experimentBrief` documents.
+
+### P1.2 Three-Tier Knowledge Base & Hybrid Retrieval
+- Expand knowledge scoping into three tiers: **Project / Pathway** → **Chassis / Host (cross-project)** → **Lab Global**, with one-click promotion of validated findings into chassis-level priors.
+- Replace strict `AND`-only `MiniSearch` queries in `KnowledgeRetrieval` with **Hybrid RAG** (BM25 + biological gene/enzyme synonym expansion + optional local/provider vector embeddings fused with RRF).
+- Upgrade `evidenceGraph.ts` with canonical entity normalization and feed graph-derived conflicting/supporting neighbors back into agent context.
+
+### P1.3 Generic MCP Registry & Controlled Agent Tool-Use
+- Replace hardcoded `deepResearch` / `codexomics` slots in `McpManager` with a dynamic **MCP Server Registry** supporting both `stdio` and `streamable-http` transports, per-agent tool allowlists, and runtime discovery.
+- Enable bounded multi-step tool-use (ReAct) loops in `GenerationAgent`, `ReflectionAgent`, and `EvolutionAgent` so agents can query external bioinformatics, ELN, or simulation services on demand.
+
+### P1.4 Storage Migration to SQLite (WAL + FTS5)
+- Implement a SQLite-backed `Store` behind the existing repository boundary (preserving atomic migration from legacy `snapshot.json` directories), eliminating full-snapshot JSON rewrites, enabling FTS5 cross-project search, and adding portable `.scs` project archive import/export.
+
+---
+
+## 5. Phase P2 — Mechanistic Computational Core & Experimental Science
+
+### P2.1 Hybrid Neuro-Symbolic Metabolic Verification (GEM / FBA / Thermodynamics)
+- Integrate a containerized/sidecar computational biology service (COBRApy + eQuilibrator) with curated BiGG/GEM models for built-in hosts (*E. coli* `iML1515`, *S. cerevisiae* `Yeast9`, *C. glutamicum* `iCW773`, *B. subtilis* `iYO844`, *P. putida* `iJN1463`).
+- Run deterministic hard checks during `Reflection`:
+  - Gene essentiality and synthetic lethality under the project's carbon source and medium;
+  - Stoichiometric theoretical yield, carbon/electron balance, and cofactor (NADH/NADPH/ATP) conservation;
+  - Thermodynamic Max-min Driving Force (MDF) bottleneck detection for heterologous routes;
+  - FBA / pFBA / MOMA / OptKnock flux rerouting simulations attached as structured `SimulationEvidence`.
+- Replace the static two-pathway `metabolicReference.ts` catalog with live KEGG / Rhea / BRENDA / UniProt reaction and enzyme kinetics lookup.
+
+### P2.2 Adaptive Coverage-Guided Search, Pareto Frontier & Uncertainty-Aware Ranking
+- Replace modulo scheduling in `Supervisor` with **Quality-Diversity (MAP-Elites)** coverage tracking across `researchPlan.focusAreas` × metabolic mechanism categories × intervention complexity.
+- Upgrade Elo to **uncertainty-aware Bradley-Terry / OpenSkill** rating ($\mu, \sigma$) while retaining deterministic weight replay; schedule matches by information gain.
+- Add a **Pareto Frontier & Batch Portfolio Selector** to recommend orthogonal, risk-balanced 4–8 strain wet-lab batches rather than a flat top-K list.
+- Replace bag-of-words Jaccard in `ProximityAgent` with entity + embedding similarity and upgrade top-tier `debate` matches to multi-turn separated-context Advocate/Critic/Judge debates.
+
+### P2.3 Strain Genotype Lineage, Batch Assay Ingestion & DoE
+- Introduce `StrainInstance` to model incremental real-world genotype stacks (e.g., `WT → ΔldhA → ΔldhA ΔpflB → +mvaES`), allowing differential attribution of single-edit effects and epistasis.
+- Add structured CSV/Excel fermentation & plate-assay ingestion with automatic replicate statistics (mean ± SD, specific productivity, carbon yield, significance tests).
+- Auto-generate **Design of Experiments (DoE)** matrices (single-factor deconvolution, Fractional Factorial / Plackett-Burman / promoter-RBS combinatorial screens) for conflicting or composite hypotheses.
+
+### P2.4 Bench-Ready Sequence & Construct Export (Design → Build)
+- Generate host-specific build packages for all design interventions (gRNA design with off-target scoring, host-appropriate homology arms, Golden Gate / Gibson assembly & colony-PCR primers) and export **GenBank (`.gb`)**, **SBOL3**, **FASTA**, and ready-to-order **Primer CSV/XLSX** sheets.
