@@ -1,6 +1,7 @@
 import MiniSearch from 'minisearch'
 import type { CampaignSnapshot, ExperimentalResult, Review, StrainDesign } from '@shared/domain'
 import type { KnowledgeEntry, KnowledgeEntryKind, KnowledgeEntryStatus } from '@shared/knowledge'
+import { knowledgeScope } from '@shared/knowledge'
 import type { LiteratureFullTextResult, LiteraturePassageMatch, LiteratureRecord } from '@shared/literature'
 import { excerptOf, prefixSearch, tokenize, type KnowledgeExcerpt } from '@shared/knowledgeText'
 import type { Translate } from './i18n/locale'
@@ -60,9 +61,9 @@ export function knowledgeRecords(
   for (const entry of entries) {
     records.push({
       kind: 'entry', sourceId: entry.id, title: entry.statement, date: entry.updatedAt,
-      details: [t(`knowledge.entryKind.${entry.kind}`), entry.scope, entry.author].filter(Boolean).join(' · '),
+      details: [t(`knowledge.entryKind.${entry.kind}`), knowledgeScope(entry), entry.author].filter(Boolean).join(' · '),
       entryKind: entry.kind, status: entry.status,
-      text: lines([entry.scope, entry.notes, entry.refutation, ...entry.sources.map(({ note }) => note)])
+      text: lines([entry.hostName, entry.scope, entry.notes, entry.refutation, ...entry.sources.map(({ note }) => note)])
     })
   }
 

@@ -1,7 +1,9 @@
 import MiniSearch from 'minisearch'
 import type { CampaignSnapshot } from '@shared/domain'
 import type { KnowledgeEntry, KnowledgeEntryKind, KnowledgeSource } from '@shared/knowledge'
+import { knowledgeAppliesTo, knowledgeScope } from '@shared/knowledge'
 import { prefixSearch, tokenize } from '@shared/knowledgeText'
+import { effectiveHost } from '@shared/engineering'
 import type { LiteraturePassageHit, LiteratureRecord } from '@shared/literature'
 import type { Store } from '../memory/Store'
 import type { LiteratureFullText } from '../reference/LiteratureFullText'
@@ -40,6 +42,8 @@ export class KnowledgeRetrieval {
     if (!terms.length) return
     const snapshot = this.store.getSnapshot(campaignId)
     if (!snapshot) return
+    // A conclusion established in another host must not steer this project's designs.
+    const host = effectiveHost(snapshot.campaign)
     const active = (await this.entries.list(campaignId)).filter(({ status }) => status === 'active')
     const literature = await this.library.list(campaignId)
 
@@ -48,7 +52,8 @@ export class KnowledgeRetrieval {
     for (const query of terms) {
       const index = this.indexFor(campaignId, active)
       for (const { id } of index.search(query)) {
-        if (found.size < ENTRY_LIMIT) found.set(id, active.find(({ id: entryId }) => entryId === id)!)
+        const entry = active.find(({ id: entryId }) => entryId === id)!
+        if (found.size < ENTRY_LIMIT && knowledgeAppliesTo(entry, host)) found.set(id, entry)
       }
       if (passages.length >= PASSAGE_LIMIT) continue
       for (const match of (await this.fullText.search(campaignId, query)).matches) {
@@ -63,9 +68,11 @@ export class KnowledgeRetrieval {
 
     const lines: string[] = []
     if (found.size) {
-      lines.push('Recorded conclusions (priors with a stated scope, not measurements of the design at hand; rely on them within scope and cite the sources):')
+      const limited = host.preset === 'agnostic' ? '' : ' Host-scoped entries are limited to this project’s host.'
+      lines.push(`Recorded conclusions (priors with a stated scope, not measurements of the design at hand; rely on them within scope and cite the sources).${limited}`)
       for (const entry of found.values()) {
-        lines.push(`- [${KIND_LABELS[entry.kind]}] ${entry.statement}${entry.scope ? ` (scope: ${entry.scope})` : ''}` +
+        const scopeLine = knowledgeScope(entry)
+        lines.push(`- [${KIND_LABELS[entry.kind]}] ${entry.statement}${scopeLine ? ` (scope: ${scopeLine})` : ''}` +
           `${entry.notes ? ` Notes: ${entry.notes}` : ''}${sourcesLine(entry.sources, snapshot, literature)}`)
       }
     }

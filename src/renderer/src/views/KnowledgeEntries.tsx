@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { CampaignSnapshot } from '@shared/domain'
 import {
-  knowledgeEntryInputSchema, knowledgeEntryKinds, knowledgeEntryStatuses, knowledgeSourceKinds,
-  type KnowledgeEntry, type KnowledgeEntryInput, type KnowledgeEntryKind, type KnowledgeEntryStatus,
+  knowledgeEntryHosts, knowledgeEntryInputSchema, knowledgeEntryKinds, knowledgeEntryStatuses, knowledgeScope,
+  knowledgeSourceKinds,
+  type KnowledgeEntry, type KnowledgeEntryHost, type KnowledgeEntryInput, type KnowledgeEntryKind, type KnowledgeEntryStatus,
   type KnowledgeProposal, type KnowledgeSource, type KnowledgeSourceKind
 } from '@shared/knowledge'
 import type { LiteratureRecord } from '@shared/literature'
+import { HOST_PRESETS } from '@shared/hosts'
 import { Drawer } from '../components/Drawer'
 import { IconClose, IconPlus } from '../components/Icons'
 import { useI18n } from '../i18n'
@@ -114,9 +116,9 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
               <span className="hint">{t('knowledge.proposalFrom', {
                 design: designs.find(({ id }) => id === proposal.designId)?.title ?? t('knowledge.sourceUnavailable')
               })}</span>
-              {proposal.scope && <span className="hint">{t('knowledge.scopeLabel', { scope: proposal.scope })}</span>}
             </div>
             <p className="knowledge-entry-statement">{proposal.statement}</p>
+            {knowledgeScope(proposal) && <span className="hint">{t('knowledge.scopeLabel', { scope: knowledgeScope(proposal) })}</span>}
             {proposal.notes && <p className="muted knowledge-entry-notes">{proposal.notes}</p>}
             <div className="row gap-sm wrap">
               <span className="hint">{t('knowledge.proposalSources', { count: proposal.sources.length })}</span>
@@ -163,7 +165,7 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
             <div className="row gap-sm wrap">
               <span className="badge accent">{t(`knowledge.entryKind.${entry.kind}`)}</span>
               <EntryStatusBadge status={entry.status} />
-              {entry.scope && <span className="hint">{t('knowledge.scopeLabel', { scope: entry.scope })}</span>}
+              {knowledgeScope(entry) && <span className="hint">{t('knowledge.scopeLabel', { scope: knowledgeScope(entry) })}</span>}
             </div>
             <p className="knowledge-entry-statement">{entry.statement}</p>
             {entry.sources.length > 0 && <div className="row gap-sm wrap">
@@ -217,6 +219,8 @@ function EntryEditor({ entry, proposal, status, sourceOptions, onSave, onClose, 
   const draft = entry ?? proposal
   const [statement, setStatement] = useState(draft?.statement ?? '')
   const [kind, setKind] = useState<KnowledgeEntryKind>(draft?.kind ?? 'finding')
+  const [host, setHost] = useState<KnowledgeEntryHost | ''>(draft?.host ?? '')
+  const [hostName, setHostName] = useState(draft?.host === 'custom' ? draft.hostName ?? '' : '')
   const [scope, setScope] = useState(draft?.scope ?? '')
   const [sources, setSources] = useState<KnowledgeSource[]>(draft?.sources ?? [])
   const [notes, setNotes] = useState(draft?.notes ?? '')
@@ -230,7 +234,8 @@ function EntryEditor({ entry, proposal, status, sourceOptions, onSave, onClose, 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const parsed = knowledgeEntryInputSchema.safeParse({
-      statement, kind, status: entryStatus, scope: scope.trim() || undefined,
+      statement, kind, status: entryStatus, host: host || undefined,
+      hostName: host === 'custom' ? hostName.trim() || undefined : undefined, scope: scope.trim() || undefined,
       sources: sources.filter(({ id }) => id).map(({ kind: sourceKind, id, note }) => ({ kind: sourceKind, id, note: note?.trim() || undefined })),
       notes: notes.trim() || undefined, refutation: refutation.trim() || undefined, author: author.trim() || undefined
     })
@@ -260,6 +265,19 @@ function EntryEditor({ entry, proposal, status, sourceOptions, onSave, onClose, 
               <span>{t('knowledge.author')}</span>
               <input value={author} maxLength={300} onChange={(event) => setAuthor(event.target.value)} />
             </label>
+            <label className="field">
+              <span>{t('knowledge.host')}</span>
+              <select value={host} onChange={(event) => setHost(event.target.value as KnowledgeEntryHost | '')}>
+                <option value="">{t('knowledge.anyHost')}</option>
+                {knowledgeEntryHosts.filter((value) => value !== 'custom').map((value) =>
+                  <option key={value} value={value}>{HOST_PRESETS[value].name}</option>)}
+                <option value="custom">{t('host.custom')}</option>
+              </select>
+            </label>
+            {host === 'custom' && <label className="field">
+              <span>{t('knowledge.customHostName')}</span>
+              <input value={hostName} maxLength={200} required onChange={(event) => setHostName(event.target.value)} />
+            </label>}
           </div>
           <label className="field">
             <span>{t('knowledge.scope')}</span>

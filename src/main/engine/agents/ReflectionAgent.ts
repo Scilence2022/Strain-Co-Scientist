@@ -1,5 +1,6 @@
 import type { Campaign, Review, ReviewType, StrainDesign, CriterionKey } from '@shared/domain'
 import { CRITERIA_KEYS } from '@shared/domain'
+import { effectiveHost } from '@shared/engineering'
 import { knowledgeProposalSchema, type KnowledgeProposalInput } from '@shared/knowledge'
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
@@ -43,13 +44,17 @@ export class ReflectionAgent {
       { designId: design.id, type, ...groundingMeta(knowledge) }
     )
     if (proposals.length) {
+      const host = effectiveHost(campaign)
       const sources = [
         { kind: 'design' as const, id: design.id },
         ...this.ctx.store.getResultsForDesign(campaign.id, design.id)
           .filter(({ status }) => status === 'recorded')
           .map(({ id }) => ({ kind: 'result' as const, id }))
       ].slice(0, 20)
-      const added = await this.ctx.proposals?.add(campaign.id, design.id, review.id, sources, proposals)
+      const added = await this.ctx.proposals?.add(campaign.id, {
+        designId: design.id, reviewId: review.id, sources,
+        host: host.preset === 'agnostic' ? undefined : host.preset, hostName: host.customName
+      }, proposals)
       if (added?.length) {
         this.ctx.log(campaign.id, 'reflection', 'info',
           `Calibration review of "${design.title}" proposed ${added.length} knowledge ${added.length === 1 ? 'entry' : 'entries'} for confirmation`,
