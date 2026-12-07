@@ -62,7 +62,8 @@ export class OpenAICompatibleClient implements LLMClient {
       headers['Authorization'] = `Bearer ${this.cfg.apiKey}`
     }
     // Non-streaming completions with large outputs may take several minutes.
-    const timeoutMs = maxTokens >= 8_000 ? 300_000 : 120_000
+    const defaultTimeout = Math.max(this.provider?.completionTimeoutSeconds ?? 120, maxTokens >= 8_000 ? 300 : 120)
+    const timeoutMs = (this.cfg.timeoutSeconds ?? defaultTimeout) * 1000
     const deadline = AbortSignal.timeout(timeoutMs)
     const signal = req.signal ? AbortSignal.any([req.signal, deadline]) : deadline
     const providerLabel = this.provider?.label ?? this.cfg.provider
@@ -78,7 +79,9 @@ export class OpenAICompatibleClient implements LLMClient {
           signal.throwIfAborted()
           return ''
         })
-        throw new Error(`LLM request failed (${providerLabel} ${res.status}): ${errText || res.statusText}`)
+        const detail = errText || res.statusText
+        const safeDetail = this.cfg.apiKey ? detail.replaceAll(this.cfg.apiKey, '[redacted]') : detail
+        throw new Error(`LLM request failed (${providerLabel} ${res.status}): ${safeDetail}`)
       }
       const json: any = await res.json()
       const text = json.choices?.[0]?.message?.content

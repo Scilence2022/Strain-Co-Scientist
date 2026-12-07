@@ -768,6 +768,8 @@ export type LLMProvider =
 export interface ModelRef {
   /** Which configured provider serves this model. */
   provider: LLMProvider
+  /** Which API key configuration to use. Omitted for the default key. */
+  profileId?: string
   /** Model id, e.g. "claude-opus-4-8" or "deepseek-chat". */
   model: string
 }
@@ -788,18 +790,14 @@ export function modelTierForAgent(agent: AgentRole): keyof ModelTierConfig {
 /** Optional per-agent model override; absent agents fall back to tier defaults. */
 export type AgentModelOverrides = Partial<Record<AgentRole, ModelRef>>
 
-/**
- * Per-provider credentials and discovered models, configured on the Providers
- * tab. Research steps in the Research engine tab and the Model defaults tab assign
- * {@link ModelRef}s that point at these accounts.
- */
-export interface ProviderAccountConfig {
-  /** Whether this provider is available for model selection. */
-  enabled: boolean
+/** Connection and model catalogue for one API key. */
+export interface ProviderProfileConfig {
   /** API key / token. May be empty for keyless local servers. */
   apiKey: string
   /** Base URL override; falls back to the catalogue default when empty. */
   baseUrl?: string
+  /** Completion deadline override for OpenAI-compatible providers, in seconds. */
+  timeoutSeconds?: number
   /** Full model-id list discovered via the Providers-tab "Refresh models" button. */
   fetchedModels?: string[]
   /**
@@ -809,6 +807,12 @@ export interface ProviderAccountConfig {
    * An empty array means the shortlist was explicitly cleared.
    */
   selectedModels?: string[]
+}
+
+/** The default connection and any additional named API key configurations. */
+export interface ProviderAccountConfig extends ProviderProfileConfig {
+  enabled: boolean
+  profiles?: Record<string, ProviderProfileConfig & { name: string }>
 }
 
 export interface McpServerConfig {

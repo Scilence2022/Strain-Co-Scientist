@@ -29,7 +29,7 @@ import type {
   RecordResultInput
 } from '@shared/ipc'
 import { computeCalibration } from './learn/Calibration'
-import { getProvider, resolveBaseUrl } from '@shared/providers'
+import { getProvider, getProviderProfile, resolveBaseUrl } from '@shared/providers'
 import { Store } from '../memory/Store'
 import { createLLMClient, listModels, type LLMClient } from '../llm'
 import { McpConnection, McpManager } from '../mcp/McpManager'
@@ -129,12 +129,12 @@ export class Engine {
   async pingLlm(draft?: ProviderModelProbe): Promise<LlmPingResult> {
     const settings = this.store.getSettings()
     if (draft) {
-      const { provider, model, apiKey, baseUrl } = draft
-      settings.llm.providers[provider] = { enabled: true, apiKey, baseUrl }
+      const { provider, model, apiKey, baseUrl, timeoutSeconds } = draft
+      settings.llm.providers[provider] = { enabled: true, apiKey, baseUrl, timeoutSeconds }
       settings.llm.tiers.fastTier = { provider, model }
     }
     const ref = settings.llm.tiers.fastTier
-    const key = settings.llm.providers[ref.provider]?.apiKey.trim()
+    const key = getProviderProfile(settings.llm.providers[ref.provider], ref.profileId)?.apiKey.trim()
     try {
       const reply = await createLLMClient(settings).ping()
       const message = key ? reply.replaceAll(key, '[redacted]') : reply

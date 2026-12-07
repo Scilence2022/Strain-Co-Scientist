@@ -33,7 +33,7 @@ import type {
   TaskRecord
 } from '@shared/domain'
 import { DEFAULT_SETTINGS, evidenceGradeFor } from '@shared/domain'
-import { modelPresetsSchema, settingsSchema } from '@shared/validation'
+import { completionTimeoutSchema, modelPresetsSchema, providerProfilesSchema, settingsSchema } from '@shared/validation'
 
 const MAX_EVENTS = 2000
 
@@ -437,10 +437,14 @@ function migrateLlm(base: AppSettings['llm'], raw: Record<string, any>): AppSett
   const providers: Partial<Record<LLMProvider, ProviderAccountConfig>> = {}
   for (const [id, acct] of Object.entries((raw.providers ?? {}) as Record<string, any>)) {
     if (!acct || typeof acct !== 'object') continue
+    const profiles = providerProfilesSchema.safeParse(acct.profiles)
+    const timeout = completionTimeoutSchema.safeParse(acct.timeoutSeconds)
     providers[id as LLMProvider] = {
       enabled: acct.enabled ?? true,
       apiKey: acct.apiKey ?? '',
       ...(acct.baseUrl ? { baseUrl: acct.baseUrl } : {}),
+      ...(timeout.success ? { timeoutSeconds: timeout.data } : {}),
+      ...(profiles.success ? { profiles: profiles.data } : {}),
       ...(Array.isArray(acct.fetchedModels) ? { fetchedModels: acct.fetchedModels } : {}),
       ...(Array.isArray(acct.selectedModels) ? { selectedModels: acct.selectedModels } : {})
     }
@@ -488,9 +492,8 @@ function toRef(
   legacyProvider: LLMProvider,
   fallback: ModelRef
 ): ModelRef {
-  if (newRef && typeof newRef === 'object' && typeof newRef.model === 'string' && newRef.model.trim()) {
-    return { provider: (newRef.provider ?? legacyProvider) as LLMProvider, model: newRef.model }
-  }
+  const ref = typeof newRef === 'object' ? toOverrideRef(newRef, legacyProvider) : undefined
+  if (ref) return ref
   if (typeof legacyModel === 'string' && legacyModel.trim()) {
     return { provider: legacyProvider, model: legacyModel }
   }
@@ -504,7 +507,11 @@ function toOverrideRef(val: any, legacyProvider: LLMProvider): ModelRef | undefi
     return val.trim() ? { provider: legacyProvider, model: val } : undefined
   }
   if (typeof val === 'object' && typeof val.model === 'string' && val.model.trim()) {
-    return { provider: (val.provider ?? legacyProvider) as LLMProvider, model: val.model }
+    return {
+      provider: (val.provider ?? legacyProvider) as LLMProvider,
+      model: val.model,
+      ...(typeof val.profileId === 'string' ? { profileId: val.profileId } : {})
+    }
   }
   return undefined
 }

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { CRITERIA_KEYS, OBJECTIVE_LABELS, INTERVENTION_LABELS, RESULT_OUTCOME_LABELS, AGENT_LABELS } from './domain'
 import type { IpcApiChannel } from './ipc'
-import { PROVIDER_IDS } from './providers'
+import { MAX_COMPLETION_TIMEOUT_SECONDS, MIN_COMPLETION_TIMEOUT_SECONDS, PROVIDER_IDS } from './providers'
 import { citationReviewInputSchema } from './citationReview'
 import { knowledgeEntryInputSchema } from './knowledge'
 import {
@@ -17,7 +17,8 @@ const finite = z.number().finite()
 const integer = (min: number, max: number) => finite.int().min(min).max(max)
 const strings = z.array(text).max(10_000)
 const provider = z.enum(PROVIDER_IDS as [string, ...string[]])
-const model = z.object({ provider, model: required })
+const profileId = z.string().uuid()
+const model = z.object({ provider, profileId: profileId.optional(), model: required })
 const agentRole = z.enum(Object.keys(AGENT_LABELS) as [string, ...string[]])
 export const modelPresetsSchema = z.record(agentRole, z.array(model).max(10_000))
 const scores = z.object(Object.fromEntries(CRITERIA_KEYS.map((key) => [key, finite.min(0).max(10).optional()])))
@@ -40,7 +41,14 @@ const httpUrl = z.string().max(4096).refine((value) => {
 }, 'Expected an HTTP or HTTPS URL without embedded credentials')
 const optionalUrl = z.union([httpUrl, z.literal('')]).optional()
 export const providerCredentialsSchema = z.object({ apiKey: text.trim(), baseUrl: optionalUrl })
-const providerModelProbe = model.merge(providerCredentialsSchema)
+export const completionTimeoutSchema = integer(MIN_COMPLETION_TIMEOUT_SECONDS, MAX_COMPLETION_TIMEOUT_SECONDS)
+const providerProfile = z.object({
+  apiKey: text, baseUrl: optionalUrl, timeoutSeconds: completionTimeoutSchema.optional(),
+  fetchedModels: strings.optional(), selectedModels: strings.optional()
+})
+const namedProviderProfile = providerProfile.extend({ name: z.string().max(80) })
+export const providerProfilesSchema = z.record(profileId, namedProviderProfile)
+const providerModelProbe = model.merge(providerCredentialsSchema).extend({ timeoutSeconds: completionTimeoutSchema.optional() })
 const mcpServer = z.enum(['deepResearch', 'codexomics'])
 const server = z.object({ enabled: z.boolean(), url: z.union([httpUrl, z.literal('')]), accessToken: text.optional() })
   .refine((value) => !value.enabled || !!value.url, 'An enabled server needs a URL')
@@ -48,7 +56,7 @@ const server = z.object({ enabled: z.boolean(), url: z.union([httpUrl, z.literal
 export const settingsSchema = z.object({
   llm: z.object({
     provider,
-    providers: z.record(provider, z.object({ enabled: z.boolean(), apiKey: text, baseUrl: optionalUrl, fetchedModels: strings.optional(), selectedModels: strings.optional() })),
+    providers: z.record(provider, providerProfile.extend({ enabled: z.boolean(), profiles: providerProfilesSchema.optional() })),
     tiers: z.object({ highTier: model, fastTier: model }),
     overrides: z.record(agentRole, model),
     modelPresets: modelPresetsSchema.optional(),

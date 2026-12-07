@@ -35,6 +35,8 @@ export interface ClientConfig {
   apiKey: string
   /** Resolved base URL (override or catalogue default). */
   baseUrl?: string
+  /** Completion deadline override for OpenAI-compatible providers. */
+  timeoutSeconds?: number
   /** Sampling temperature (OpenAI-compatible only). */
   temperature: number
   /** Fallback output ceiling when a request doesn't supply its own. */
