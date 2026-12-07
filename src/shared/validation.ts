@@ -132,7 +132,12 @@ export const campaignInputSchema = z.object({
   preferences: text,
   labContext: labContextSchema.optional(),
   tournamentConfig: tournamentConfigSchema,
-  computeBudget: z.object({ initialGeneration: integer(1, 20), targetDesigns: integer(1, 120), maxCycles: integer(1, 120) })
+  computeBudget: z.object({
+    initialGeneration: integer(1, 20),
+    targetDesigns: integer(1, 120),
+    maxCycles: integer(1, 120),
+    maxTotalTokens: integer(1_000, 100_000_000).optional()
+  })
     .refine((budget) => budget.initialGeneration <= budget.targetDesigns, 'Initial generation cannot exceed target designs')
 })
 

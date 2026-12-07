@@ -551,6 +551,12 @@ export const en = {
   'monitor.top10AvgElo': 'Top-10 avg Elo',
   'monitor.totalGenerated': '{count} total generated',
   'monitor.tournamentMatches': 'Tournament matches',
+  'monitor.cachedTokens': 'Cached read',
+  'monitor.inputTokens': 'Input',
+  'monitor.llmCalls': { one: '{count} call', other: '{count} calls' },
+  'monitor.outputTokens': 'Output',
+  'monitor.tokenBudget': 'Budget: {used} / {limit}',
+  'monitor.tokenUsage': 'Token usage',
   'monitor.viewAll': 'View all',
   'monitor.workerQueue': 'Worker queue',
 

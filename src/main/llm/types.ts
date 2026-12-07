@@ -17,6 +17,10 @@ export interface ModelRequest {
   think?: boolean
   /** Upper bound on output tokens. */
   maxTokens?: number
+  /** Request SSE streaming on OpenAI-compatible providers when supported. */
+  stream?: boolean
+  /** Override max transient retries (429/5xx). */
+  maxRetries?: number
   /** Cancels the in-flight network request. */
   signal?: AbortSignal
 }
@@ -41,11 +45,17 @@ export interface ClientConfig {
   temperature: number
   /** Fallback output ceiling when a request doesn't supply its own. */
   maxTokensFallback: number
+  /** Max retries for transient HTTP errors (defaults to 2). */
+  maxRetries?: number
+  /** Base backoff delay in ms for retries (defaults to 500; overridable in tests). */
+  retryBaseDelayMs?: number
 }
 
 export interface LLMUsage {
   inputTokens: number
   outputTokens: number
+  cacheReadTokens?: number
+  cacheCreationTokens?: number
 }
 
 export interface LLMResponse {

@@ -9,6 +9,17 @@ import { resolveModelRef } from '../src/main/llm/ModelRouter'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 import { Store } from '../src/main/memory/Store'
+import { isEncryptedSecret, type SecretCipher } from '../src/main/memory/SecretStore'
+
+const testCipher: SecretCipher = {
+  available: true,
+  encrypt: (plain) => Buffer.from(`sealed:${plain}`, 'utf8').toString('base64'),
+  decrypt: (encoded) => {
+    const raw = Buffer.from(encoded, 'base64').toString('utf8')
+    if (!raw.startsWith('sealed:')) throw new Error('corrupt ciphertext')
+    return raw.slice('sealed:'.length)
+  }
+}
 
 const roots: string[] = []
 const stores: Store[] = []
@@ -187,5 +198,78 @@ describe('persistent memory', () => {
     const { store } = await create()
     expect(() => store.upsertCampaign(campaign('../escape'))).toThrow('Invalid campaign id')
     await expect(store.deleteCampaign('../escape')).rejects.toThrow('Invalid campaign id')
+  })
+
+  it('encrypts provider keys and MCP tokens on disk while returning plaintext in memory', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'strain-store-'))
+    roots.push(root)
+    const store = new Store(root, testCipher)
+    stores.push(store)
+    const settings = store.getSettings()
+    const profileId = '90159352-a284-4516-9b5d-5b15ae7616da'
+    settings.llm.providers.anthropic = {
+      enabled: true,
+      apiKey: 'sk-ant-primary',
+      profiles: { [profileId]: { name: 'Secondary', apiKey: 'sk-ant-secondary' } }
+    }
+    settings.mcp.deepResearch.accessToken = 'mcp-secret-token'
+    await store.saveSettings(settings)
+
+    const rawOnDisk = JSON.parse(await readFile(join(root, 'settings.json'), 'utf8'))
+    expect(isEncryptedSecret(rawOnDisk.llm.providers.anthropic.apiKey)).toBe(true)
+    expect(rawOnDisk.llm.providers.anthropic.apiKey).not.toContain('sk-ant-primary')
+    expect(isEncryptedSecret(rawOnDisk.llm.providers.anthropic.profiles[profileId].apiKey)).toBe(true)
+    expect(isEncryptedSecret(rawOnDisk.mcp.deepResearch.accessToken)).toBe(true)
+
+    const reopened = new Store(root, testCipher)
+    stores.push(reopened)
+    expect(reopened.getSettings().llm.providers.anthropic?.apiKey).toBe('sk-ant-primary')
+    expect(reopened.getSettings().llm.providers.anthropic?.profiles?.[profileId].apiKey).toBe('sk-ant-secondary')
+    expect(reopened.getSettings().mcp.deepResearch.accessToken).toBe('mcp-secret-token')
+
+    // Gracefully drops undecryptable credentials when keychain encryption is unavailable.
+    const unavailableCipher: SecretCipher = { available: false, encrypt: () => '', decrypt: () => '' }
+    const locked = new Store(root, unavailableCipher)
+    stores.push(locked)
+    expect(locked.getSettings().llm.providers.anthropic?.apiKey).toBe('')
+  })
+
+  it('migrates legacy plaintext settings on reload and encrypts them on the next save', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'strain-store-'))
+    roots.push(root)
+    const plainStore = new Store(root, { available: false, encrypt: () => '', decrypt: () => '' })
+    stores.push(plainStore)
+    const settings = plainStore.getSettings()
+    settings.llm.providers.anthropic = { enabled: true, apiKey: 'legacy-plain-key' }
+    await plainStore.saveSettings(settings)
+
+    const encryptedStore = new Store(root, testCipher)
+    stores.push(encryptedStore)
+    expect(encryptedStore.getSettings().llm.providers.anthropic?.apiKey).toBe('legacy-plain-key')
+    await encryptedStore.saveSettings(encryptedStore.getSettings())
+    const rawOnDisk = JSON.parse(await readFile(join(root, 'settings.json'), 'utf8'))
+    expect(isEncryptedSecret(rawOnDisk.llm.providers.anthropic.apiKey)).toBe(true)
+  })
+
+  it('accumulates and persists campaign token usage across reloads', async () => {
+    const { store, root } = await create()
+    store.upsertCampaign(campaign())
+    store.recordUsage('campaign1', 'generation', { inputTokens: 1200, outputTokens: 400, cacheReadTokens: 600, cacheCreationTokens: 100 })
+    store.recordUsage('campaign1', 'ranking', { inputTokens: 500, outputTokens: 200 })
+    await store.flush()
+
+    const reopened = new Store(root)
+    stores.push(reopened)
+    expect(reopened.getUsage('campaign1')).toEqual({
+      inputTokens: 1700,
+      outputTokens: 600,
+      cacheReadTokens: 600,
+      cacheCreationTokens: 100,
+      calls: 2,
+      byAgent: {
+        generation: { inputTokens: 1200, outputTokens: 400, cacheReadTokens: 600, cacheCreationTokens: 100, calls: 1 },
+        ranking: { inputTokens: 500, outputTokens: 200, cacheReadTokens: 0, cacheCreationTokens: 0, calls: 1 }
+      }
+    })
   })
 })

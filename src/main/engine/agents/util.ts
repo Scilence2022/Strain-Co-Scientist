@@ -146,3 +146,20 @@ export type Grounding = { entries: number; passages: number }
 export function groundingMeta(knowledge?: Grounding): { knowledgeEntries?: number; literaturePassages?: number } {
   return knowledge ? { knowledgeEntries: knowledge.entries, literaturePassages: knowledge.passages } : {}
 }
+
+/** Deduplicated, non-empty intervention targets for genomic/construct lookups. */
+export function uniqueTargets(design: StrainDesign, limit = 6): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const iv of design.interventions) {
+    for (const raw of iv.targets) {
+      const target = raw.trim()
+      const key = target.toLowerCase()
+      if (!target || seen.has(key)) continue
+      seen.add(key)
+      out.push(target)
+      if (out.length >= limit) return out
+    }
+  }
+  return out
+}

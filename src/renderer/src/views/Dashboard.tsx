@@ -7,7 +7,7 @@ import { IconBeaker } from '../components/Icons'
 import { AGENT_LABELS, type AgentRole, type SystemStatistics } from '@shared/domain'
 
 export function Dashboard(): JSX.Element {
-  const { t, time } = useI18n()
+  const { t, time, number } = useI18n()
   const { snapshot, setView } = useStore()
 
   if (!snapshot) {
@@ -53,6 +53,9 @@ export function Dashboard(): JSX.Element {
 
   const runningTasks = tasks.filter((t) => t.state === 'running')
   const queued = tasks.filter((t) => t.state === 'queued').length
+  const usage = snapshot.usage
+  const totalTokens = (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0)
+  const tokenCap = snapshot.campaign.computeBudget.maxTotalTokens
 
   // Agent utilization (task counts).
   const agentCounts = new Map<AgentRole, number>()
@@ -96,6 +99,32 @@ export function Dashboard(): JSX.Element {
             <div style={{ height: 8 }} />
             <WinRate label={t('monitor.evolutionWinRate')} value={latest?.evolutionWinRate ?? 0} color="var(--blue)" />
           </div>
+
+          {usage && usage.calls > 0 && (
+            <div className="card">
+              <div className="card-head">
+                <div className="section-title" style={{ marginBottom: 0 }}>{t('monitor.tokenUsage')}</div>
+                <span className="badge">{t('monitor.llmCalls', { count: usage.calls })}</span>
+              </div>
+              <div className="row wrap gap-md" style={{ marginTop: 8 }}>
+                <CalMetric label={t('monitor.inputTokens')} value={number(usage.inputTokens)} />
+                <CalMetric label={t('monitor.outputTokens')} value={number(usage.outputTokens)} />
+                {usage.cacheReadTokens > 0 && (
+                  <CalMetric label={t('monitor.cachedTokens')} value={number(usage.cacheReadTokens)} />
+                )}
+              </div>
+              {tokenCap ? (
+                <div style={{ marginTop: 8 }}>
+                  <div className="progress" style={{ marginBottom: 4 }}>
+                    <span style={{ width: `${Math.min(100, Math.round((totalTokens / tokenCap) * 100))}%` }} />
+                  </div>
+                  <span className="faint mono" style={{ fontSize: 'var(--fs-xs)' }}>
+                    {t('monitor.tokenBudget', { used: number(totalTokens), limit: number(tokenCap) })}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          )}
         </div>
       </div>
 

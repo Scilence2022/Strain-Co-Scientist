@@ -554,6 +554,12 @@ export const zhCN = {
   'monitor.top10AvgElo': '前 10 名平均 Elo',
   'monitor.totalGenerated': '共生成 {count} 个',
   'monitor.tournamentMatches': '对局数',
+  'monitor.cachedTokens': '缓存命中',
+  'monitor.inputTokens': '输入',
+  'monitor.llmCalls': '{count} 次调用',
+  'monitor.outputTokens': '输出',
+  'monitor.tokenBudget': '预算：{used} / {limit}',
+  'monitor.tokenUsage': 'Token 消耗',
   'monitor.viewAll': '查看全部',
   'monitor.workerQueue': '任务队列',
 

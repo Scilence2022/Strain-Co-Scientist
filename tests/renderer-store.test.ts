@@ -250,4 +250,19 @@ describe('workspace tasks', () => {
     expect(store.getState().referenceLookup).toEqual({ query: result.id, result })
     expect(store.getState().workspaceTasks.has(REFERENCE_TASK)).toBe(false)
   })
+
+  it('applies live usage-updated events to the active snapshot', async () => {
+    const { store, emit } = setup()
+    await store.getState().init()
+    const usage = {
+      inputTokens: 1500,
+      outputTokens: 350,
+      cacheReadTokens: 800,
+      cacheCreationTokens: 0,
+      calls: 3,
+      byAgent: {}
+    }
+    emit({ kind: 'usage-updated', campaignId: 'campaign1', usage })
+    expect(store.getState().snapshot?.usage).toEqual(usage)
+  })
 })

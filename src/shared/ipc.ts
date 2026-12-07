@@ -32,7 +32,8 @@ import type {
   ExperimentalResult,
   CalibrationProfile,
   ResultOutcome,
-  QuantPrediction
+  QuantPrediction,
+  UsageTotals
 } from './domain'
 
 /** Payload to create a campaign (id/timestamps assigned by main). */
@@ -233,6 +234,7 @@ export type EngineEvent =
   | { kind: 'campaign-status'; campaignId: string; status: Campaign['status'] }
   | { kind: 'result-added'; campaignId: string; result: ExperimentalResult }
   | { kind: 'calibration-updated'; campaignId: string; calibration: CalibrationProfile }
+  | { kind: 'usage-updated'; campaignId: string; usage: UsageTotals }
 
 export const ENGINE_EVENT_CHANNEL = 'engine:event'
 

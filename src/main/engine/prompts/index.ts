@@ -15,7 +15,7 @@ import {
 } from '@shared/domain'
 import { HOST_PRESETS } from '@shared/hosts'
 import { knowledgeEntryKinds } from '@shared/knowledge'
-import { effectiveHost, engineeringScope, formatHost, hostKey, resultScopeLabel,
+import { effectiveHost, engineeringScope, formatHost, hostKey, resultScopeLabel, selectedPathway,
   METABOLIC_TARGET_CATEGORIES, METABOLIC_TARGET_LABELS, COFACTORS, PATHWAY_EVIDENCE_LABELS } from '@shared/engineering'
 import { hostDisplayName } from '@shared/hosts'
 import { labContextLines } from '@shared/workbench'
@@ -43,7 +43,8 @@ function hostBlock(campaign: Campaign): string {
   const host = effectiveHost(campaign)
   const preset = HOST_PRESETS[host.preset]
   const scope = engineeringScope(campaign)
-  const pathway = scope?.pathway
+  const pathway = selectedPathway(campaign) ?? scope?.pathway
+  const reactions = selectedPathway(campaign)?.reactions
   const lines = [
     `Host / chassis: ${formatHost(host)}`,
     `  Lineage: ${preset.lineage}`,
@@ -57,6 +58,14 @@ function hostBlock(campaign: Campaign): string {
       `Pathway evidence: ${PATHWAY_EVIDENCE_LABELS[pathway.evidence]} (${pathway.source} supplied). ${pathway.limitations}`,
       ...((pathway.citations ?? []).map((c) => `  Pathway reference: ${c.title} ${c.url ?? ''} ${c.note ?? ''}`))
     )
+    if (reactions?.length) {
+      lines.push(
+        '  Curated pathway reaction network:',
+        ...reactions.map((r) =>
+          `    - ${r.name}: ${r.reactants.join(' + ')} ${r.reversible ? '<=>' : '=>'} ${r.products.join(' + ')}`
+        )
+      )
+    }
   }
   if (scope) {
     lines.push(`Use this host for target proposals. Set the JSON chassis field to exactly "${formatHost(host)}". Keep the selected pathway fixed when present.`)
@@ -64,7 +73,21 @@ function hostBlock(campaign: Campaign): string {
   return lines.join('\n')
 }
 
-export function goalContext(campaign: Campaign): string {
+function researchPlanBlock(campaign: Campaign): string {
+  const plan = campaign.researchPlan
+  if (!plan) return ''
+  const lines: string[] = []
+  if (plan.restatedGoal && plan.restatedGoal.trim() && plan.restatedGoal.trim() !== campaign.goal.trim()) {
+    lines.push(`Restated objective: ${plan.restatedGoal.trim()}`)
+  }
+  if (plan.focusAreas.length) lines.push(`Focus areas to cover: ${plan.focusAreas.join('; ')}`)
+  if (plan.derivedConstraints.length) lines.push(`Derived constraints: ${plan.derivedConstraints.join('; ')}`)
+  if (plan.evaluationRubric.trim()) lines.push(`Evaluation rubric: ${plan.evaluationRubric.trim()}`)
+  if (plan.recommendedChassis?.trim()) lines.push(`Recommended chassis note: ${plan.recommendedChassis.trim()}`)
+  return lines.length ? `\n\nPARSED RESEARCH PLAN:\n${lines.join('\n')}` : ''
+}
+
+export function goalContext(campaign: Campaign, includePlan = true): string {
   const objectiveLabels: Record<string, string> = {
     'increase-titer': 'increase product titer',
     'increase-rate': 'increase production rate',
@@ -81,7 +104,7 @@ Objective: ${objectiveLabels[campaign.objective] ?? campaign.objective}
 ${hostBlock(campaign)}
 
 Full goal statement:
-${campaign.goal}
+${campaign.goal}${includePlan ? researchPlanBlock(campaign) : ''}
 
 LAB REFERENCE CONTEXT (scientist supplied):
 ${labContextLines(campaign.labContext).join("\n") || "Not supplied. Identify missing reference conditions; do not invent measured baselines."}
@@ -150,7 +173,7 @@ const DESIGN_JSON_SCHEMA = `Return STRICT JSON (no prose outside the JSON) shape
 // ---------------------------------------------------------------------------
 
 export function parseGoalPrompt(campaign: Campaign): string {
-  return `${goalContext(campaign)}
+  return `${goalContext(campaign, false)}
 
 TASK: Parse this research goal into a structured research-plan configuration for a strain-engineering campaign.
 
@@ -280,7 +303,8 @@ export function matchPrompt(
   b: StrainDesign,
   mode: 'debate' | 'single-turn',
   resultsA?: ExperimentalResult[],
-  resultsB?: ExperimentalResult[]
+  resultsB?: ExperimentalResult[],
+  metaFeedback?: string
 ): string {
   const cfg = campaign.tournamentConfig ?? DEFAULT_TOURNAMENT_CONFIG
   const weights = cfg.weights
@@ -310,7 +334,7 @@ DESIGN A:
 ${designToText(a, resultsA)}
 
 DESIGN B:
-${designToText(b, resultsB)}
+${designToText(b, resultsB)}${metaFeedback ? `\n\nMETA-REVIEW FEEDBACK TO HONOUR:\n${metaFeedback}` : ''}
 
 Return STRICT JSON:
 {

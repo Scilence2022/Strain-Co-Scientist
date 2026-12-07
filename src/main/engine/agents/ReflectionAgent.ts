@@ -5,7 +5,7 @@ import { knowledgeProposalSchema, type KnowledgeProposalInput } from '@shared/kn
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
 import { knowledgeQueries, reviewPrompt, SYSTEM_PREAMBLE } from '../prompts'
-import { clampScore, groundingMeta, type Grounding } from './util'
+import { clampScore, groundingMeta, uniqueTargets, type Grounding } from './util'
 import { resultFingerprint } from '../learn/Calibration'
 
 const PROPOSAL_LIMIT = 3
@@ -80,12 +80,15 @@ export class ReflectionAgent {
         ])
         if (finding) literature = finding.summary
       }
-      // Verify the first concrete gene target genomically.
+      // Verify all distinct gene targets genomically (bounded to keep latency predictable).
       if (this.ctx.codexomics.available) {
-        const target = design.interventions.flatMap((i) => i.targets)[0]
-        if (target) {
-          const ev = await this.ctx.codexomics.checkGene(target)
-          if (ev) geneEvidence = `Target "${ev.query}" found=${ev.found}. ${ev.detail}`
+        const geneTargets = uniqueTargets(design, 6)
+        if (geneTargets.length) {
+          const checks = await Promise.all(geneTargets.map((target) => this.ctx.codexomics.checkGene(target)))
+          const lines = checks
+            .filter((ev): ev is NonNullable<typeof ev> => ev !== null)
+            .map((ev) => `- Target "${ev.query}" found=${ev.found}. ${ev.detail}`)
+          if (lines.length) geneEvidence = lines.join('\n')
         }
       }
     }

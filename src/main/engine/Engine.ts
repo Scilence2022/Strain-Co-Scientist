@@ -79,9 +79,6 @@ export class Engine {
     this.knowledge = new KnowledgeEntries(this.store)
     this.knowledgeProposals = new KnowledgeProposals(this.store, this.knowledge)
     this.knowledgeRetrieval = new KnowledgeRetrieval(this.store, this.knowledge, this.fullText, this.literature)
-    this.literature = new LiteratureLibrary(this.store, (id) => {
-      void this.fullText.index(id).catch((error) => console.error('Could not index literature full text', error))
-    })
     const settings = this.store.getSettings()
     this.mcp = new McpManager(settings.mcp.deepResearch, settings.mcp.codexomics)
     this.llm = createLLMClient(settings)
@@ -200,7 +197,7 @@ export class Engine {
     this.planning.set(id, controller)
     const { engineering, goal, labContext } = campaign
     try {
-      const plan = await suggestEngineeringOptions(this.ctx.forRun(controller.signal), structuredClone(campaign), stage)
+      const plan = await suggestEngineeringOptions(this.ctx.forRun(controller.signal, id), structuredClone(campaign), stage)
       const current = this.campaignForPlanning(id)
       if (current.engineering !== engineering || current.goal !== goal || current.labContext !== labContext) {
         throw new Error('The brief or selection changed. Generate suggestions again for the current context.')
@@ -346,7 +343,7 @@ export class Engine {
     const stats = snapshot?.statistics ?? []
     const cycle = stats.length ? stats[stats.length - 1].cycle : 0
     try {
-      const meta = await new MetaReviewAgent(this.ctx).generate(structuredClone(campaign), cycle)
+      const meta = await new MetaReviewAgent(this.ctx.forRun(undefined, id)).generate(structuredClone(campaign), cycle)
       if (isEmptyOverview(meta)) {
         this.ctx.log(id, 'meta-review', 'warning', 'Manual overview generation returned no usable content')
         return {

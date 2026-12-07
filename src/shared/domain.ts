@@ -147,6 +147,8 @@ export interface ComputeBudget {
   maxCycles: number
   /** Designs to seed in the first generation pass. */
   initialGeneration: number
+  /** Optional hard cap on total LLM tokens (input + output) for this campaign. */
+  maxTotalTokens?: number
 }
 
 export const DEFAULT_COMPUTE_BUDGET: ComputeBudget = {
@@ -889,6 +891,30 @@ export const DEFAULT_SETTINGS: AppSettings = {
 }
 
 // ---------------------------------------------------------------------------
+// LLM token usage accounting (campaign-level observability)
+// ---------------------------------------------------------------------------
+
+export interface UsageCounter {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheCreationTokens: number
+  calls: number
+}
+
+export interface UsageTotals extends UsageCounter {
+  byAgent: Partial<Record<AgentRole, UsageCounter>>
+}
+
+export function emptyUsageCounter(): UsageCounter {
+  return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, calls: 0 }
+}
+
+export function emptyUsageTotals(): UsageTotals {
+  return { ...emptyUsageCounter(), byAgent: {} }
+}
+
+// ---------------------------------------------------------------------------
 // Aggregate snapshot delivered to the renderer
 // ---------------------------------------------------------------------------
 
@@ -906,6 +932,8 @@ export interface CampaignSnapshot {
   results: ExperimentalResult[]
   /** Per-cycle prediction-calibration snapshots. */
   calibration: CalibrationProfile[]
+  /** Cumulative LLM token usage across the campaign. */
+  usage?: UsageTotals
 }
 
 // ---------------------------------------------------------------------------

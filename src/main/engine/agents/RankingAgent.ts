@@ -34,12 +34,13 @@ export class RankingAgent {
     a: StrainDesign,
     b: StrainDesign,
     mode: 'debate' | 'single-turn',
-    cycle: number
+    cycle: number,
+    metaFeedback?: string
   ): Promise<Match> {
     const judgingConfig = campaign.tournamentConfig ?? DEFAULT_TOURNAMENT_CONFIG
     const resultsA = this.ctx.store.getResultsForDesign(campaign.id, a.id)
     const resultsB = this.ctx.store.getResultsForDesign(campaign.id, b.id)
-    const decision = await this.llmMatch(campaign, a, b, mode, judgingConfig, resultsA, resultsB)
+    const decision = await this.llmMatch(campaign, a, b, mode, judgingConfig, resultsA, resultsB, metaFeedback)
     this.ctx.signal?.throwIfAborted()
     if (a.status === 'rejected' || b.status === 'rejected') throw new Error('A match participant was rejected during review')
     const cfg = campaign.tournamentConfig ?? DEFAULT_TOURNAMENT_CONFIG
@@ -100,7 +101,8 @@ export class RankingAgent {
     mode: 'debate' | 'single-turn',
     cfg: TournamentConfig,
     resultsA: ExperimentalResult[],
-    resultsB: ExperimentalResult[]
+    resultsB: ExperimentalResult[],
+    metaFeedback?: string
   ): Promise<{ scoresA: Scores; scoresB: Scores; transcript: string; rationale: string }> {
     // Cancel positional bias by randomising which design is presented first,
     // then mapping the judge's scoresA/scoresB back to the real A/B. The measured
@@ -113,7 +115,7 @@ export class RankingAgent {
     const res = await this.ctx.llm.complete({
       agent: 'ranking',
       system: SYSTEM_PREAMBLE,
-      prompt: matchPrompt(campaign, first, second, mode, resultsFirst, resultsSecond),
+      prompt: matchPrompt(campaign, first, second, mode, resultsFirst, resultsSecond, metaFeedback),
       effort: mode === 'debate' ? 'medium' : 'low',
       think: mode === 'debate',
       maxTokens: 2000

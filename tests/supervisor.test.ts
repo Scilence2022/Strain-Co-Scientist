@@ -18,7 +18,10 @@ import { LiteratureFullText } from '../src/main/reference/LiteratureFullText'
 import { LiteratureLibrary } from '../src/main/reference/LiteratureLibrary'
 
 const active: { store: Store; root: string }[] = []
-async function setup(complete: (request: LLMRequest) => Promise<LLMResponse>) {
+async function setup(
+  complete: (request: LLMRequest) => Promise<LLMResponse>,
+  codexomics: Record<string, unknown> = { available: false }
+) {
   const root = await mkdtemp(join(tmpdir(), 'strain-supervisor-'))
   const store = new Store(root)
   active.push({ store, root })
@@ -29,7 +32,7 @@ async function setup(complete: (request: LLMRequest) => Promise<LLMResponse>) {
   const entries = new KnowledgeEntries(store)
   const knowledge = new KnowledgeRetrieval(store, entries, new LiteratureFullText(store), new LiteratureLibrary(store))
   const proposals = new KnowledgeProposals(store, entries)
-  const ctx = new EngineContext(store, { complete, ping: async () => '' }, { available: false } as never, { available: false } as never, structuredClone(DEFAULT_SETTINGS), vi.fn(), undefined, knowledge, proposals)
+  const ctx = new EngineContext(store, { complete, ping: async () => '' }, { available: false } as never, codexomics as never, structuredClone(DEFAULT_SETTINGS), vi.fn(), undefined, knowledge, proposals)
   return { store, campaign: c, entries, proposals, supervisor: new Supervisor(ctx, c.id) }
 }
 const response = (text: string): LLMResponse => ({ text, model: 'test', usage: { inputTokens: 1, outputTokens: 1 } })
@@ -245,4 +248,183 @@ describe('supervisor orchestration', () => {
     expect(await new KnowledgeEntries(store).list(c.id)).toEqual([])
   })
 
+  it('never schedules the same design in two overlapping matches within one cycle', async () => {
+    const { supervisor, store, campaign: c } = await setup(async (req) => {
+      if (req.agent === 'ranking') return response('{"scoresA":{"effectiveness":8},"scoresB":{"effectiveness":6}}')
+      if (req.agent === 'reflection') return response('{"verdict":"pass","scores":{"safety":9}}')
+      return response('{"overview":{"summary":"Summary","areas":[]}}')
+    })
+    // Design a & b are highest Elo AND most recent; c & d are older/lower.
+    // Before the fix, topDebates paired (a, b) without marking them used, so
+    // singleTurnMatches could also pair a with c in the same concurrent batch.
+    const a = { ...design('a'), elo: 1350, createdAt: 400 }
+    const b = { ...design('b'), elo: 1300, createdAt: 300 }
+    const d3 = { ...design('c'), elo: 1200, createdAt: 200 }
+    const d4 = { ...design('d'), elo: 1180, createdAt: 100 }
+    ;[a, b, d3, d4].forEach((item) => store.upsertDesign(item))
+    c.tournamentConfig.topDebates = 1
+    c.tournamentConfig.singleTurnMatches = 3
+    c.computeBudget.maxCycles = 1
+    await supervisor.run()
+
+    const matches = store.getSnapshot(c.id)!.matches
+    expect(matches).toHaveLength(2)
+    const seen = new Set<string>()
+    for (const m of matches) {
+      expect(seen.has(m.designAId)).toBe(false)
+      expect(seen.has(m.designBId)).toBe(false)
+      seen.add(m.designAId)
+      seen.add(m.designBId)
+    }
+  })
+
+  it('injects researchPlan, curated pathway reactions, and metaFeedback.ranking into prompts', async () => {
+    const complete = vi.fn(async (req: LLMRequest) => {
+      if (req.agent === 'ranking') return response('{"scoresA":{"effectiveness":8},"scoresB":{"effectiveness":6}}')
+      if (req.agent === 'reflection') return response('{"verdict":"pass","scores":{"safety":9}}')
+      return response('{"overview":{"summary":"Summary","areas":[]}}')
+    })
+    const { supervisor, store, campaign: c } = await setup(complete)
+    c.host = { preset: 'ecoli' }
+    c.researchPlan = {
+      restatedGoal: 'Raise mevalonate titer above 40 g/L',
+      focusAreas: ['acetyl-CoA supply', 'NADPH regeneration'],
+      derivedConstraints: ['Avoid plasmid antibiotics in fed-batch'],
+      evaluationRubric: 'Prioritize redox-balanced chromosomal edits',
+      parsedAt: 1
+    }
+    c.engineering = {
+      hosts: [],
+      selectedPathwayId: 'mva',
+      pathways: [{
+        id: 'mva',
+        hostKey: hostKey(c.host),
+        source: 'scientist',
+        title: 'MVA pathway',
+        summary: 'Acetyl-CoA to mevalonate',
+        limitations: 'Requires 2 NADPH',
+        evidence: 'reported-in-host',
+        citations: [{ title: 'MVA ref' }],
+        reactions: [
+          { name: 'R1', reactants: ['Acetyl-CoA'], products: ['Acetoacetyl-CoA', 'CoA'], reversible: true },
+          { name: 'R2', reactants: ['HMG-CoA', 'NADPH'], products: ['Mevalonate', 'NADP+'], reversible: false }
+        ]
+      }]
+    }
+    const scope = engineeringScope(c)
+    const d1 = { ...design('d1'), engineeringScope: scope, reviewCount: 2 }
+    const d2 = { ...design('d2'), engineeringScope: scope, reviewCount: 2 }
+    store.upsertDesign(d1)
+    store.upsertDesign(d2)
+    store.addMetaReview({
+      id: 'meta1',
+      campaignId: c.id,
+      engineeringScopeId: scope?.id,
+      cycle: 1,
+      createdAt: 10,
+      critiquePatterns: [],
+      agentFeedback: { ranking: 'Penalize ungrounded cofactor claims' },
+      overview: { summary: 'Prior overview', areas: [] },
+      suggestedExperts: []
+    })
+    c.computeBudget.maxCycles = 1
+    await supervisor.run()
+
+    const rankingPrompt = complete.mock.calls.find(([req]) => req.agent === 'ranking')?.[0].prompt ?? ''
+    expect(rankingPrompt).toContain('PARSED RESEARCH PLAN:')
+    expect(rankingPrompt).toContain('Focus areas to cover: acetyl-CoA supply; NADPH regeneration')
+    expect(rankingPrompt).toContain('Avoid plasmid antibiotics in fed-batch')
+    expect(rankingPrompt).toContain('Curated pathway reaction network:')
+    expect(rankingPrompt).toContain('R1: Acetyl-CoA <=> Acetoacetyl-CoA + CoA')
+    expect(rankingPrompt).toContain('R2: HMG-CoA + NADPH => Mevalonate + NADP+')
+    expect(rankingPrompt).toContain('META-REVIEW FEEDBACK TO HONOUR:\nPenalize ungrounded cofactor claims')
+  })
+
+  it('verifies all distinct gene targets via CodeXomics and avoids fabricating fallback primers offline', async () => {
+    // 1) Offline: no fake 40 nt homology arm primers should be injected.
+    const offline = await setup(async (req) => {
+      if (req.agent === 'reflection') return response('{"verdict":"pass","scores":{"safety":9}}')
+      return response('{"overview":{"summary":"Summary","areas":[]}}')
+    })
+    const dOffline = {
+      ...design('off'),
+      interventions: [{ type: 'knockout' as const, targets: ['ldhA', 'pflB'], details: 'Double knockout' }]
+    }
+    offline.store.upsertDesign(dOffline)
+    offline.campaign.computeBudget.maxCycles = 1
+    await offline.supervisor.run()
+    expect(offline.store.getDesign(offline.campaign.id, 'off')?.constructSuggestions).toEqual([])
+
+    // 2) Online CodeXomics: checks all unique targets and designs primers across them.
+    const checkGene = vi.fn(async (target: string) => ({ query: target, found: true, detail: `locus ${target}` }))
+    const designPrimers = vi.fn(async (target: string) => [{ label: `${target}-F`, detail: `Tm 60 for ${target}`, sequence: 'ATGC' }])
+    const complete = vi.fn(async (req: LLMRequest) => {
+      if (req.agent === 'reflection') return response('{"verdict":"pass","scores":{"safety":9}}')
+      return response('{"overview":{"summary":"Summary","areas":[]}}')
+    })
+    const online = await setup(complete, { available: true, checkGene, designPrimers })
+    const dOnline = {
+      ...design('on'),
+      interventions: [
+        { type: 'knockout' as const, targets: ['ldhA', 'pflB'], details: 'Remove competing fermentation' },
+        { type: 'overexpression' as const, targets: ['mvaE', 'ldhA'], details: 'Duplicate ldhA should dedupe' }
+      ]
+    }
+    online.store.upsertDesign(dOnline)
+    online.campaign.computeBudget.maxCycles = 1
+    await online.supervisor.run()
+
+    expect(checkGene.mock.calls.map(([t]) => t)).toEqual(['ldhA', 'pflB', 'mvaE'])
+    expect(designPrimers.mock.calls.map(([t]) => t)).toEqual(['ldhA', 'pflB', 'mvaE'])
+    const reflectionPrompt = complete.mock.calls.find(([req]) => req.agent === 'reflection')?.[0].prompt ?? ''
+    expect(reflectionPrompt).toContain('Target "ldhA" found=true')
+    expect(reflectionPrompt).toContain('Target "pflB" found=true')
+    expect(reflectionPrompt).toContain('Target "mvaE" found=true')
+    expect(online.store.getDesign(online.campaign.id, 'on')?.constructSuggestions.map((s) => s.label))
+      .toEqual(['ldhA-F', 'pflB-F', 'mvaE-F'])
+  })
+
+  it('rotates through deep-verification, simulation, observation, and tournament review modes', async () => {
+    const { supervisor, store, campaign: c } = await setup(async (req) => {
+      if (req.agent === 'reflection') return response('{"verdict":"pass","scores":{"safety":9}}')
+      if (req.agent === 'ranking') return response('{"scoresA":{"effectiveness":8},"scoresB":{"effectiveness":7}}')
+      if (req.agent === 'evolution') return response('{"title":"Evolved"}')
+      if (req.agent === 'generation') return response('[{"title":"Expanded"}]')
+      return response('{"overview":{"summary":"Summary","areas":[]}}')
+    })
+    store.upsertDesign({ ...design('d1'), reviewCount: 2, elo: 1300 })
+    store.upsertDesign({ ...design('d2'), reviewCount: 2, elo: 1250 })
+    c.computeBudget.targetDesigns = 2
+    c.computeBudget.maxCycles = 6
+    await supervisor.run()
+
+    const reviewTypes = new Set(store.getSnapshot(c.id)!.reviews.map((r) => r.type))
+    expect(reviewTypes.has('deep-verification')).toBe(true)
+    expect(reviewTypes.has('simulation')).toBe(true)
+    expect(reviewTypes.has('observation')).toBe(true)
+    expect(reviewTypes.has('tournament')).toBe(true)
+  })
+
+  it('tracks cumulative token usage and terminates cleanly when maxTotalTokens is reached', async () => {
+    const complete = vi.fn(async (req: LLMRequest): Promise<LLMResponse> => ({
+      text: req.agent === 'generation'
+        ? '[{"title":"Budgeted design"}]'
+        : req.agent === 'reflection'
+          ? '{"verdict":"pass","scores":{"safety":9}}'
+          : '{"overview":{"summary":"Summary","areas":[]}}',
+      model: 'test',
+      usage: { inputTokens: 600, outputTokens: 400, cacheReadTokens: 100 }
+    }))
+    const { supervisor, store, campaign: c } = await setup(complete)
+    c.computeBudget.maxCycles = 10
+    c.computeBudget.maxTotalTokens = 1000
+    await expect(supervisor.run()).resolves.toBe('completed')
+
+    const snap = store.getSnapshot(c.id)!
+    expect(snap.statistics).toHaveLength(1)
+    expect(snap.usage!.inputTokens).toBeGreaterThanOrEqual(600)
+    expect(snap.usage!.outputTokens).toBeGreaterThanOrEqual(400)
+    expect(snap.usage!.cacheReadTokens).toBeGreaterThanOrEqual(100)
+    expect(snap.events.some((e) => e.message.includes('Token budget reached'))).toBe(true)
+  })
 })
