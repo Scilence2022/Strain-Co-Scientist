@@ -1,0 +1,505 @@
+import {
+  AGENT_LABELS,
+  compareDesigns,
+  CRITERIA_KEYS,
+  OBJECTIVE_LABELS,
+  type AgentRole,
+  type CampaignSnapshot,
+  type StrainDesign
+} from '@shared/domain'
+import type { ChatViewContext } from '@shared/chat'
+import {
+  availablePathways,
+  effectiveHost,
+  engineeringScopeId,
+  formatHost,
+  inEngineeringScope,
+  selectedHost,
+  selectedPathway
+} from '@shared/engineering'
+import { literatureResearch, type LiteratureRecord } from '@shared/literature'
+import { currentBatch } from '@shared/resultNotebook'
+import { getProvider } from '@shared/providers'
+import type { Store } from '../memory/Store'
+import type { LiteratureLibrary } from '../reference/LiteratureLibrary'
+import type { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
+import type { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
+
+const MAX_CONTEXT_CHARS = 14_000
+
+export interface ContextAssemblerDeps {
+  store: Store
+  literature: LiteratureLibrary
+  knowledge: KnowledgeEntries
+  knowledgeProposals: KnowledgeProposals
+}
+
+function clip(text: string | undefined, max = 500): string {
+  if (!text) return ''
+  const trimmed = text.trim()
+  return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max - 1)}…`
+}
+
+function wrapUntrusted(tag: 'untrusted_literature', text: string): string {
+  const safe = text.replace(/<\/untrusted_literature>/gi, '</untrusted_literature_escaped>')
+  return `<${tag}>\n${safe}\n</${tag}>`
+}
+
+function formatDesignSummary(d: StrainDesign): string {
+  const sim = d.simulation ? ` | sim:${d.simulation.verdict}(${d.simulation.backend})` : ''
+  return `- [${d.id}] "${d.title}" | status=${d.status} | evidence=${d.evidence ?? 'predicted-only'} | Elo=${d.elo} (${d.wins}W/${d.losses}L)${sim}`
+}
+
+function formatFocusedDesign(snap: CampaignSnapshot, design: StrainDesign): string {
+  const lines: string[] = [
+    `## Focused Design: "${design.title}" (id: ${design.id})`,
+    `- Status: ${design.status} | Origin: ${design.origin} | Evidence: ${design.evidence ?? 'predicted-only'} | Elo: ${design.elo} (${design.wins}W/${design.losses}L)`,
+    `- Chassis: ${design.chassis}`,
+    `- Summary: ${clip(design.summary, 700)}`,
+    `- Mechanism: ${clip(design.mechanism, 700)}`,
+    `- Predicted Effect: ${clip(design.predictedEffect, 400)}`
+  ]
+
+  if (design.quantPrediction) {
+    const qp = design.quantPrediction
+    lines.push(
+      `- Quantitative Prediction: ${qp.direction} ${qp.metric}${qp.relativeChange !== undefined ? ` by ${Math.round(qp.relativeChange * 100)}%` : ''}${qp.confidence !== undefined ? ` (conf ${qp.confidence})` : ''}${qp.baselineNote ? ` vs ${qp.baselineNote}` : ''}`
+    )
+  }
+
+  if (design.interventions.length) {
+    lines.push('- Interventions:')
+    for (const iv of design.interventions.slice(0, 10)) {
+      lines.push(`  - ${iv.type} [${iv.targets.join(', ')}]: ${clip(iv.details, 220)}`)
+    }
+  }
+
+  if (design.metabolicTargets?.length) {
+    lines.push('- Metabolic Targets:')
+    for (const mt of design.metabolicTargets.slice(0, 6)) {
+      lines.push(`  - [${mt.id}] ${mt.name} (${mt.category}): ${clip(mt.hypothesis, 180)} | readout: ${clip(mt.readout, 120)}`)
+    }
+  }
+
+  if (design.simulation) {
+    const s = design.simulation
+    const details: string[] = [`verdict=${s.verdict}`, `backend=${s.backend}`, `model=${s.modelId}`]
+    if (s.growthRatio !== undefined) details.push(`growthRatio=${s.growthRatio.toFixed(3)}`)
+    if (s.theoreticalYield) details.push(`maxYield=${s.theoreticalYield.maxYieldGPerG} g/g (${s.theoreticalYield.carbonSource})`)
+    if (s.mdfKjMol !== undefined) details.push(`MDF=${s.mdfKjMol} kJ/mol`)
+    if (s.essentialityAlerts.length) details.push(`alerts=[${s.essentialityAlerts.slice(0, 3).join(', ')}]`)
+    const simNote = s.cofactorBalance?.summary || s.notes[0]
+    lines.push(`- Simulation: ${details.join(', ')}${simNote ? ` — ${clip(simNote, 240)}` : ''}`)
+  }
+
+  if (design.risks.length) {
+    lines.push(`- Risks: ${design.risks.slice(0, 5).map((r) => clip(r, 140)).join('; ')}`)
+  }
+
+  const reviews = snap.reviews.filter((r) => r.designId === design.id).slice(-3)
+  if (reviews.length) {
+    lines.push('- Recent Reviews:')
+    for (const r of reviews) {
+      lines.push(`  - [${r.type}/${r.verdict}] by ${r.author}: ${clip(r.narrative, 260)}`)
+    }
+  }
+
+  const results = snap.results.filter((r) => r.designId === design.id)
+  if (results.length) {
+    lines.push('- Recorded Wet-Lab Results:')
+    for (const res of results.slice(-4)) {
+      const val = res.measuredValue !== undefined ? ` measured=${res.measuredValue}${res.unit ? ` ${res.unit}` : ''}` : ''
+      lines.push(`  - [${res.status}/${res.outcome}]${val} (${res.author}): ${clip(res.observations, 220)}`)
+    }
+  }
+
+  if (design.citations.length) {
+    const citText = design.citations
+      .slice(0, 6)
+      .map((c) => `- ${c.title}${c.url ? ` (${c.url})` : ''}${c.verification ? ` [${c.verification.status}]` : ''}`)
+      .join('\n')
+    lines.push(`- Citations:\n${wrapUntrusted('untrusted_literature', citText)}`)
+  }
+
+  return lines.join('\n')
+}
+
+function formatCampaignHeader(snap: CampaignSnapshot): string {
+  const c = snap.campaign
+  const host = formatHost(effectiveHost(c))
+  const pathway = selectedPathway(snap.campaign)
+  const scopedDesigns = snap.designs.filter((d) => inEngineeringScope(c, d))
+  const lines: string[] = [
+    `## Active Research Project: "${c.title}" (id: ${c.id})`,
+    `- Status: ${c.status} | Target Product: ${c.productTarget} | Objective: ${OBJECTIVE_LABELS[c.objective] ?? c.objective}`,
+    `- Effective Host: ${host}${pathway ? ` | Selected Pathway: "${pathway.title}" (id: ${pathway.id})` : ' | Selected Pathway: none'}`,
+    `- Goal: ${clip(c.goal, 900)}`,
+    `- Constraints: biosafety=${c.constraints.biosafety}, onlyNovel=${c.constraints.onlyNovel}${c.constraints.availableTools.length ? `, tools=[${c.constraints.availableTools.join(', ')}]` : ''}${c.constraints.forbiddenInterventions.length ? `, forbidden=[${c.constraints.forbiddenInterventions.join(', ')}]` : ''}`
+  ]
+  if (c.labContext) {
+    const lc = c.labContext
+    const parts = [
+      `metric=${lc.metric}`,
+      lc.baselineValue !== undefined ? `baseline=${lc.baselineValue}${lc.unit ? ` ${lc.unit}` : ''}` : undefined,
+      lc.targetValue !== undefined ? `target=${lc.targetValue}${lc.unit ? ` ${lc.unit}` : ''}` : undefined,
+      lc.baselineStrain ? `strain=${lc.baselineStrain}` : undefined,
+      lc.carbonSource ? `carbon=${lc.carbonSource}` : undefined,
+      lc.cultureMode ? `mode=${lc.cultureMode}` : undefined,
+      lc.bottlenecks ? `bottlenecks=${clip(lc.bottlenecks, 160)}` : undefined
+    ].filter(Boolean)
+    lines.push(`- Lab Reference: ${parts.join(', ')}`)
+  }
+  lines.push(
+    `- Counts: ${scopedDesigns.length} scoped designs (${snap.designs.length} total), ${snap.reviews.length} reviews, ${snap.matches.length} matches, ${snap.results.length} results, ${(snap.strains ?? []).length} strains`
+  )
+  return lines.join('\n')
+}
+
+function formatLiteratureRecords(records: LiteratureRecord[], selectedId?: string | null): string {
+  if (!records.length) return 'No saved literature records in this project.'
+  const selected = selectedId ? records.find((r) => r.id === selectedId) : undefined
+  const ordered = selected ? [selected, ...records.filter((r) => r.id !== selected.id)] : records
+  const body = ordered
+    .slice(0, 10)
+    .map((r) => {
+      const meta = [r.firstAuthor, r.year, r.doi ? `DOI:${r.doi}` : undefined].filter(Boolean).join(', ')
+      const files = r.attachments.length ? ` [attachments: ${r.attachments.map((a) => a.name).join(', ')}]` : ''
+      const mark = r.id === selectedId ? ' [SELECTED]' : ''
+      return `- [${r.id}]${mark} ${r.title}${meta ? ` (${meta})` : ''}${files}`
+    })
+    .join('\n')
+  return wrapUntrusted('untrusted_literature', body)
+}
+
+export async function assembleChatContext(
+  context: ChatViewContext,
+  deps: ContextAssemblerDeps
+): Promise<string> {
+  const sections: string[] = []
+  const snap = context.campaignId ? deps.store.getSnapshot(context.campaignId) : null
+
+  sections.push(
+    `## Current UI Location\n- View: ${context.view}${context.subView ? ` (${context.subView})` : ''}${context.summary ? `\n- View Summary: ${context.summary}` : ''}${context.activeFilters && Object.keys(context.activeFilters).length ? `\n- Active Filters: ${JSON.stringify(context.activeFilters)}` : ''}`
+  )
+
+  if (snap) {
+    sections.push(formatCampaignHeader(snap))
+  } else {
+    sections.push('## Active Research Project\nNo project is currently selected (workspace-level context).')
+  }
+
+  if (snap && context.selectedDesignId) {
+    const focused = snap.designs.find((d) => d.id === context.selectedDesignId)
+    if (focused) sections.push(formatFocusedDesign(snap, focused))
+  }
+
+  const moduleSection = await buildModuleSection(context, snap, deps)
+  if (moduleSection) sections.push(moduleSection)
+
+  // Budgeted assembly: keep high-priority sections first and clip trailing text cleanly.
+  let assembled = ''
+  for (const sec of sections) {
+    if (!sec.trim()) continue
+    const next = assembled ? `${assembled}\n\n${sec}` : sec
+    if (next.length <= MAX_CONTEXT_CHARS) {
+      assembled = next
+    } else {
+      const remaining = MAX_CONTEXT_CHARS - assembled.length - 24
+      if (remaining > 200) {
+        assembled = `${assembled}\n\n${sec.slice(0, remaining)}\n…[context truncated]`
+      }
+      break
+    }
+  }
+  return assembled
+}
+
+async function buildModuleSection(
+  ctx: ChatViewContext,
+  snap: CampaignSnapshot | null,
+  deps: ContextAssemblerDeps
+): Promise<string> {
+  switch (ctx.view) {
+    case 'campaigns': {
+      const campaigns = deps.store.listCampaigns()
+      if (!campaigns.length) return '## Module: Research Projects\nNo campaigns created yet.'
+      const lines = ['## Module: Research Projects']
+      for (const c of campaigns.slice(0, 10)) {
+        lines.push(`- [${c.id}] "${c.title}" (${c.status}) — target: ${c.productTarget}, host: ${formatHost(effectiveHost(c))}`)
+      }
+      return lines.join('\n')
+    }
+
+    case 'dashboard': {
+      if (!snap) return '## Module: Research Workbench\nWelcome view (no active campaign).'
+      const c = snap.campaign
+      const candidates = snap.designs
+        .filter((d) => inEngineeringScope(c, d) && (d.status === 'active' || d.status === 'flagged'))
+        .sort(compareDesigns)
+      const queue = currentBatch(snap)
+      const latestMeta = snap.metaReviews.filter((m) => m.engineeringScopeId === engineeringScopeId(c)).at(-1)
+      const lines = ['## Module: Research Workbench']
+      if (candidates.length) {
+        lines.push('Top Candidates:')
+        lines.push(...candidates.slice(0, 6).map(formatDesignSummary))
+      }
+      if (queue.length) {
+        lines.push(`Lab Batch Queue (${queue.length} shortlisted, ${queue.filter((r) => !r.whole).length} awaiting whole-design measurement)`)
+      }
+      if (latestMeta) {
+        lines.push(`Latest Roadmap (Cycle ${latestMeta.cycle}): ${clip(latestMeta.overview.summary, 400)}`)
+      }
+      return lines.join('\n')
+    }
+
+    case 'hosts': {
+      if (!snap) return '## Module: Host Selection\nNo active campaign.'
+      const opts = snap.campaign.engineering?.hosts ?? []
+      const current = selectedHost(snap.campaign)
+      const lines = [
+        '## Module: Host Selection',
+        `Selected Host Option: ${current ? `[${current.id}] ${formatHost(current.host)}` : formatHost(effectiveHost(snap.campaign))}`
+      ]
+      for (const opt of opts.slice(0, 8)) {
+        const mark = opt.id === ctx.selectedHostOptionId ? ' [INSPECTED]' : opt.id === current?.id ? ' [SELECTED]' : ''
+        lines.push(`- [${opt.id}]${mark} ${formatHost(opt.host)} (${opt.source}): rationale=${clip(opt.rationale, 200)} | limitations=${clip(opt.limitations, 160)}`)
+      }
+      return lines.join('\n')
+    }
+
+    case 'pathways': {
+      if (!snap) return '## Module: Synthesis Pathways\nNo active campaign.'
+      const pathways = availablePathways(snap.campaign)
+      const sel = selectedPathway(snap.campaign)
+      const lines = [
+        '## Module: Synthesis Pathways',
+        `Selected Pathway: ${sel ? `[${sel.id}] "${sel.title}"` : 'none'}`
+      ]
+      for (const p of pathways.slice(0, 8)) {
+        const mark = p.id === ctx.selectedPathwayId ? ' [INSPECTED]' : p.id === sel?.id ? ' [SELECTED]' : ''
+        const rxnInfo = p.reactions?.length ? ` (${p.reactions.length} reactions)` : ''
+        lines.push(`- [${p.id}]${mark} "${p.title}" [${p.evidence}]${rxnInfo}: ${clip(p.summary, 220)}`)
+        if ((p.id === ctx.selectedPathwayId || p.id === sel?.id) && p.reactions?.length) {
+          lines.push(`  Reactions: ${p.reactions.slice(0, 12).map((r) => `${r.name}: ${r.reactants.join('+')} ${r.reversible ? '⇄' : '→'} ${r.products.join('+')}`).join('; ')}`)
+        }
+      }
+      return lines.join('\n')
+    }
+
+    case 'literature-research': {
+      if (!snap) return '## Module: Literature Research\nNo active campaign.'
+      const scope = literatureResearch(snap.campaign)
+      const records = await deps.literature.list(snap.campaign.id).catch(() => [] as LiteratureRecord[])
+      const lines = ['## Module: Literature Research Step']
+      if ('pathway' in scope) {
+        lines.push(`Pathway: "${scope.pathway.title}" | Status: ${scope.status} | Suggested Query: ${scope.query}`)
+      } else {
+        lines.push(`Status: ${scope.status}`)
+      }
+      lines.push(`Saved Literature (${records.length}):`)
+      lines.push(formatLiteratureRecords(records, ctx.selectedLiteratureId))
+      return lines.join('\n')
+    }
+
+    case 'literature': {
+      if (!snap) return '## Module: Literature Workspace\nNo active campaign.'
+      const records = await deps.literature.list(snap.campaign.id).catch(() => [] as LiteratureRecord[])
+      const lines = [
+        `## Module: Literature Workspace${ctx.subView ? ` (${ctx.subView})` : ''}`,
+        `Total saved records: ${records.length}`,
+        formatLiteratureRecords(records, ctx.selectedLiteratureId)
+      ]
+      return lines.join('\n')
+    }
+
+    case 'knowledge': {
+      if (!snap) {
+        const shared = await deps.knowledge.listShared().catch(() => [])
+        return `## Module: Knowledge Base (Shared)\nShared entries: ${shared.length}\n${shared.slice(0, 8).map((e) => `- [${e.id}] (${e.tier ?? 'chassis'}/${e.kind}) ${clip(e.statement, 180)}`).join('\n')}`
+      }
+      const [projectEntries, sharedEntries, proposals] = await Promise.all([
+        deps.knowledge.list(snap.campaign.id).catch(() => []),
+        deps.knowledge.listShared().catch(() => []),
+        deps.knowledgeProposals.list(snap.campaign.id).catch(() => [])
+      ])
+      const all = [...projectEntries, ...sharedEntries]
+      const lines = [
+        `## Module: Knowledge Base (${ctx.subView ?? 'search'})`,
+        `Counts: ${projectEntries.length} project entries, ${sharedEntries.length} shared entries, ${proposals.length} pending calibration proposals`
+      ]
+      if (ctx.selectedKnowledgeEntryId) {
+        const hit = all.find((e) => e.id === ctx.selectedKnowledgeEntryId)
+        if (hit) {
+          lines.push(`Selected Entry [${hit.id}]: (${hit.tier ?? 'project'}/${hit.kind}/${hit.status}) ${hit.statement}${hit.notes ? ` — Notes: ${clip(hit.notes, 240)}` : ''}`)
+        }
+      }
+      for (const e of all.slice(0, 8)) {
+        lines.push(`- [${e.id}] (${e.tier ?? 'project'}/${e.kind}/${e.status}) ${clip(e.statement, 160)}`)
+      }
+      return lines.join('\n')
+    }
+
+    case 'designs': {
+      if (!snap) return '## Module: Candidate Designs\nNo active campaign.'
+      const scoped = snap.designs.filter((d) => inEngineeringScope(snap.campaign, d)).sort(compareDesigns)
+      const lines = [`## Module: Candidate Designs (${scoped.length} in scope)`]
+      for (const d of scoped.slice(0, 12)) {
+        lines.push(formatDesignSummary(d))
+      }
+      return lines.join('\n')
+    }
+
+    case 'tournament': {
+      if (!snap) return '## Module: Design Tournament\nNo active campaign.'
+      const cfg = snap.campaign.tournamentConfig
+      const byId = new Map(snap.designs.map((d) => [d.id, d.title]))
+      const matches = [...snap.matches].reverse()
+      const lines = [
+        '## Module: Design Tournament',
+        `Total Matches: ${matches.length} (${matches.filter((m) => m.mode === 'debate').length} debates) | Weights: ${CRITERIA_KEYS.map((k) => `${k}=${cfg.weights[k]}`).join(', ')}`
+      ]
+      if (ctx.selectedMatchId) {
+        const m = snap.matches.find((item) => item.id === ctx.selectedMatchId)
+        if (m) {
+          lines.push(`### Expanded Match [${m.id}] (Cycle ${m.cycle}, ${m.mode})`)
+          lines.push(`- Design A: "${byId.get(m.designAId) ?? m.designAId}"${m.weightedTotalA !== undefined ? ` (weighted=${m.weightedTotalA})` : ''}`)
+          lines.push(`- Design B: "${byId.get(m.designBId) ?? m.designBId}"${m.weightedTotalB !== undefined ? ` (weighted=${m.weightedTotalB})` : ''}`)
+          lines.push(`- Winner: ${m.winnerId ? `"${byId.get(m.winnerId) ?? m.winnerId}"` : 'Draw'} (ΔElo ${m.eloDelta})`)
+          lines.push(`- Rationale: ${clip(m.rationale, 500)}`)
+          if (m.transcript) lines.push(`- Transcript: ${clip(m.transcript, 1400)}`)
+        }
+      }
+      for (const m of matches.slice(0, 8)) {
+        lines.push(`- [${m.id}] Cycle ${m.cycle} (${m.mode}): "${byId.get(m.designAId) ?? m.designAId}" vs "${byId.get(m.designBId) ?? m.designBId}" → ${m.winnerId ? (byId.get(m.winnerId) ?? m.winnerId) : 'Draw'} (Δ${m.eloDelta})`)
+      }
+      return lines.join('\n')
+    }
+
+    case 'proximity': {
+      if (!snap) return '## Module: Design Similarity Map\nNo active campaign.'
+      const active = snap.designs.filter((d) => d.status === 'active' || d.status === 'flagged').sort(compareDesigns)
+      const byCluster = new Map<number, StrainDesign[]>()
+      for (const d of active) {
+        const cid = d.clusterId ?? 0
+        const arr = byCluster.get(cid) ?? []
+        arr.push(d)
+        byCluster.set(cid, arr)
+      }
+      const lines = [`## Module: Design Similarity Map (${active.length} active designs in ${byCluster.size} clusters)`]
+      for (const [cid, list] of [...byCluster.entries()].sort((a, b) => a[0] - b[0])) {
+        lines.push(`- Cluster ${cid} (${list.length}): ${list.slice(0, 5).map((d) => `"${d.title}" (Elo ${d.elo})`).join('; ')}`)
+      }
+      return lines.join('\n')
+    }
+
+    case 'overview': {
+      if (!snap) return '## Module: Engineering Roadmap\nNo active campaign.'
+      const meta = (ctx.selectedMetaReviewId
+        ? snap.metaReviews.find((m) => m.id === ctx.selectedMetaReviewId)
+        : undefined) ?? snap.metaReviews.filter((m) => m.engineeringScopeId === engineeringScopeId(snap.campaign)).at(-1) ?? snap.metaReviews.at(-1)
+      if (!meta) return '## Module: Engineering Roadmap\nNo roadmap meta-review generated yet.'
+      const lines = [
+        `## Module: Engineering Roadmap (Cycle ${meta.cycle}, id: ${meta.id})`,
+        `Summary: ${clip(meta.overview.summary, 800)}`
+      ]
+      for (const area of meta.overview.areas.slice(0, 8)) {
+        lines.push(`- ${area.phaseLabel ? `${area.phaseLabel}: ` : ''}${area.title}${area.stageKind ? ` [${area.stageKind}]` : ''} — ${clip(area.justification, 200)}${area.decisionRule ? ` | Gate: ${clip(area.decisionRule, 140)}` : ''}`)
+      }
+      if (meta.overview.openGaps?.length) {
+        lines.push(`Open Gaps: ${meta.overview.openGaps.slice(0, 6).join('; ')}`)
+      }
+      if (meta.critiquePatterns.length) {
+        lines.push(`Recurring Critique Patterns: ${meta.critiquePatterns.slice(0, 6).join('; ')}`)
+      }
+      return lines.join('\n')
+    }
+
+    case 'experiments': {
+      if (!snap) return '## Module: Experiments & Results\nNo active campaign.'
+      const queue = currentBatch(snap)
+      const latestCal = snap.calibration.at(-1)
+      const strains = snap.strains ?? []
+      const lines = [
+        `## Module: Experiments & Results (tab: ${ctx.subView ?? 'queue'})`,
+        `Shortlist Queue: ${queue.length} designs (${queue.filter((r) => !r.whole).length} awaiting whole-design measurement)`,
+        `Results: ${snap.results.length} total (${snap.results.filter((r) => r.status === 'recorded').length} recorded)`
+      ]
+      for (const res of snap.results.slice(-8).reverse()) {
+        const dTitle = snap.designs.find((d) => d.id === res.designId)?.title ?? res.designId
+        const val = res.measuredValue !== undefined ? ` ${res.measuredValue}${res.unit ? ` ${res.unit}` : ''}` : ''
+        lines.push(`- [${res.id}] "${dTitle}" → ${res.outcome}${val} (${res.status}): ${clip(res.observations, 160)}`)
+      }
+      if (strains.length) {
+        lines.push(`Strain Lineage (${strains.length}): ${strains.slice(0, 8).map((s) => `${s.label} (${clip(s.genotypeSummary, 80)})`).join('; ')}`)
+      }
+      if (latestCal) {
+        lines.push(`Latest Calibration (Cycle ${latestCal.cycle}): nPairs=${latestCal.nPairs}, signedBias=${latestCal.signedBias.toFixed(3)}, MAE=${latestCal.meanAbsError.toFixed(3)}, Spearman=${latestCal.spearman.toFixed(3)}`)
+      }
+      return lines.join('\n')
+    }
+
+    case 'expert': {
+      if (!snap) return '## Module: Research Guidance\nNo active campaign.'
+      const flagged = snap.designs.filter((d) => d.status === 'flagged')
+      return [
+        '## Module: Research Guidance (Expert-in-the-loop)',
+        `Shortlisted for Wet-Lab: ${flagged.length} (${flagged.slice(0, 6).map((d) => `"${d.title}"`).join(', ') || 'none'})`,
+        `Available guidance actions: refine goal, contribute design, submit review, record experimental result.`
+      ].join('\n')
+    }
+
+    case 'monitor': {
+      if (!snap) return '## Module: Research Monitor\nNo active campaign.'
+      const latestStats = snap.statistics.at(-1)
+      const runningTasks = snap.tasks.filter((t) => t.state === 'running' || t.state === 'queued')
+      const lines = ['## Module: Research Monitor']
+      if (latestStats) {
+        lines.push(
+          `Latest Stats (Cycle ${latestStats.cycle}): designs=${latestStats.designsTotal}, reviews=${latestStats.reviewsTotal}, matches=${latestStats.matchesTotal}, topEloAvg10=${latestStats.topEloAvg10.toFixed(1)}, bestElo=${latestStats.bestElo.toFixed(1)}, queueDepth=${latestStats.queueDepth}`
+        )
+      }
+      if (runningTasks.length) {
+        lines.push(`Active/Queued Tasks (${runningTasks.length}): ${runningTasks.slice(0, 8).map((t) => `${AGENT_LABELS[t.agent]}: ${t.label} (${t.state})`).join('; ')}`)
+      }
+      if (snap.usage) {
+        lines.push(`Campaign Token Usage: in=${snap.usage.inputTokens}, out=${snap.usage.outputTokens}, calls=${snap.usage.calls}`)
+      }
+      return lines.join('\n')
+    }
+
+    case 'log': {
+      if (!snap) return '## Module: Activity Log\nNo active campaign.'
+      const agentFilter = ctx.activeFilters?.agent
+      const sevFilter = ctx.activeFilters?.severity
+      const events = snap.events
+        .filter((e) => (!agentFilter || agentFilter === 'all' || e.agent === agentFilter))
+        .filter((e) => (!sevFilter || sevFilter === 'all' || e.severity === sevFilter))
+        .slice(-20)
+        .reverse()
+      const lines = [`## Module: Activity Log (${events.length} shown)`]
+      for (const e of events) {
+        const label = e.agent in AGENT_LABELS ? AGENT_LABELS[e.agent as AgentRole] : e.agent
+        lines.push(`- [${e.severity}/${label}] ${clip(e.message, 180)}`)
+      }
+      return lines.join('\n')
+    }
+
+    case 'settings': {
+      const s = deps.store.getSettings()
+      const enabledProviders = Object.entries(s.llm.providers)
+        .filter(([, acct]) => acct?.enabled)
+        .map(([id]) => getProvider(id as keyof typeof s.llm.providers)?.label ?? id)
+      const registryServers = (s.mcp.servers ?? []).filter((srv) => srv.enabled).map((srv) => `${srv.name} (${srv.transport})`)
+      return [
+        `## Module: Settings (tab: ${ctx.subView ?? 'engine'})`,
+        `- Enabled Providers: ${enabledProviders.join(', ') || 'none'}`,
+        `- High Tier: ${s.llm.tiers.highTier.provider}/${s.llm.tiers.highTier.model}`,
+        `- Fast Tier: ${s.llm.tiers.fastTier.provider}/${s.llm.tiers.fastTier.model}`,
+        `- Chat Model: ${s.llm.chatModel ? `${s.llm.chatModel.provider}/${s.llm.chatModel.model}` : 'High Tier default'}`,
+        `- Concurrency: ${s.run.concurrency} | Biosafety Gate: ${s.safety.enforceBiosafety}`,
+        `- Simulation Sidecar: ${s.simulation?.enabled ? 'enabled' : 'disabled'}`,
+        `- Enabled MCP Servers: deepResearch=${s.mcp.deepResearch.enabled}, codexomics=${s.mcp.codexomics.enabled}${registryServers.length ? `, registry=[${registryServers.join(', ')}]` : ''}`
+      ].join('\n')
+    }
+  }
+}

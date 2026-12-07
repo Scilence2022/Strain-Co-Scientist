@@ -18,12 +18,18 @@ import { IconExperiment } from '../components/Icons'
 import { CalibrationScatter, BiasTrend } from '../components/Charts'
 import { ResultNotebook } from './ResultNotebook'
 import { LineageDoePanel } from './LineageDoePanel'
+import { useAiContext } from '../hooks/useAiContext'
 
 export function ExperimentsView(): JSX.Element {
   const { t } = useI18n()
   const { snapshot, refreshSnapshot, openDesign, setView, experimentSection, openExperiments, sourceRecordId } =
     useStore()
   const [recordingId, setRecordingId] = useState('')
+  useAiContext({
+    subView: experimentSection,
+    ...(sourceRecordId ? { selectedResultId: sourceRecordId } : {}),
+    summary: `Experiments (${experimentSection}, ${snapshot?.results.length ?? 0} results)`
+  })
   if (!snapshot)
     return (
       <div className="page">

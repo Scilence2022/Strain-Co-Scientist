@@ -12,6 +12,7 @@ import {
   literatureQuerySchema, literatureResearchStatusSchema
 } from './literature'
 import { COFACTORS, MAX_PATHWAY_REACTIONS, METABOLIC_TARGET_CATEGORIES, PATHWAY_EVIDENCE, YIELD_KINDS } from './engineering'
+import { chatScopeIdSchema, sendChatMessageInputSchema } from './chat'
 
 const text = z.string().max(100_000)
 const required = text.trim().min(1)
@@ -84,6 +85,7 @@ export const settingsSchema = z.object({
     providers: z.record(provider, providerProfile.extend({ enabled: z.boolean(), profiles: providerProfilesSchema.optional() })),
     tiers: z.object({ highTier: model, fastTier: model }),
     overrides: z.record(agentRole, model),
+    chatModel: model.optional(),
     modelPresets: modelPresetsSchema.optional(),
     temperature: finite.min(0).max(2),
     maxTokens: integer(0, 1_000_000)
@@ -263,5 +265,11 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   disputeResult: z.tuple([id, id, z.boolean()]),
   saveStrainInstance: z.tuple([strainInstanceInputSchema]),
   removeStrainInstance: z.tuple([id, id]),
-  exportFile: z.tuple([z.object({ defaultName: required, contents: z.string().max(50_000_000), filters: z.array(z.object({ name: required, extensions: z.array(required).min(1) })).optional() })])
+  exportFile: z.tuple([z.object({ defaultName: required, contents: z.string().max(50_000_000), filters: z.array(z.object({ name: required, extensions: z.array(required).min(1) })).optional() })]),
+  listChatMessages: z.tuple([chatScopeIdSchema]),
+  sendChatMessage: z.tuple([sendChatMessageInputSchema]),
+  cancelChatStream: z.tuple([chatScopeIdSchema]),
+  clearChatMessages: z.tuple([chatScopeIdSchema]),
+  executeChatAction: z.tuple([chatScopeIdSchema, id, id]),
+  dismissChatAction: z.tuple([chatScopeIdSchema, id, id])
 }

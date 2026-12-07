@@ -39,6 +39,12 @@ import type {
   UsageTotals
 } from './domain'
 import type { SaveStrainInstanceInput } from './strainLineage'
+import type {
+  ChatMessage,
+  ChatStreamPhase,
+  ChatToolTrace,
+  SendChatMessageInput
+} from './chat'
 export type { SaveStrainInstanceInput }
 
 /** Payload to create a campaign (id/timestamps assigned by main). */
@@ -261,6 +267,14 @@ export interface IpcApi {
   removeStrainInstance(campaignId: string, strainId: string): Promise<void>
   /** Re-open a terminated campaign to act on newly-arrived experimental data. */
   reopenCampaign(campaignId: string): Promise<void>
+
+  // Context-aware AI chat assistant
+  listChatMessages(scopeId: string): Promise<ChatMessage[]>
+  sendChatMessage(input: SendChatMessageInput): Promise<ChatMessage>
+  cancelChatStream(scopeId: string): Promise<void>
+  clearChatMessages(scopeId: string): Promise<void>
+  executeChatAction(scopeId: string, messageId: string, proposalId: string): Promise<ChatMessage>
+  dismissChatAction(scopeId: string, messageId: string, proposalId: string): Promise<ChatMessage>
 }
 
 export type IpcApiChannel = keyof IpcApi
@@ -281,6 +295,18 @@ export type EngineEvent =
   | { kind: 'strain-removed'; campaignId: string; strainId: string }
   | { kind: 'calibration-updated'; campaignId: string; calibration: CalibrationProfile }
   | { kind: 'usage-updated'; campaignId: string; usage: UsageTotals }
+  | { kind: 'chat-message-upsert'; campaignId: string; scopeId: string; message: ChatMessage }
+  | { kind: 'chat-delta'; campaignId: string; scopeId: string; messageId: string; delta: string }
+  | {
+      kind: 'chat-status'
+      campaignId: string
+      scopeId: string
+      messageId?: string
+      phase: ChatStreamPhase
+      detail?: string
+      toolTraces?: ChatToolTrace[]
+    }
+  | { kind: 'chat-cleared'; campaignId: string; scopeId: string }
 
 export const ENGINE_EVENT_CHANNEL = 'engine:event'
 

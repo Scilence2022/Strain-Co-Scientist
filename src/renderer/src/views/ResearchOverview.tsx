@@ -8,6 +8,7 @@ import type { AgentRole, RoadmapStageKind, StrainDesign } from '@shared/domain'
 import { engineeringScopeId, inEngineeringScope } from '@shared/engineering'
 import { compareRoadmaps, deriveStageStatus, summarizeEvidenceStanding } from '@shared/roadmap'
 import { buildOverviewMarkdown, slugify } from '../overviewMarkdown'
+import { useAiContext } from '../hooks/useAiContext'
 
 /** Split dense legacy summaries into readable paragraphs without breaking existing blank-line formatting. */
 function splitParagraphs(text: string): string[] {
@@ -75,6 +76,12 @@ export function ResearchOverview(): JSX.Element {
     const timer = window.setTimeout(() => setCopied(false), 2000)
     return () => window.clearTimeout(timer)
   }, [copied])
+
+  useAiContext({
+    ...(selectedMetaId ? { selectedMetaReviewId: selectedMetaId } : {}),
+    ...(highlightedStage !== null ? { subView: `stage-${highlightedStage}` } : {}),
+    summary: snapshot ? `${snapshot.metaReviews.length} roadmap cycle(s)` : 'Engineering roadmap'
+  })
 
   if (!snapshot) {
     return (

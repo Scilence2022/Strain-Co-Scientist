@@ -1,0 +1,119 @@
+import { useEffect, useMemo } from 'react'
+import type { ChatViewContext } from '@shared/chat'
+import { useStore, type ViewKey } from '../store/useStore'
+import { useChatStore, type ViewContextPatch } from '../store/useChatStore'
+
+/**
+ * Register the active view's live sub-context (selected records, active tab,
+ * filters, and summary) so the unified AI chat panel stays aware of what the
+ * user is inspecting.
+ */
+export function useAiContext(patch: ViewContextPatch | null, active = true): void {
+  const setViewContext = useChatStore((s) => s.setViewContext)
+  const signature = active && patch ? JSON.stringify(patch) : ''
+
+  useEffect(() => {
+    if (!active || !patch) {
+      setViewContext(null)
+      return
+    }
+    setViewContext(patch)
+    return () => setViewContext(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, signature, setViewContext])
+}
+
+export function buildEffectiveAiContext(params: {
+  view: ViewKey
+  selectedId: string | null
+  selectedDesignId: string | null
+  experimentSection: string
+  knowledgeTab: string
+  sourceRecordId: string | null
+  viewContext: ViewContextPatch | null
+}): ChatViewContext {
+  const {
+    view,
+    selectedId,
+    selectedDesignId,
+    experimentSection,
+    knowledgeTab,
+    sourceRecordId,
+    viewContext
+  } = params
+
+  const subView =
+    viewContext?.subView ??
+    (view === 'experiments'
+      ? experimentSection
+      : view === 'knowledge'
+        ? knowledgeTab
+        : undefined)
+
+  const defaultSelectedLit = view === 'literature' && sourceRecordId ? sourceRecordId : undefined
+  const defaultSelectedEntry =
+    view === 'knowledge' && knowledgeTab === 'entries' && sourceRecordId ? sourceRecordId : undefined
+  const defaultSelectedMeta = view === 'overview' && sourceRecordId ? sourceRecordId : undefined
+  const defaultSelectedResult =
+    view === 'experiments' && experimentSection === 'notebook' && sourceRecordId ? sourceRecordId : undefined
+
+  return {
+    view,
+    campaignId: selectedId,
+    ...(subView ? { subView } : {}),
+    ...(selectedDesignId ? { selectedDesignId } : {}),
+    ...(viewContext?.selectedMatchId ? { selectedMatchId: viewContext.selectedMatchId } : {}),
+    ...(viewContext?.selectedPathwayId ? { selectedPathwayId: viewContext.selectedPathwayId } : {}),
+    ...(viewContext?.selectedHostOptionId ? { selectedHostOptionId: viewContext.selectedHostOptionId } : {}),
+    ...((viewContext?.selectedLiteratureId ?? defaultSelectedLit)
+      ? { selectedLiteratureId: viewContext?.selectedLiteratureId ?? defaultSelectedLit }
+      : {}),
+    ...((viewContext?.selectedKnowledgeEntryId ?? defaultSelectedEntry)
+      ? { selectedKnowledgeEntryId: viewContext?.selectedKnowledgeEntryId ?? defaultSelectedEntry }
+      : {}),
+    ...((viewContext?.selectedMetaReviewId ?? defaultSelectedMeta)
+      ? { selectedMetaReviewId: viewContext?.selectedMetaReviewId ?? defaultSelectedMeta }
+      : {}),
+    ...((viewContext?.selectedResultId ?? defaultSelectedResult)
+      ? { selectedResultId: viewContext?.selectedResultId ?? defaultSelectedResult }
+      : {}),
+    ...(viewContext?.selectedStrainId ? { selectedStrainId: viewContext.selectedStrainId } : {}),
+    ...(viewContext?.activeFilters ? { activeFilters: viewContext.activeFilters } : {}),
+    ...(viewContext?.summary ? { summary: viewContext.summary } : {})
+  }
+}
+
+export function useEffectiveAiContext(): {
+  live: ChatViewContext
+  effective: ChatViewContext
+  isLocked: boolean
+} {
+  const view = useStore((s) => s.view)
+  const selectedId = useStore((s) => s.selectedId)
+  const selectedDesignId = useStore((s) => s.selectedDesignId)
+  const experimentSection = useStore((s) => s.experimentSection)
+  const knowledgeTab = useStore((s) => s.knowledgeTab)
+  const sourceRecordId = useStore((s) => s.sourceRecordId)
+  const viewContext = useChatStore((s) => s.viewContext)
+  const lockedContext = useChatStore((s) => s.lockedContext)
+
+  const live = useMemo(
+    () =>
+      buildEffectiveAiContext({
+        view,
+        selectedId,
+        selectedDesignId,
+        experimentSection,
+        knowledgeTab,
+        sourceRecordId,
+        viewContext
+      }),
+    [view, selectedId, selectedDesignId, experimentSection, knowledgeTab, sourceRecordId, viewContext]
+  )
+
+  return {
+    live,
+    effective: lockedContext ?? live,
+    isLocked: lockedContext !== null
+  }
+}

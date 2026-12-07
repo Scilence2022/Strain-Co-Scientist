@@ -212,3 +212,47 @@ export const IconSidePanel = ({ compact, ...p }: P & { compact: boolean }) => (
     <path d={compact ? "m13 9 3 3-3 3" : "m16 9-3 3 3 3"} />
   </S>
 )
+
+export const IconChat = (p: P) => (
+  <S {...p}>
+    <>
+      <path d="M21 12a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-2.9-.38-4.1-1.05L3 21l1.55-5.1A8.5 8.5 0 1 1 21 12Z" />
+      <path d="M9 11h6M9 14.5h4" />
+    </>
+  </S>
+)
+
+export const IconSend = (p: P) => (
+  <S {...p}>
+    <>
+      <path d="M21 3 10 14" />
+      <path d="M21 3 14.5 21 10 14 3 9.5 21 3Z" />
+    </>
+  </S>
+)
+
+export const IconLock = (p: P) => (
+  <S {...p}>
+    <>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </>
+  </S>
+)
+
+export const IconUnlock = (p: P) => (
+  <S {...p}>
+    <>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 7.6-1.7" />
+    </>
+  </S>
+)
+
+export const IconTool = (p: P) => (
+  <S {...p}>
+    <>
+      <path d="M14.7 6.3a4.5 4.5 0 0 0-5.4 6.4L4 18l2 2 5.3-5.3a4.5 4.5 0 0 0 6.4-5.4l-2.6 2.6-2.2-2.2 2.6-2.6Z" />
+    </>
+  </S>
+)

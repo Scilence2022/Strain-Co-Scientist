@@ -147,7 +147,14 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
       engine.disputeResult(campaignId, resultId, disputed),
     saveStrainInstance: (input) => engine.saveStrainInstance(input),
     removeStrainInstance: (campaignId, strainId) => engine.removeStrainInstance(campaignId, strainId),
-    reopenCampaign: (id) => engine.reopenCampaign(id)
+    reopenCampaign: (id) => engine.reopenCampaign(id),
+
+    listChatMessages: (scopeId) => engine.chat.listMessages(scopeId),
+    sendChatMessage: (input) => engine.chat.sendMessage(input),
+    cancelChatStream: (scopeId) => engine.chat.cancelStream(scopeId),
+    clearChatMessages: (scopeId) => engine.chat.clearMessages(scopeId),
+    executeChatAction: (scopeId, messageId, proposalId) => engine.chat.executeAction(scopeId, messageId, proposalId),
+    dismissChatAction: (scopeId, messageId, proposalId) => engine.chat.dismissAction(scopeId, messageId, proposalId)
   }
 
   for (const [channel, handler] of Object.entries(handlers)) {

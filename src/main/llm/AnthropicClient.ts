@@ -1,6 +1,23 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { resolveMaxOutputTokens } from '@shared/models'
-import type { ClientConfig, LLMClient, LLMResponse, ModelRequest } from './types'
+import type { ChatTurnMessage, ClientConfig, LLMClient, LLMResponse, ModelRequest } from './types'
+
+function normalizeAnthropicMessages(req: ModelRequest): ChatTurnMessage[] {
+  const source = req.messages?.length
+    ? req.messages.filter((m) => m.content.trim().length > 0)
+    : [{ role: 'user' as const, content: req.prompt }]
+  const out: ChatTurnMessage[] = []
+  for (const msg of source) {
+    if (out.length === 0 && msg.role !== 'user') continue
+    const prev = out[out.length - 1]
+    if (prev && prev.role === msg.role) {
+      prev.content = `${prev.content}\n\n${msg.content}`
+    } else {
+      out.push({ role: msg.role, content: msg.content })
+    }
+  }
+  return out.length ? out : [{ role: 'user', content: req.prompt }]
+}
 
 /**
  * Anthropic-backed LLM client.
@@ -42,7 +59,7 @@ export class AnthropicClient implements LLMClient {
       model,
       max_tokens: maxTokens,
       ...(system ? { system } : {}),
-      messages: [{ role: 'user', content: req.prompt }],
+      messages: normalizeAnthropicMessages(req),
       // effort is GA on Opus 4.6+/Sonnet 4.6 (no beta header needed).
       output_config: { effort: req.effort ?? 'high' },
       ...(req.think ? { thinking: { type: 'adaptive' } } : {})
@@ -53,6 +70,11 @@ export class AnthropicClient implements LLMClient {
       timeout: 120_000,
       maxRetries: req.maxRetries ?? this.cfg.maxRetries ?? 2
     })
+    if (req.onDelta) {
+      stream.on('text', (delta: string) => {
+        if (delta) req.onDelta?.(delta)
+      })
+    }
     const message = await stream.finalMessage()
 
     const text = message.content

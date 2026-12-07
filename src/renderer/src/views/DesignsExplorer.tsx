@@ -35,6 +35,7 @@ import {
   hasConflictingResults
 } from '@shared/workbench'
 import { recommendLabBatch, type LabBatchRecommendation } from '@shared/pareto'
+import { useAiContext } from '../hooks/useAiContext'
 
 const RelatedEvidence = lazy(() => import('../components/RelatedEvidence'))
 
@@ -128,6 +129,16 @@ export function DesignsExplorer(): JSX.Element {
       )
     return [...list].sort(compareDesigns)
   }, [snapshot?.designs, snapshot?.campaign, filter, evidence, search, category, scope, t])
+  useAiContext({
+    activeFilters: {
+      filter,
+      evidence,
+      category,
+      scope,
+      ...(search.trim() ? { search: search.trim().slice(0, 120) } : {})
+    },
+    summary: `${designs.length} visible design(s) (filter: ${filter})`
+  })
   if (!snapshot)
     return (
       <div className="page">

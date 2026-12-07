@@ -4,12 +4,17 @@ import { IconLog } from '../components/Icons'
 import { groundingText } from '../i18n/display'
 import { useI18n } from '../i18n'
 import { useStore } from '../store/useStore'
+import { useAiContext } from '../hooks/useAiContext'
 
 export function ActivityLog(): JSX.Element {
   const { t, time } = useI18n()
   const { snapshot } = useStore()
   const [agent, setAgent] = useState<string>('all')
   const [severity, setSeverity] = useState<string>('all')
+  useAiContext({
+    activeFilters: { agent, severity },
+    summary: `Activity log (agent=${agent}, severity=${severity})`
+  })
 
   if (!snapshot) return <div className="page"><Empty icon={<IconLog size={36} />} title={t('common.noCampaignSelected')} /></div>
 

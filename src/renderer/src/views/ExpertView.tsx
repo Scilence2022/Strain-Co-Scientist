@@ -16,10 +16,15 @@ import {
   type Intervention,
   type InterventionType
 } from '@shared/domain'
+import { useAiContext } from '../hooks/useAiContext'
 
 export function ExpertView(): JSX.Element {
   const { t } = useI18n()
   const { snapshot, refreshSnapshot } = useStore()
+  const flaggedCount = snapshot ? snapshot.designs.filter((d) => d.status === 'flagged').length : 0
+  useAiContext({
+    summary: `Research guidance (${flaggedCount} shortlisted)`
+  })
   if (!snapshot) return <div className="page"><Empty icon={<IconExpert size={36} />} title={t('common.noCampaignSelected')} /></div>
   const campaign = snapshot.campaign
   const scope = engineeringScope(campaign)

@@ -15,6 +15,7 @@ import {
 } from '@shared/domain'
 import type { LlmPingResult, McpTestResult, McpTool, ProviderCredentials, ProviderModelProbe } from '@shared/ipc'
 import { defaultSelectedModels, getProvider, getProviderProfile, resolveBaseUrl } from '@shared/providers'
+import { useAiContext } from '../hooks/useAiContext'
 
 const THEME_OPTIONS: { value: UiTheme; label: MessageKey }[] = [
   { value: 'dark', label: 'settings.dark' },
@@ -55,6 +56,10 @@ export function Settings(): JSX.Element {
   const [llmTest, setLlmTest] = useState<{ probe: ProviderModelProbe; result: LlmPingResult | 'loading' }>()
   const [modelFetch, setModelFetch] = useState<ModelDiscovery>({})
   const requests = useRef(new Map<string, symbol>())
+  useAiContext({
+    subView: tab,
+    summary: `Settings (${tab})`
+  })
 
   if (!draft) return <div className="page">{t('settings.loading')}</div>
 

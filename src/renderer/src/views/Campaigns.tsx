@@ -17,6 +17,7 @@ import { TournamentConfigEditor } from '../components/TournamentConfigEditor'
 import { Drawer } from '../components/Drawer'
 import { METRIC_LABELS, METRIC_UNITS } from '@shared/workbench'
 import { campaignInputSchema } from '@shared/validation'
+import { useAiContext } from '../hooks/useAiContext'
 
 const OBJECTIVES: { value: EngineeringObjective; label: MessageKey }[] = [
   { value: 'increase-titer', label: 'projects.increaseTiter' },
@@ -33,6 +34,10 @@ export function Campaigns(): JSX.Element {
   const { t, timeAgo } = useI18n()
   const { campaigns, refreshCampaigns, selectCampaign, setView } = useStore()
   const [creating, setCreating] = useState(false)
+  useAiContext({
+    subView: creating ? 'new-project' : 'list',
+    summary: `${campaigns.length} project(s)`
+  })
 
   const onDelete = async (id: string, title: string) => {
     if (!confirm(t('projects.deleteCampaignThisRemovesAllIts', { project: title }))) return

@@ -5,6 +5,7 @@ import { Empty } from '../components/ui'
 import { IconTournament, IconChevron } from '../components/Icons'
 import { TournamentConfigEditor } from '../components/TournamentConfigEditor'
 import { DEFAULT_TOURNAMENT_CONFIG, type TournamentConfig } from '@shared/domain'
+import { useAiContext } from '../hooks/useAiContext'
 
 export function TournamentView(): JSX.Element {
   const { t } = useI18n()
@@ -13,6 +14,11 @@ export function TournamentView(): JSX.Element {
   const [cfgOpen, setCfgOpen] = useState(false)
   const [draft, setDraft] = useState<TournamentConfig | null>(null)
   const [applying, setApplying] = useState(false)
+  useAiContext({
+    ...(open ? { selectedMatchId: open } : {}),
+    subView: cfgOpen ? 'config' : 'matches',
+    summary: `${snapshot?.matches.length ?? 0} match(es)${open ? ` · match ${open} expanded` : ''}`
+  })
 
   if (!snapshot) return <div className="page"><Empty icon={<IconTournament size={36} />} title={t('common.noCampaignSelected')} /></div>
 
