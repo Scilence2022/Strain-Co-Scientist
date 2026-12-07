@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OpenAICompatibleClient } from '../src/main/llm/OpenAICompatibleClient'
 import { listModels, LlmRouter } from '../src/main/llm'
 import { DEFAULT_SETTINGS } from '../src/shared/domain'
-import { effectiveModelIds, getProvider } from '../src/shared/providers'
+import { effectiveModelIds, getProvider, getProviderProfile } from '../src/shared/providers'
 import { ipcArguments, settingsSchema } from '../src/shared/validation'
 
 const request = { agent: 'generation' as const, system: 'Test', prompt: 'Test', model: 'test-model' }
@@ -72,6 +72,7 @@ describe('LLM request reliability', () => {
 describe('Zhongkeyu provider', () => {
   const provider = getProvider('zhongkeyu')!
   const endpoint = 'https://zhongkeyu.com/v1'
+  const profileId = '90159352-a284-4516-9b5d-5b15ae7616da'
 
   it('discovers token-scoped model IDs and routes completions through the documented API', async () => {
     const fetch = vi.fn()
@@ -107,6 +108,43 @@ describe('Zhongkeyu provider', () => {
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({
       thinking: { type: 'disabled' }, reasoning_effort: 'none', max_tokens: 16
     })
+  })
+
+  it('keeps keys, endpoints, catalogs and deadlines distinct for the same model ID', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+      new Response('{"choices":[{"message":{"content":"ready"}}]}'))
+    vi.stubGlobal('fetch', fetch)
+    const settings = structuredClone(DEFAULT_SETTINGS)
+    const account = settings.llm.providers.zhongkeyu = {
+      enabled: true,
+      apiKey: 'default-fixture-key',
+      fetchedModels: ['shared-model', 'default-model'],
+      profiles: {
+        [profileId]: {
+          name: 'Other account', apiKey: 'other-fixture-key', baseUrl: 'https://other.example/v1',
+          fetchedModels: ['shared-model', 'other-model'], selectedModels: ['other-model'], timeoutSeconds: 240
+        }
+      }
+    }
+    settings.llm.tiers.highTier = { provider: 'zhongkeyu', model: 'shared-model' }
+    settings.llm.tiers.fastTier = { provider: 'zhongkeyu', profileId, model: 'shared-model' }
+
+    expect(effectiveModelIds(provider, getProviderProfile(account))).toEqual(['shared-model', 'default-model'])
+    expect(effectiveModelIds(provider, getProviderProfile(account, profileId))).toEqual(['other-model'])
+    const router = new LlmRouter(settings)
+    await router.complete({ ...request, maxTokens: 6000 })
+    await router.ping()
+    await router.complete(request)
+    expect(fetch.mock.calls.map(([url, init]) => [url, (init.headers as Record<string, string>).Authorization])).toEqual([
+      [`${endpoint}/chat/completions`, 'Bearer default-fixture-key'],
+      ['https://other.example/v1/chat/completions', 'Bearer other-fixture-key'],
+      [`${endpoint}/chat/completions`, 'Bearer default-fixture-key']
+    ])
+    expect(timeout.mock.calls).toEqual([[300_000], [240_000], [300_000]])
+    await expect(router.completeWithModel({ provider: 'zhongkeyu', model: 'shared-model', profileId: crypto.randomUUID() }, request))
+      .rejects.toThrow('API key configuration for Zhongkeyu (中科云) is missing')
+    expect(fetch).toHaveBeenCalledTimes(3)
   })
 
   it('explains discovery authentication errors without exposing the response body', async () => {

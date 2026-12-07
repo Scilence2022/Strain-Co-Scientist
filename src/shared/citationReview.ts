@@ -8,6 +8,7 @@ export const CITATION_VERDICTS = ['match', 'different', 'uncertain'] as const
 export const citationReviewersSchema = z.array(z.object({
   model: z.object({
     provider: z.enum(PROVIDER_IDS as [(typeof PROVIDER_IDS)[number], ...(typeof PROVIDER_IDS)[number][]]),
+    profileId: z.string().uuid().optional(),
     model: z.string().trim().min(1).max(300)
   }),
   weight: z.number().finite().min(0.1).max(100)

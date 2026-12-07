@@ -1,5 +1,5 @@
 import type { AppSettings, LLMProvider, ModelRef } from '@shared/domain'
-import { getProvider } from '@shared/providers'
+import { getProvider, getProviderProfile } from '@shared/providers'
 import type { ClientConfig, LLMClient, LLMRequest, LLMResponse, ModelRequest } from './types'
 import { AnthropicClient } from './AnthropicClient'
 import { OpenAICompatibleClient } from './OpenAICompatibleClient'
@@ -10,23 +10,23 @@ export { resolveModelRef } from './ModelRouter'
 export { listModels } from './listModels'
 
 /** Derive a single provider account's {@link ClientConfig} from settings. */
-export function clientConfig(settings: AppSettings, provider: LLMProvider): ClientConfig {
-  const account = settings.llm.providers[provider]
+export function clientConfig(settings: AppSettings, provider: LLMProvider, profileId?: string): ClientConfig {
+  const profile = getProviderProfile(settings.llm.providers[provider], profileId)
   const def = getProvider(provider)
-  const override = account?.baseUrl?.trim()
+  const override = profile?.baseUrl?.trim()
   return {
     provider,
-    apiKey: account?.apiKey.trim() ?? '',
+    apiKey: profile?.apiKey.trim() ?? '',
     baseUrl: override || def?.baseUrl || undefined,
+    timeoutSeconds: profile?.timeoutSeconds,
     temperature: settings.llm.temperature,
     maxTokensFallback: settings.llm.maxTokens
   }
 }
 
 /** Build the concrete client for a provider account. */
-function buildClient(settings: AppSettings, provider: LLMProvider) {
-  const cfg = clientConfig(settings, provider)
-  return provider === 'anthropic' ? new AnthropicClient(cfg) : new OpenAICompatibleClient(cfg)
+function buildClient(cfg: ClientConfig) {
+  return cfg.provider === 'anthropic' ? new AnthropicClient(cfg) : new OpenAICompatibleClient(cfg)
 }
 
 /**
@@ -34,27 +34,32 @@ function buildClient(settings: AppSettings, provider: LLMProvider) {
  *
  * Implements {@link LLMClient} so agents keep calling `complete(req)` unchanged,
  * but each request is dispatched to the provider that serves the agent's
- * resolved {@link import('@shared/domain').ModelRef}. Per-provider clients are
+ * resolved {@link import('@shared/domain').ModelRef}. Per-profile clients are
  * built lazily and cached, so a campaign can mix (e.g.) Anthropic Opus for the
  * high tier with DeepSeek for the fast tier.
  */
 export class LlmRouter implements LLMClient {
   private settings: AppSettings
-  private cache = new Map<LLMProvider, ReturnType<typeof buildClient>>()
+  private cache = new Map<string, ReturnType<typeof buildClient>>()
 
   constructor(settings: AppSettings) {
     this.settings = settings
   }
 
-  private clientFor(provider: LLMProvider) {
+  private clientFor({ provider, profileId }: ModelRef) {
     const account = this.settings.llm.providers[provider]
     const definition = getProvider(provider)
-    if (!account?.enabled) throw new Error(`${definition?.label ?? provider} is disabled. Enable it in Settings.`)
-    if (definition?.requiresApiKey !== false && !account.apiKey.trim()) throw new Error(`Add an API key for ${definition?.label ?? provider} in Settings.`)
-    let client = this.cache.get(provider)
+    const label = definition?.label ?? provider
+    if (!account?.enabled) throw new Error(`${label} is disabled. Enable it in Settings.`)
+    const profile = getProviderProfile(account, profileId)
+    if (!profile) throw new Error(`The selected API key configuration for ${label} is missing. Choose a configuration in Settings.`)
+    const cfg = clientConfig(this.settings, provider, profileId)
+    if (definition?.requiresApiKey !== false && !cfg.apiKey) throw new Error(`Add an API key for ${label} in Settings.`)
+    const key = `${provider}:${profileId ?? ''}`
+    let client = this.cache.get(key)
     if (!client) {
-      client = buildClient(this.settings, provider)
-      this.cache.set(provider, client)
+      client = buildClient(cfg)
+      this.cache.set(key, client)
     }
     return client
   }
@@ -64,13 +69,13 @@ export class LlmRouter implements LLMClient {
   }
 
   async completeWithModel(ref: ModelRef, req: Omit<ModelRequest, 'model'>): Promise<LLMResponse> {
-    return this.clientFor(ref.provider).complete({ ...req, model: ref.model })
+    return this.clientFor(ref).complete({ ...req, model: ref.model })
   }
 
   /** Ping the provider serving the fast tier (the cheapest configured model). */
   async ping(): Promise<string> {
     const ref = this.settings.llm.tiers.fastTier
-    return this.clientFor(ref.provider).ping(ref.model)
+    return this.clientFor(ref).ping(ref.model)
   }
 }
 

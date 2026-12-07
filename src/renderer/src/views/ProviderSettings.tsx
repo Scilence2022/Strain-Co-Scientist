@@ -1,21 +1,26 @@
 import { useI18n, type MessageKey, type Translate } from '../i18n'
 import { useId, useRef, useState } from 'react'
-import type { AgentRole, AppSettings, LLMProvider, ProviderAccountConfig } from '@shared/domain'
+import type { AgentRole, AppSettings, LLMProvider, ModelRef, ProviderProfileConfig } from '@shared/domain'
 import {
   PROVIDER_GROUP_ORDER,
   PROVIDERS_ORDERED,
+  MIN_COMPLETION_TIMEOUT_SECONDS,
+  MAX_COMPLETION_TIMEOUT_SECONDS,
   defaultSelectedModels,
   effectiveModelIds,
   getProvider,
+  getProviderProfile,
   modelLabelFor,
   resolveBaseUrl,
   type ProviderDefinition
 } from '@shared/providers'
-import { providerCredentialsSchema } from '@shared/validation'
+import { completionTimeoutSchema, providerCredentialsSchema } from '@shared/validation'
 import type { ModelListResult, ProviderCredentials } from '@shared/ipc'
 import { IconRefresh } from '../components/Icons'
+import { apiKeyProfileLabel } from '../i18n/display'
 
-export type ModelDiscovery = Partial<Record<LLMProvider, ModelListResult | 'loading'>>
+export type ModelDiscovery = Partial<Record<string, ModelListResult | 'loading'>>
+export const discoveryKey = (id: LLMProvider, profileId?: string) => `${id}:${profileId ?? ''}`
 type Tier = keyof AppSettings['llm']['tiers']
 type Filter = 'all' | 'enabled' | 'assigned'
 
@@ -24,11 +29,15 @@ interface ProviderSettingsProps {
   activeId: LLMProvider
   onSelect: (id: LLMProvider) => void
   discovery: ModelDiscovery
-  onConnection: (id: LLMProvider, changes: Partial<ProviderCredentials>) => void
+  onConnection: (id: LLMProvider, profileId: string | undefined, changes: Partial<ProviderCredentials>) => void
   onToggle: (id: LLMProvider, enabled: boolean) => void
-  onRefresh: (id: LLMProvider) => void
-  onShortlist: (id: LLMProvider, models: string[]) => void
-  onAssign: (id: LLMProvider, model: string, tier: Tier) => void
+  onAddProfile: (id: LLMProvider, profileId: string, name: string) => void
+  onRenameProfile: (id: LLMProvider, profileId: string, name: string) => void
+  onRemoveProfile: (id: LLMProvider, profileId: string) => void
+  onTimeout: (id: LLMProvider, profileId: string | undefined, seconds?: number) => void
+  onRefresh: (id: LLMProvider, profileId?: string) => void
+  onShortlist: (id: LLMProvider, profileId: string | undefined, models: string[]) => void
+  onAssign: (ref: ModelRef, tier: Tier) => void
   onOpenSteps: () => void
 }
 
@@ -37,13 +46,15 @@ const TIERS: { key: Tier; label: MessageKey }[] = [
   { key: 'fastTier', label: 'providers.fastTier' }
 ]
 
-function accountStatus(t: Translate, provider: ProviderDefinition, account?: ProviderAccountConfig) {
-  if (!account?.enabled) return { label: t('providers.disabled'), tone: '' }
-  if (!resolveBaseUrl(provider, account.baseUrl) || (provider.requiresApiKey && !account.apiKey.trim()) ||
-    !providerCredentialsSchema.safeParse(account).success) {
-    return { label: t('providers.setupNeeded'), tone: 'warn' }
-  }
-  return { label: t('providers.enabled'), tone: 'ok' }
+function connectionReady(provider: ProviderDefinition, profile?: ProviderProfileConfig) {
+  return Boolean(resolveBaseUrl(provider, profile?.baseUrl)) &&
+    (!provider.requiresApiKey || Boolean(profile?.apiKey.trim())) &&
+    providerCredentialsSchema.safeParse({ apiKey: '', baseUrl: profile?.baseUrl?.trim() }).success
+}
+
+function accountStatus(t: Translate, enabled?: boolean, ready?: boolean) {
+  if (!enabled) return { label: t('providers.disabled'), tone: '' }
+  return ready ? { label: t('providers.enabled'), tone: 'ok' } : { label: t('providers.setupNeeded'), tone: 'warn' }
 }
 
 export function ProviderSettings(props: ProviderSettingsProps): JSX.Element {
@@ -93,7 +104,9 @@ export function ProviderSettings(props: ProviderSettingsProps): JSX.Element {
                 <div className="provider-group" key={group}>
                   <h3>{t(`providerGroup.${group}`)}</h3>
                   {entries.map((provider) => {
-                    const status = accountStatus(t, provider, llm.providers[provider.id])
+                    const account = llm.providers[provider.id]
+                    const ready = [account, ...Object.values(account?.profiles ?? {})].some((profile) => connectionReady(provider, profile))
+                    const status = accountStatus(t, account?.enabled, ready)
                     return (
                       <button key={provider.id} type="button" className="provider-entry"
                         aria-current={selected.id === provider.id ? 'true' : undefined} onClick={() => onSelect(provider.id)}>
@@ -122,27 +135,37 @@ export function ProviderSettings(props: ProviderSettingsProps): JSX.Element {
 }
 
 function ProviderDetail({
-  provider, llm, discovery, onConnection, onToggle, onRefresh, onShortlist, onAssign, onOpenSteps
+  provider, llm, discovery, onConnection, onToggle, onAddProfile, onRenameProfile, onRemoveProfile,
+  onTimeout, onRefresh, onShortlist, onAssign, onOpenSteps
 }: ProviderSettingsProps & { provider: ProviderDefinition }): JSX.Element {
   const { t, list } = useI18n()
   const id = useId()
   const [revealKey, setRevealKey] = useState(false)
   const [modelId, setModelId] = useState('')
+  const [profileId, setProfileId] = useState<string>()
   const modelInput = useRef<HTMLInputElement>(null)
   const account = llm.providers[provider.id]
-  const baseUrl = resolveBaseUrl(provider, account?.baseUrl)
-  const fetchState = discovery[provider.id]
-  const catalog = account?.fetchedModels ?? []
-  const shortlist = account?.selectedModels ?? catalog
-  const status = accountStatus(t, provider, account)
-  const urlValid = providerCredentialsSchema.safeParse({ apiKey: '', baseUrl: account?.baseUrl?.trim() }).success
-  const connectionReady = urlValid && !!baseUrl && (!provider.requiresApiKey || !!account?.apiKey.trim())
-  const overrides = Object.entries(llm.overrides).filter(([, ref]) => ref?.provider === provider.id)
+  const profiles = account?.profiles ?? {}
+  const profile = getProviderProfile(account, profileId)
+  const fetchState = discovery[discoveryKey(provider.id, profileId)]
+  const catalog = profile?.fetchedModels ?? []
+  const shortlist = profile?.selectedModels ?? catalog
+  const ready = connectionReady(provider, profile)
+  const status = accountStatus(t, account?.enabled, ready)
+  const urlValid = providerCredentialsSchema.safeParse({ apiKey: '', baseUrl: profile?.baseUrl?.trim() }).success
+  const timeoutValid = profile?.timeoutSeconds === undefined || completionTimeoutSchema.safeParse(profile.timeoutSeconds).success
+  const matchesProfile = (ref?: ModelRef) => ref?.provider === provider.id && ref.profileId === profileId
+  const overrides = Object.entries(llm.overrides).filter(([, ref]) => matchesProfile(ref))
   const assignedModelIds = [
-    ...TIERS.flatMap(({ key }) => llm.tiers[key].provider === provider.id ? [llm.tiers[key].model] : []),
+    ...TIERS.flatMap(({ key }) => matchesProfile(llm.tiers[key]) ? [llm.tiers[key].model] : []),
     ...overrides.flatMap(([, ref]) => ref?.model ? [ref.model] : [])
   ]
-  const modelOptions = [...new Set([...effectiveModelIds(provider, account), ...assignedModelIds])].filter(Boolean)
+  const modelOptions = [...new Set([...effectiveModelIds(provider, profile), ...assignedModelIds])].filter(Boolean)
+  const selectProfile = (nextId?: string) => {
+    setProfileId(nextId)
+    setRevealKey(false)
+    setModelId('')
+  }
 
   return (
     <div className="provider-detail col gap-md">
@@ -161,13 +184,45 @@ function ProviderDetail({
           {provider.docsUrl && <> <a href={provider.docsUrl} target="_blank" rel="noreferrer">{t('providers.apiDocumentation')}</a></>}
         </p>
 
+        <div className="field">
+          <label htmlFor={`${id}-profile`}>{t('providers.apiKeyProfile')}</label>
+          <div className="row wrap gap-sm">
+            <select id={`${id}-profile`} value={profileId ?? ''} onChange={(e) => selectProfile(e.target.value || undefined)}>
+              <option value="">{t('providers.defaultApiKey')}</option>
+              {Object.keys(profiles).map((key) => (
+                <option key={key} value={key}>{apiKeyProfileLabel(t, account, key)}</option>
+              ))}
+            </select>
+            <button className="btn" type="button" onClick={() => {
+              const key = crypto.randomUUID()
+              onAddProfile(provider.id, key, t('providers.newApiKeyName', { count: Object.keys(profiles).length + 2 }))
+              selectProfile(key)
+            }}>{t('providers.addApiKey')}</button>
+            {profileId && (
+              <button className="btn" type="button" disabled={assignedModelIds.length > 0} onClick={() => {
+                onRemoveProfile(provider.id, profileId)
+                selectProfile()
+              }}>{t('providers.removeApiKey')}</button>
+            )}
+          </div>
+          {profileId && assignedModelIds.length > 0 && <span className="hint">{t('providers.apiKeyInUse')}</span>}
+        </div>
+
+        {profileId && (
+          <div className="field">
+            <label htmlFor={`${id}-profile-name`}>{t('providers.apiKeyName')}</label>
+            <input id={`${id}-profile-name`} maxLength={80} value={profiles[profileId]?.name ?? ''}
+              onChange={(e) => onRenameProfile(provider.id, profileId, e.target.value)} />
+          </div>
+        )}
+
         <div className="provider-credentials">
           <div className="field">
             <label htmlFor={`${id}-key`}>{t('providers.apiKey')}{!provider.requiresApiKey && t('providers.optional')}</label>
             <div className="row gap-sm">
-              <input id={`${id}-key`} type={revealKey ? 'text' : 'password'} value={account?.apiKey ?? ''}
+              <input id={`${id}-key`} type={revealKey ? 'text' : 'password'} value={profile?.apiKey ?? ''}
                 autoComplete="off" spellCheck={false} placeholder={provider.requiresApiKey ? t('providers.enterProviderApiKey') : t('providers.keylessConnectionSupported')}
-                onChange={(e) => onConnection(provider.id, { apiKey: e.target.value })} />
+                onChange={(e) => onConnection(provider.id, profileId, { apiKey: e.target.value })} />
               <button className="btn" type="button" aria-label={revealKey ? t('providers.hideApiKey') : t('providers.showApiKey')}
                 onClick={() => setRevealKey((visible) => !visible)}>{revealKey ? t('providers.hide') : t('providers.show')}</button>
             </div>
@@ -175,16 +230,28 @@ function ProviderDetail({
           <div className="field">
             <label htmlFor={`${id}-url`}>{t('providers.apiBaseUrl')}</label>
             <div className="row gap-sm">
-              <input id={`${id}-url`} type="url" value={account?.baseUrl ?? ''} placeholder={provider.baseUrl || 'https://your-endpoint/v1'}
+              <input id={`${id}-url`} type="url" value={profile?.baseUrl ?? ''} placeholder={provider.baseUrl || 'https://your-endpoint/v1'}
                 aria-invalid={!urlValid} autoComplete="off" spellCheck={false} readOnly={!provider.customBaseUrl}
-                onChange={(e) => onConnection(provider.id, { baseUrl: e.target.value || undefined })} />
-              {provider.baseUrl && account?.baseUrl && (
+                onChange={(e) => onConnection(provider.id, profileId, { baseUrl: e.target.value || undefined })} />
+              {provider.baseUrl && profile?.baseUrl && (
                 <button className="btn" type="button" aria-label={t('providers.restoreDefaultBaseUrl')}
-                  onClick={() => onConnection(provider.id, { baseUrl: undefined })}>{t('providers.reset')}</button>
+                  onClick={() => onConnection(provider.id, profileId, { baseUrl: undefined })}>{t('providers.reset')}</button>
               )}
             </div>
             {!urlValid && <span className="form-error">{t('providers.useAnHttpOrHttpsUrl')}</span>}
           </div>
+          {provider.id !== 'anthropic' && (
+            <div className="field">
+              <label htmlFor={`${id}-timeout`}>{t('providers.requestTimeout')}</label>
+              <input id={`${id}-timeout`} type="number" min={MIN_COMPLETION_TIMEOUT_SECONDS} max={MAX_COMPLETION_TIMEOUT_SECONDS}
+                value={profile?.timeoutSeconds ?? ''} placeholder={String(provider.completionTimeoutSeconds ?? '120–300')}
+                aria-invalid={!timeoutValid} aria-describedby={`${id}-timeout-hint`}
+                onChange={(e) => onTimeout(provider.id, profileId, e.target.value ? e.target.valueAsNumber : undefined)} />
+              <span id={`${id}-timeout-hint`} className={timeoutValid ? 'hint' : 'form-error'}>
+                {t('providers.requestTimeoutRange', { min: MIN_COMPLETION_TIMEOUT_SECONDS, max: MAX_COMPLETION_TIMEOUT_SECONDS })}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="provider-connection-footer">
@@ -195,8 +262,8 @@ function ProviderDetail({
               <span className="hint" role="status">{t('providers.catalogVerified', { count: fetchState.models.length })}</span>
             )}
           </div>
-          <button className="btn btn-primary" type="button" disabled={!connectionReady || fetchState === 'loading'}
-            onClick={() => onRefresh(provider.id)}>
+          <button className="btn btn-primary" type="button" disabled={!ready || fetchState === 'loading'}
+            onClick={() => onRefresh(provider.id, profileId)}>
             <IconRefresh size={14} /> {fetchState === 'loading' ? t('providers.refreshing') : t('providers.refreshModels')}
           </button>
         </div>
@@ -218,7 +285,8 @@ function ProviderDetail({
               <div key={key}>
                 <span className="hint">{t(label)}</span>
                 <strong title={ref.model}>{ref.provider === provider.id
-                  ? ref.model || t('providers.chooseAModel')
+                  ? (ref.model || t('providers.chooseAModel')) + (ref.profileId || Object.keys(profiles).length
+                    ? ` · ${apiKeyProfileLabel(t, account, ref.profileId)}` : '')
                   : getProvider(ref.provider)?.label ?? ref.provider}</strong>
               </div>
             )
@@ -238,7 +306,7 @@ function ProviderDetail({
         <div className="row wrap gap-sm">
           {TIERS.map(({ key }) => (
             <button className="btn btn-sm" key={key} type="button" disabled={!account?.enabled || !modelId.trim()}
-              onClick={() => onAssign(provider.id, modelId.trim(), key)}>{t(`providers.assign.${key}`)}</button>
+              onClick={() => onAssign({ provider: provider.id, profileId, model: modelId.trim() }, key)}>{t(`providers.assign.${key}`)}</button>
           ))}
           {!account?.enabled && <span className="hint">{t('providers.enableThisProviderToAssignA')}</span>}
         </div>
@@ -249,12 +317,12 @@ function ProviderDetail({
           <h2>{t('providers.modelCatalog')}</h2>
           {catalog.length > 0 && <span className="hint">{t('providers.ofShortlisted', { shortlisted: shortlist.length, total: catalog.length })}</span>}
         </header>
-        {catalog.length ? <ModelCatalog
+        {catalog.length ? <ModelCatalog key={profileId ?? 'default'}
           provider={provider} fetched={catalog} selected={shortlist} onPick={(model) => {
             setModelId(model)
             modelInput.current?.focus()
           }}
-          onChange={(models) => onShortlist(provider.id, models)}
+          onChange={(models) => onShortlist(provider.id, profileId, models)}
         /> : <p className="hint">{t('providers.refreshModelsToLoadThisToken')}</p>}
       </section>
     </div>

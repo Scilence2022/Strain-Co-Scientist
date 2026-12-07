@@ -4,10 +4,10 @@ import { useStore } from '../store/useStore'
 import { IconCheck, IconRefresh } from '../components/Icons'
 import { ModelDefaultsTab, ResearchStepsSection } from './ModelSettings'
 import type { ResearchStep } from './ResearchWorkerDraft'
-import { ProviderSettings, type ModelDiscovery } from './ProviderSettings'
-import type { AppSettings, LLMProvider, ProviderAccountConfig, UiTheme } from '@shared/domain'
+import { discoveryKey, ProviderSettings, type ModelDiscovery } from './ProviderSettings'
+import type { AppSettings, LLMProvider, ProviderAccountConfig, ProviderProfileConfig, UiTheme } from '@shared/domain'
 import type { LlmPingResult, McpTestResult, McpTool, ProviderCredentials, ProviderModelProbe } from '@shared/ipc'
-import { defaultSelectedModels, getProvider, resolveBaseUrl } from '@shared/providers'
+import { defaultSelectedModels, getProvider, getProviderProfile, resolveBaseUrl } from '@shared/providers'
 
 const THEME_OPTIONS: { value: UiTheme; label: MessageKey }[] = [
   { value: 'dark', label: 'settings.dark' },
@@ -24,8 +24,14 @@ const TABS: { key: TabKey; label: MessageKey }[] = [
   { key: 'grounding', label: 'settings.mcpServers' }
 ]
 
-function credentials(account?: ProviderAccountConfig): ProviderCredentials {
-  return { apiKey: account?.apiKey.trim() ?? '', baseUrl: account?.baseUrl?.trim() || undefined }
+function credentials(profile?: ProviderProfileConfig): ProviderCredentials {
+  return { apiKey: profile?.apiKey.trim() ?? '', baseUrl: profile?.baseUrl?.trim() || undefined }
+}
+
+function sameConnection(id: LLMProvider, a?: ProviderProfileConfig, b?: ProviderProfileConfig): boolean {
+  const provider = getProvider(id)!
+  return credentials(a).apiKey === credentials(b).apiKey &&
+    resolveBaseUrl(provider, a?.baseUrl) === resolveBaseUrl(provider, b?.baseUrl)
 }
 
 export function Settings(): JSX.Element {
@@ -41,15 +47,16 @@ export function Settings(): JSX.Element {
   const [tests, setTests] = useState<Record<string, McpTestResult | 'loading'>>({})
   const [llmTest, setLlmTest] = useState<{ probe: ProviderModelProbe; result: LlmPingResult | 'loading' }>()
   const [modelFetch, setModelFetch] = useState<ModelDiscovery>({})
-  const requests = useRef(new Map<LLMProvider, symbol>())
+  const requests = useRef(new Map<string, symbol>())
 
   if (!draft) return <div className="page">{t('settings.loading')}</div>
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(settings)
   const fastTier = draft.llm.tiers.fastTier
   const fastAccount = draft.llm.providers[fastTier.provider]
-  const fastProbe = { ...fastTier, ...credentials(fastAccount) }
-  const testResult = fastAccount?.enabled && JSON.stringify(llmTest?.probe) === JSON.stringify(fastProbe)
+  const fastProfile = getProviderProfile(fastAccount, fastTier.profileId)
+  const fastProbe = { ...fastTier, ...credentials(fastProfile), timeoutSeconds: fastProfile?.timeoutSeconds }
+  const testResult = fastAccount?.enabled && fastProfile && JSON.stringify(llmTest?.probe) === JSON.stringify(fastProbe)
     ? llmTest?.result ?? null
     : null
 
@@ -97,54 +104,64 @@ export function Settings(): JSX.Element {
     setLlmTest((current) => current?.probe === fastProbe ? { probe: fastProbe, result } : current)
   }
 
-  const refreshModels = async (id: LLMProvider) => {
-    if (requests.current.has(id)) return
-    const request = Symbol()
-    requests.current.set(id, request)
-    setModelFetch((s) => ({ ...s, [id]: 'loading' }))
-    try {
-      const res = await window.api.listProviderModels(id, credentials(draft.llm.providers[id]))
-      if (requests.current.get(id) !== request) return
-      setModelFetch((s) => ({ ...s, [id]: res }))
-      if (res.ok) mutateAccount(id, (account) => {
-        const available = new Set(res.models)
-        account.fetchedModels = res.models
-        account.selectedModels = account.selectedModels
-          ? account.selectedModels.filter((model) => available.has(model))
-          : defaultSelectedModels(getProvider(id), res.models)
-      })
-    } catch (err) {
-      if (requests.current.get(id) === request) {
-        setModelFetch((s) => ({ ...s, [id]: { ok: false, models: [], message: String(err) } }))
-      }
-    } finally {
-      if (requests.current.get(id) === request) requests.current.delete(id)
-    }
-  }
-
   const mutateAccount = (id: LLMProvider, fn: (account: ProviderAccountConfig) => void) =>
     patch((d) => fn(d.llm.providers[id] ??= { enabled: false, apiKey: '' }))
 
-  const changeConnection = (id: LLMProvider, changes: Partial<ProviderCredentials>) => {
-    const provider = getProvider(id)!
-    const account = draft.llm.providers[id]
-    const next = { ...credentials(account), ...changes }
-    const matches = (candidate?: ProviderAccountConfig) =>
-      next.apiKey.trim() === credentials(candidate).apiKey &&
-      resolveBaseUrl(provider, next.baseUrl) === resolveBaseUrl(provider, candidate?.baseUrl)
-    const changed = !matches(account)
-    if (changed) {
-      requests.current.delete(id)
-      setModelFetch((state) => ({ ...state, [id]: undefined }))
-      setLlmTest((current) => current?.probe.provider === id ? undefined : current)
+  const mutateProfile = (id: LLMProvider, profileId: string | undefined, fn: (profile: ProviderProfileConfig) => void) =>
+    mutateAccount(id, (account) => {
+      const profile = getProviderProfile(account, profileId)
+      if (profile) fn(profile)
+    })
+
+  const refreshModels = async (id: LLMProvider, profileId?: string) => {
+    const key = discoveryKey(id, profileId)
+    if (requests.current.has(key)) return
+    const connection = credentials(getProviderProfile(draft.llm.providers[id], profileId))
+    const request = Symbol()
+    requests.current.set(key, request)
+    setModelFetch((s) => ({ ...s, [key]: 'loading' }))
+    try {
+      const res = await window.api.listProviderModels(id, connection)
+      if (requests.current.get(key) !== request) return
+      setModelFetch((s) => ({ ...s, [key]: res }))
+      if (res.ok) mutateProfile(id, profileId, (profile) => {
+        if (!sameConnection(id, connection, profile)) return
+        const available = new Set(res.models)
+        profile.fetchedModels = res.models
+        profile.selectedModels = profile.selectedModels
+          ? profile.selectedModels.filter((model) => available.has(model))
+          : defaultSelectedModels(getProvider(id), res.models)
+      })
+    } catch (err) {
+      if (requests.current.get(key) === request) {
+        setModelFetch((s) => ({ ...s, [key]: { ok: false, models: [], message: String(err) } }))
+      }
+    } finally {
+      if (requests.current.get(key) === request) requests.current.delete(key)
     }
-    mutateAccount(id, (a) => {
-      Object.assign(a, changes)
+  }
+
+  const clearDiscovery = (id: LLMProvider, profileId?: string) => {
+    const key = discoveryKey(id, profileId)
+    requests.current.delete(key)
+    setModelFetch((state) => ({ ...state, [key]: undefined }))
+  }
+
+  const changeConnection = (id: LLMProvider, profileId: string | undefined, changes: Partial<ProviderCredentials>) => {
+    const profile = getProviderProfile(draft.llm.providers[id], profileId)
+    const next = { ...credentials(profile), ...changes }
+    const changed = !sameConnection(id, next, profile)
+    if (changed) {
+      clearDiscovery(id, profileId)
+      setLlmTest((current) => current?.probe.provider === id && current.probe.profileId === profileId ? undefined : current)
+    }
+    mutateProfile(id, profileId, (connection) => {
+      Object.assign(connection, changes)
       if (changed) {
-        const persisted = settings?.llm.providers[id]
-        const matchingAccount = matches(persisted) ? persisted : undefined
-        a.fetchedModels = matchingAccount?.fetchedModels
-        a.selectedModels = matchingAccount?.selectedModels
+        const persisted = getProviderProfile(settings?.llm.providers[id], profileId)
+        const matchingProfile = sameConnection(id, next, persisted) ? persisted : undefined
+        connection.fetchedModels = matchingProfile?.fetchedModels
+        connection.selectedModels = matchingProfile?.selectedModels
       }
     })
   }
@@ -193,9 +210,23 @@ export function Settings(): JSX.Element {
               <ProviderSettings llm={draft.llm} activeId={providerId} onSelect={setProviderId} discovery={modelFetch}
                 onConnection={changeConnection}
                 onToggle={(id, enabled) => mutateAccount(id, (account) => { account.enabled = enabled })}
+                onAddProfile={(id, profileId, name) => mutateAccount(id, (account) => {
+                  (account.profiles ??= {})[profileId] = { name, apiKey: '' }
+                })}
+                onRenameProfile={(id, profileId, name) => mutateAccount(id, (account) => {
+                  const profile = account.profiles?.[profileId]
+                  if (profile) profile.name = name
+                })}
+                onRemoveProfile={(id, profileId) => {
+                  clearDiscovery(id, profileId)
+                  mutateAccount(id, (account) => { delete account.profiles?.[profileId] })
+                }}
+                onTimeout={(id, profileId, timeoutSeconds) => mutateProfile(id, profileId, (profile) => {
+                  profile.timeoutSeconds = timeoutSeconds
+                })}
                 onRefresh={refreshModels}
-                onShortlist={(id, models) => mutateAccount(id, (account) => { account.selectedModels = models })}
-                onAssign={(provider, model, tier) => patch((d) => { d.llm.tiers[tier] = { provider, model } })}
+                onShortlist={(id, profileId, models) => mutateProfile(id, profileId, (profile) => { profile.selectedModels = models })}
+                onAssign={(ref, tier) => patch((d) => { d.llm.tiers[tier] = ref })}
                 onOpenSteps={() => switchTab('engine')} />
             )}
             {tab === 'engine' && (

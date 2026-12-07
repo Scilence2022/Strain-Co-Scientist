@@ -1,10 +1,11 @@
 import { useId, useState } from 'react'
-import { modelTierForAgent, type AgentRole, type AppSettings, type LLMProvider, type ModelRef } from '@shared/domain'
+import { modelTierForAgent, type AgentRole, type AppSettings, type ModelRef } from '@shared/domain'
 import type { LlmPingResult } from '@shared/ipc'
-import { PROVIDERS_ORDERED, getProvider } from '@shared/providers'
+import { PROVIDERS_ORDERED, getProviderProfile } from '@shared/providers'
 import { ModelRefField } from '../components/ModelRefField'
 import { IconPlus, IconRefresh } from '../components/Icons'
 import { useI18n } from '../i18n'
+import { modelProviderLabel } from '../i18n/display'
 import { RESEARCH_STEPS, readWorkerDrafts, ResearchWorkerDraft, writeWorkerDrafts, type ResearchStep } from './ResearchWorkerDraft'
 
 const TIER_LABEL = { highTier: 'providers.highTier', fastTier: 'providers.fastTier' } as const
@@ -14,8 +15,7 @@ type SettingsEditor = {
   patch: (update: (settings: AppSettings) => void) => void
 }
 
-const providerLabel = (id: LLMProvider) => getProvider(id)?.label ?? id
-const sameModel = (a: ModelRef, b: ModelRef) => a.provider === b.provider && a.model === b.model
+const sameModel = (a: ModelRef, b: ModelRef) => a.provider === b.provider && a.profileId === b.profileId && a.model === b.model
 
 function modelChoices(llm: AppSettings['llm'], step: AgentRole): ModelRef[] {
   const presets = llm.modelPresets?.[step] ?? []
@@ -67,7 +67,7 @@ export function ResearchStepsSection({ draft, patch, step, onSelectStep, onOpenP
                 </span> : <>
                   <span className="research-step-model">{active.model}</span>
                   <span className="research-step-provider">
-                    {providerLabel(active.provider)}
+                    {modelProviderLabel(t, active, llm.providers[active.provider])}
                     {!enabled && <> · {t('providers.disabled')}</>}
                   </span>
                 </>}
@@ -106,6 +106,8 @@ function StepModels({ step, draft, patch }: SettingsEditor & { step: AgentRole }
   const defaultProvider = enabled.find(({ id }) => id === (override ?? tierModel).provider) ?? enabled[0]
   const proposed = candidate && { ...candidate, model: candidate.model.trim() }
   const duplicate = proposed && choices.some((ref) => sameModel(ref, proposed))
+  const candidateAccount = proposed && llm.providers[proposed.provider]
+  const canAdd = Boolean(proposed?.model && !duplicate && candidateAccount?.enabled && getProviderProfile(candidateAccount, proposed.profileId))
 
   const updatePresets = (update: (current: ModelRef[]) => ModelRef[]) => {
     patch((settings) => {
@@ -142,14 +144,18 @@ function StepModels({ step, draft, patch }: SettingsEditor & { step: AgentRole }
       <fieldset className="research-model-options">
         <legend className="visually-hidden">{t('settings.activeModel')}</legend>
         <ModelOption groupId={groupId} label={t('settings.useNamedTierDefault', { tier: t(TIER_LABEL[tier]) })}
+          providerName={modelProviderLabel(t, tierModel, llm.providers[tierModel.provider])}
           refValue={tierModel} active={!override} providerEnabled={Boolean(llm.providers[tierModel.provider]?.enabled)}
           onSelect={() => select()} />
         {choices.map((ref) => {
           const active = Boolean(override && sameModel(ref, override))
-          const providerEnabled = Boolean(llm.providers[ref.provider]?.enabled)
+          const account = llm.providers[ref.provider]
+          const providerEnabled = Boolean(account?.enabled)
+          const available = providerEnabled && Boolean(getProviderProfile(account, ref.profileId))
           return (
-            <ModelOption key={JSON.stringify([ref.provider, ref.model])} groupId={groupId} refValue={ref}
-              active={active} providerEnabled={providerEnabled} disabled={!providerEnabled && !active}
+            <ModelOption key={JSON.stringify([ref.provider, ref.profileId, ref.model])} groupId={groupId} refValue={ref}
+              providerName={modelProviderLabel(t, ref, account)}
+              active={active} providerEnabled={providerEnabled} disabled={!available && !active}
               onSelect={() => select(ref)}
               onRemove={active ? undefined : () => updatePresets((current) => current.filter((item) => !sameModel(item, ref)))} />
           )
@@ -158,14 +164,14 @@ function StepModels({ step, draft, patch }: SettingsEditor & { step: AgentRole }
       {candidate && (
         <form className="research-model-form col gap-sm" onSubmit={(event) => {
           event.preventDefault()
-          if (!proposed?.model || duplicate || !llm.providers[proposed.provider]?.enabled) return
+          if (!proposed || !canAdd) return
           updatePresets((current) => [...current, proposed])
           setCandidate(undefined)
         }}>
           <ModelRefField value={candidate} selectable={enabled} accounts={llm.providers} onChange={setCandidate} focusProvider />
           {duplicate && <p className="hint" role="status">{t('settings.modelOptionAlreadySaved')}</p>}
           <div className="row wrap gap-sm">
-            <button type="submit" className="btn btn-primary btn-sm" disabled={!proposed?.model || Boolean(duplicate)}>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={!canAdd}>
               {t('settings.addModelOption')}
             </button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => setCandidate(undefined)}>{t('common.cancel')}</button>
@@ -176,9 +182,10 @@ function StepModels({ step, draft, patch }: SettingsEditor & { step: AgentRole }
   )
 }
 
-function ModelOption({ groupId, label, refValue, active, providerEnabled, disabled, onSelect, onRemove }: {
+function ModelOption({ groupId, label, providerName, refValue, active, providerEnabled, disabled, onSelect, onRemove }: {
   groupId: string
   label?: string
+  providerName: string
   refValue: ModelRef
   active: boolean
   providerEnabled: boolean
@@ -187,8 +194,7 @@ function ModelOption({ groupId, label, refValue, active, providerEnabled, disabl
   onRemove?: () => void
 }): JSX.Element {
   const { t } = useI18n()
-  const { provider, model } = refValue
-  const providerName = providerLabel(provider)
+  const { model } = refValue
   return (
     <div className="research-model-option" data-active={active}>
       <label>
@@ -229,7 +235,8 @@ export function ModelDefaultsTab({ draft, patch, llmTest, onTest }: SettingsEdit
           <h2>{t('settings.tierModels')}</h2>
           <span className="spacer" />
           <button className="btn btn-sm" onClick={onTest}
-            disabled={llmTest === 'loading' || !llm.providers[fast.provider]?.enabled || !fast.model.trim()}>
+            disabled={llmTest === 'loading' || !llm.providers[fast.provider]?.enabled ||
+              !getProviderProfile(llm.providers[fast.provider], fast.profileId) || !fast.model.trim()}>
             <IconRefresh size={13} /> {llmTest === 'loading' ? t('settings.testing') : t('settings.testFastTierModel')}
           </button>
         </header>

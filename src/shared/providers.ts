@@ -19,7 +19,10 @@
  *    `domain.ts`.
  */
 
-import type { LLMProvider, ModelRef } from './domain'
+import type { LLMProvider, ModelRef, ProviderAccountConfig, ProviderProfileConfig } from './domain'
+
+export const MIN_COMPLETION_TIMEOUT_SECONDS = 1
+export const MAX_COMPLETION_TIMEOUT_SECONDS = 300
 
 export type ProviderGroup = 'official' | 'openai-compatible' | 'regional' | 'self-hosted' | 'custom'
 
@@ -45,6 +48,8 @@ export interface ProviderDefinition {
   envHint?: string
   /** Whether the provider requires a non-empty API key. */
   requiresApiKey: boolean
+  /** Default minimum completion deadline for a gateway. */
+  completionTimeoutSeconds?: number
   /** Whether the user can override the base URL. */
   customBaseUrl: boolean
   /** Whether the user can type a custom model id (in addition to the presets). */
@@ -160,6 +165,7 @@ export const PROVIDERS: ProviderDefinition[] = [
   {
     id: 'zhongkeyu',
     label: 'Zhongkeyu (中科云)',
+    completionTimeoutSeconds: 300,
     group: 'openai-compatible',
     baseUrl: 'https://zhongkeyu.com/v1',
     docsUrl: 'https://zhongkeyu.com/docs',
@@ -336,6 +342,11 @@ const PROVIDER_INDEX: Record<string, ProviderDefinition> = Object.fromEntries(
 /** Returns the provider definition, or undefined for unknown ids (legacy settings). */
 export function getProvider(id: string): ProviderDefinition | undefined {
   return PROVIDER_INDEX[id]
+}
+
+/** Resolve a named profile or the legacy/default connection. */
+export function getProviderProfile(account?: ProviderAccountConfig, profileId?: string): ProviderProfileConfig | undefined {
+  return profileId === undefined ? account : account?.profiles?.[profileId]
 }
 
 /** Group label for the Settings dropdown `<optgroup>`. */

@@ -4,9 +4,10 @@ import {
   citationReviewersSchema, type CitationReviewer, type CitationReviewResult
 } from '@shared/citationReview'
 import type { ModelRef } from '@shared/domain'
-import { PROVIDERS_ORDERED, effectiveModelIds, getProvider } from '@shared/providers'
+import { PROVIDERS_ORDERED, effectiveModelIds, getProviderProfile } from '@shared/providers'
 import { ModelRefField } from '../components/ModelRefField'
 import { useI18n } from '../i18n'
+import { modelProviderLabel } from '../i18n/display'
 import { useStore } from '../store/useStore'
 
 const REVIEWERS_STORAGE_KEY = 'citation-reviewers'
@@ -28,7 +29,7 @@ export function CitationReview(): JSX.Element {
   const accounts = llm?.providers ?? {}
   const enabled = PROVIDERS_ORDERED.filter(({ id }) => accounts[id]?.enabled)
   const fast = llm?.tiers.fastTier
-  const defaultModel = fast && accounts[fast.provider]?.enabled ? fast : enabled[0] && {
+  const defaultModel = fast && accounts[fast.provider]?.enabled && getProviderProfile(accounts[fast.provider], fast.profileId) ? fast : enabled[0] && {
     provider: enabled[0].id,
     model: effectiveModelIds(enabled[0], accounts[enabled[0].id])[0] ?? ''
   }
@@ -163,6 +164,7 @@ export function CitationReview(): JSX.Element {
 
 function CitationResults({ result }: { result: Extract<CitationReviewResult, { status: 'reviewed' }> }): JSX.Element {
   const { t, locale, number } = useI18n()
+  const accounts = useStore((state) => state.settings?.llm.providers)
   const { citation, source, outcomes, weights, completedWeight, totalWeight } = result
   const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 })
   const labelWeight = (value: number): string => number(Math.round(value * 100) / 100)
@@ -216,7 +218,7 @@ function CitationResults({ result }: { result: Extract<CitationReviewResult, { s
             <tr key={index}>
               <th scope="row">
                 {t('citationReview.reviewer', { index: index + 1 })}
-                <div className="hint">{getProvider(outcome.model.provider)?.label ?? outcome.model.provider} · {outcome.model.model}</div>
+                <div className="hint">{modelProviderLabel(t, outcome.model, accounts?.[outcome.model.provider])} · {outcome.model.model}</div>
               </th>
               <td>{labelWeight(outcome.weight)}</td>
               {'judgments' in outcome

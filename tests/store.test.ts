@@ -120,6 +120,32 @@ describe('persistent memory', () => {
     expect(resolveModelRef('ranking', saved)).toEqual(next.llm.tiers.fastTier)
   })
 
+  it('persists named key settings and their model references across reloads', async () => {
+    const { store, root } = await create()
+    const settings = store.getSettings()
+    const profileId = '90159352-a284-4516-9b5d-5b15ae7616da'
+    settings.llm.providers.zhongkeyu = {
+      enabled: true, apiKey: 'default-key', fetchedModels: ['default-model'], timeoutSeconds: 180,
+      profiles: {
+        [profileId]: {
+          name: 'Other account', apiKey: 'other-key', timeoutSeconds: 240,
+          fetchedModels: ['other-model', 'shared-model'], selectedModels: ['other-model']
+        }
+      }
+    }
+    const named = { provider: 'zhongkeyu', profileId, model: 'other-model' } as const
+    settings.llm.tiers.highTier = named
+    settings.llm.tiers.fastTier = { provider: 'zhongkeyu', model: 'default-model' }
+    settings.llm.overrides.ranking = named
+    settings.llm.modelPresets = { ranking: [settings.llm.tiers.fastTier, named] }
+    expect(settingsSchema.safeParse(settings).success).toBe(true)
+    await store.saveSettings(settings)
+
+    const reopened = new Store(root)
+    stores.push(reopened)
+    expect(reopened.getSettings()).toEqual(settings)
+  })
+
   it('recovers interrupted campaigns and old snapshots', async () => {
     const { root } = await create()
     const snap = snapshot()

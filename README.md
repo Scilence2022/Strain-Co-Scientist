@@ -159,7 +159,10 @@ claims or replace a live integration test with your configured LLM/MCP servers.
 Before running a campaign, open **Settings → Providers**, select a provider,
 enter its credentials and enable it. **Refresh models** reads the account's
 catalog using the current key and Base URL. Shortlist catalog IDs for the model
-pickers, or enter a model ID directly.
+pickers, or enter a model ID directly. Use **Add API key** to keep separate
+credentials, endpoints, and model lists for the same provider. Choose the API
+key configuration when assigning a model to a tier or research step.
+OpenAI-compatible connections also have a per-key completion timeout setting.
 
 In **Settings → Research engine → Research steps**, check the active provider and
 model for each step. Save provider/model options for a step, choose one to
@@ -169,6 +172,7 @@ Connection tests and model discovery work with the draft.
 
 For **Zhongkeyu (中科云)**, use a token from its dashboard. The preset uses
 `https://zhongkeyu.com/v1`. Select a chat model ID available to your token.
+Its default completion timeout is 300 seconds.
 See the [Zhongkeyu API documentation](https://zhongkeyu.com/docs).
 
 ---

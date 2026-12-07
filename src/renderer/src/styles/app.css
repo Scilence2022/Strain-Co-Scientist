@@ -1583,6 +1583,8 @@ input, select, textarea { font-size: 14px; }
   gap: 12px;
 }
 .model-ref-fields { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.model-ref-with-profiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.model-ref-with-profiles > :last-child { grid-column: 1 / -1; }
 .model-tier-grid .field, .model-ref .field { min-width: 0; margin: 0; }
 .model-tier { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-md); }
 .model-tier legend { padding: 0 6px; color: var(--text-muted); font-size: var(--fs-sm); }

@@ -1,7 +1,21 @@
-import type { ActivityEvent, ExperimentalResult, HostContext, StrainDesign } from '@shared/domain'
+import type { ActivityEvent, ExperimentalResult, HostContext, ModelRef, ProviderAccountConfig, StrainDesign } from '@shared/domain'
 import { hostDisplayName } from '@shared/hosts'
+import { getProvider } from '@shared/providers'
 import { quantifiedPrediction } from '@shared/workbench'
 import type { Locale, MessageKey, Translate } from './locale'
+
+export function apiKeyProfileLabel(t: Translate, account?: ProviderAccountConfig, profileId?: string): string {
+  if (profileId === undefined) return t('providers.defaultApiKey')
+  const profile = account?.profiles?.[profileId]
+  return profile ? profile.name.trim() || t('providers.unnamedApiKey') : t('providers.missingApiKeyProfile')
+}
+
+export function modelProviderLabel(t: Translate, ref: ModelRef, account?: ProviderAccountConfig): string {
+  const provider = getProvider(ref.provider)?.label ?? ref.provider
+  return ref.profileId || Object.keys(account?.profiles ?? {}).length
+    ? `${provider} · ${apiKeyProfileLabel(t, account, ref.profileId)}`
+    : provider
+}
 
 export const CULTURE_MODE_KEYS = {
   Microplate: 'projects.microplate',

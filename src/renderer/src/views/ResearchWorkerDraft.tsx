@@ -14,6 +14,7 @@ const workerDraftSchema = z.object({
   id: z.string().uuid(),
   model: z.object({
     provider: z.enum(PROVIDER_IDS as [(typeof PROVIDER_IDS)[number], ...(typeof PROVIDER_IDS)[number][]]),
+    profileId: z.string().uuid().optional(),
     model: z.string()
   }),
   weight: z.string().optional()

@@ -5,7 +5,7 @@ import { destinations } from '../navigation'
 import { ProjectPicker } from '../components/ProjectPicker'
 import { CampaignStatusPill } from '../components/ui'
 import { IconPause, IconPlay, IconStop } from '../components/Icons'
-import { getProvider } from '@shared/providers'
+import { getProvider, getProviderProfile } from '@shared/providers'
 import { shouldReviewLiterature } from '@shared/literature'
 
 export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): JSX.Element {
@@ -46,9 +46,10 @@ export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): J
     !!llm &&
     [llm.tiers.highTier, llm.tiers.fastTier].every((ref) => {
       const acct = llm.providers[ref.provider]
+      const profile = getProviderProfile(acct, ref.profileId)
       return (
         !!acct?.enabled &&
-        (!!acct.apiKey?.trim() || getProvider(ref.provider)?.requiresApiKey === false)
+        !!profile && (!!profile.apiKey.trim() || getProvider(ref.provider)?.requiresApiKey === false)
       )
     })
 

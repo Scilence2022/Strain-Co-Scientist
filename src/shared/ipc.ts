@@ -100,7 +100,7 @@ export interface McpTestResult {
 /** Credentials for a read-only provider request against the Settings draft. */
 export type ProviderCredentials = Pick<ProviderAccountConfig, 'apiKey' | 'baseUrl'>
 
-export type ProviderModelProbe = ModelRef & ProviderCredentials
+export type ProviderModelProbe = ModelRef & ProviderCredentials & Pick<ProviderAccountConfig, 'timeoutSeconds'>
 
 /** Result of pinging the configured LLM provider. */
 export interface LlmPingResult {
