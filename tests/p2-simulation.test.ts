@@ -1,5 +1,9 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { solveLP } from '../src/main/simulation/LpSolver'
+import { resolveSidecarScriptPath, testGemSidecar } from '../src/main/simulation/GemSidecar'
 import { verifyDesignStoichiometry, verifyDesignWithFallback } from '../src/main/simulation/MetabolicVerifier'
 import { lookupMetabolicReference, searchMetabolicDatabase } from '../src/main/reference/metabolicReference'
 import { ReflectionAgent } from '../src/main/engine/agents/ReflectionAgent'
@@ -196,5 +200,75 @@ describe('P2.1 pure-TS LP solver, metabolic verifier, and dynamic KEGG/Rhea look
     vi.stubGlobal('fetch', searchFetch)
     const hits = await searchMetabolicDatabase('mevalonate')
     expect(hits.map((h) => h.id)).toEqual(['map00900', 'R02061', '1.1.1.34'])
+  })
+
+  it('resolves sidecar script in packaged Electron resourcesPath, probes sidecar, and preserves core-ts thermodynamics on sidecar hits', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'strain-sidecar-test-'))
+    try {
+      const resScripts = join(tmp, 'resources', 'scripts')
+      await mkdir(resScripts, { recursive: true })
+      const packagedScript = join(resScripts, 'metabolic_sidecar.py')
+      await writeFile(packagedScript, '# stub', 'utf8')
+      expect(resolveSidecarScriptPath(undefined, { resourcesPath: join(tmp, 'resources'), cwd: join(tmp, 'empty') }))
+        .toBe(packagedScript)
+
+      // Executable node script acting as a mock sidecar (probe + FBA response without thermodynamics)
+      const mockScript = join(tmp, 'mock_sidecar.mjs')
+      const modelFile = join(tmp, 'iML1515.xml')
+      await writeFile(modelFile, '<sbml/>', 'utf8')
+      await writeFile(
+        mockScript,
+        `import { readFileSync } from 'node:fs'
+const req = JSON.parse(readFileSync(0, 'utf8'))
+if (req.mode === 'probe') {
+  console.log(JSON.stringify({
+    ok: true,
+    cobraVersion: '0.29.1',
+    checkedModels: { ecoli: { path: req.modelPaths.ecoli, ok: true, detail: 'iML1515 (2712 rxns, 1516 genes)' } }
+  }))
+} else {
+  console.log(JSON.stringify({
+    backend: 'cobrapy-gem',
+    modelId: 'iML1515',
+    verdict: 'feasible',
+    growthRatio: 0.92,
+    essentialityAlerts: [],
+    notes: ['COBRApy FBA on iML1515: WT=0.880, mut=0.810']
+  }))
+}`,
+        'utf8'
+      )
+
+      const probe = await testGemSidecar({
+        enabled: true,
+        pythonCommand: process.execPath,
+        sidecarScriptPath: mockScript,
+        modelPaths: { ecoli: modelFile }
+      })
+      expect(probe.ok).toBe(true)
+      expect(probe.cobraVersion).toBe('0.29.1')
+      expect(probe.checkedModels?.ecoli?.ok).toBe(true)
+
+      const c = campaign()
+      c.host = { preset: 'ecoli' }
+      c.productTarget = 'mevalonate'
+      const d = {
+        ...design('sidecar1'),
+        interventions: [{ type: 'knockout' as const, targets: ['ldhA'], details: 'Delete ldhA' }]
+      }
+      const sim = await verifyDesignWithFallback(c, d, {
+        enabled: true,
+        pythonCommand: process.execPath,
+        sidecarScriptPath: mockScript,
+        modelPaths: { ecoli: modelFile }
+      })
+      expect(sim.backend).toBe('cobrapy-gem')
+      expect(sim.modelId).toBe('iML1515')
+      expect(sim.growthRatio).toBe(0.92)
+      // Deterministic core-ts yield ceiling is merged in rather than dropped.
+      expect(sim.theoreticalYield?.maxYieldGPerG).toBeCloseTo(0.759, 2)
+    } finally {
+      await rm(tmp, { recursive: true, force: true })
+    }
   })
 })

@@ -2,22 +2,89 @@
 """
 Optional local GEM / FBA / Thermodynamics sidecar for Strain Co-Scientist.
 
-Reads a JSON payload from stdin:
-  {
-    "host": "ecoli",
-    "modelPath": "/path/to/iML1515.xml",
-    "knockouts": ["ldhA"],
-    "knockdowns": ["pfkA"],
-    "overexpressions": ["mvaE"],
-    "carbonSource": "glucose",
-    "productTarget": "mevalonate",
-    "reactions": [{"name": "R1", "reactants": [...], "products": [...], "reversible": false}]
-  }
+Supports two JSON payload modes on stdin:
+1. Probe mode (Settings -> Test sidecar):
+   {
+     "mode": "probe",
+     "modelPaths": { "ecoli": "/path/to/iML1515.xml" }
+   }
+2. Simulation mode (default):
+   {
+     "host": "ecoli",
+     "modelPath": "/path/to/iML1515.xml",
+     "knockouts": ["ldhA"],
+     "knockdowns": ["pfkA"],
+     "overexpressions": ["mvaE"],
+     "carbonSource": "glucose",
+     "productTarget": "mevalonate",
+     "reactions": [{"name": "R1", "reactants": [...], "products": [...], "reversible": false}]
+   }
 
-Outputs SimulationEvidence JSON to stdout when `cobra` is installed.
+Outputs JSON to stdout when `cobra` is installed.
 """
 import json
+import os
 import sys
+
+
+def load_model(cobra, model_path: str):
+    if model_path.lower().endswith(".json"):
+        return cobra.io.load_json_model(model_path)
+    return cobra.io.read_sbml_model(model_path)
+
+
+def run_probe(req: dict) -> int:
+    try:
+        import cobra  # type: ignore
+    except Exception as exc:
+        sys.stdout.write(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": f"COBRApy import failed: {exc}",
+                }
+            )
+        )
+        return 0
+
+    model_paths = req.get("modelPaths") or {}
+    checked_models = {}
+    if isinstance(model_paths, dict):
+        for host, raw_path in model_paths.items():
+            path = str(raw_path or "").strip()
+            if not path:
+                continue
+            if not os.path.isfile(path):
+                checked_models[str(host)] = {
+                    "path": path,
+                    "ok": False,
+                    "detail": "File not found",
+                }
+                continue
+            try:
+                model = load_model(cobra, path)
+                checked_models[str(host)] = {
+                    "path": path,
+                    "ok": True,
+                    "detail": f"{model.id or os.path.basename(path)} ({len(model.reactions)} rxns, {len(model.genes)} genes)",
+                }
+            except Exception as exc:
+                checked_models[str(host)] = {
+                    "path": path,
+                    "ok": False,
+                    "detail": f"Failed to load model: {exc}",
+                }
+
+    sys.stdout.write(
+        json.dumps(
+            {
+                "ok": True,
+                "cobraVersion": str(getattr(cobra, "__version__", "unknown")),
+                "checkedModels": checked_models,
+            }
+        )
+    )
+    return 0
 
 
 def main() -> int:
@@ -26,6 +93,9 @@ def main() -> int:
         return 1
     req = json.loads(raw)
 
+    if req.get("mode") == "probe":
+        return run_probe(req)
+
     try:
         import cobra  # type: ignore
     except Exception as exc:
@@ -33,11 +103,7 @@ def main() -> int:
         return 2
 
     model_path = req["modelPath"]
-    model = (
-        cobra.io.load_json_model(model_path)
-        if model_path.endswith(".json")
-        else cobra.io.read_sbml_model(model_path)
-    )
+    model = load_model(cobra, model_path)
 
     wt_sol = model.optimize()
     wt_growth = float(wt_sol.objective_value or 0.0) if wt_sol.status == "optimal" else 0.0
@@ -46,23 +112,13 @@ def main() -> int:
     knockouts = [str(g).strip() for g in req.get("knockouts", []) if str(g).strip()]
     knockdowns = [str(g).strip() for g in req.get("knockdowns", []) if str(g).strip()]
 
-    with model:
-        for gene_name in knockouts:
-            matches = [g for g in model.genes if g.id.lower() == gene_name.lower() or (g.name and g.name.lower() == gene_name.lower())]
-            for gene in matches:
-                gene.knock_out()
-                with model as single:
-                    # Check single essentiality when multiple edits are combined.
-                    pass
-            if not matches:
-                continue
-
-        # Check individual essentiality accurately on unmodified copy
-        mut_sol = model.optimize()
-        mut_growth = float(mut_sol.objective_value or 0.0) if mut_sol.status == "optimal" else 0.0
-
+    # Check individual essentiality accurately on unmodified model
     for gene_name in knockouts:
-        matches = [g for g in model.genes if g.id.lower() == gene_name.lower() or (g.name and g.name.lower() == gene_name.lower())]
+        matches = [
+            g
+            for g in model.genes
+            if g.id.lower() == gene_name.lower() or (g.name and g.name.lower() == gene_name.lower())
+        ]
         if not matches:
             continue
         with model:
@@ -72,7 +128,7 @@ def main() -> int:
             if s.status != "optimal" or float(s.objective_value or 0.0) < 0.05 * max(wt_growth, 1e-6):
                 essential_alerts.append(f"{gene_name} is essential in {model.id}")
 
-    # Apply knockdowns as 20% flux cap on associated reactions
+    # Apply combined knockouts and knockdowns (20% flux cap on associated reactions)
     with model:
         for gene_name in knockouts:
             for g in model.genes:

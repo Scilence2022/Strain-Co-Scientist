@@ -108,4 +108,51 @@ describe('P2.4 host-specific molecular build pack & sequence-grounded exporters'
     expect(csv).toContain('Name,Target,Role,Sequence_5_to_3,Length_bp,GC_pct,Tm_C,Notes')
     expect(csv).toContain('ldhA_ver_F')
   })
+
+  it('places colony-PCR verification primers strictly outside donor homology arms and annotates true GenBank coordinates', () => {
+    const c = campaign('c3')
+    c.host = { preset: 'ecoli' }
+    const d = design('d3', 'External verification flank check')
+    d.interventions = [{ type: 'knockout', targets: ['ldhA'], details: 'Clean knockout' }]
+
+    const plan = designHostBuildPlan(c, d, `>ldhA\n${TEST_LOCUS_SEQ}`)
+    const spec = plan.targets[0]
+    const verF = spec.primers.find((p) => p.role === 'forward-verify')!
+    const verR = spec.primers.find((p) => p.role === 'reverse-verify')!
+    const armUpF = spec.primers.find((p) => p.role === 'arm-up-fwd')!
+    const armDnR = spec.primers.find((p) => p.role === 'arm-down-rev')!
+
+    expect(verF).toBeDefined()
+    expect(verR).toBeDefined()
+    expect(spec.homologyArms.verifyOuterFlankBp).toBeGreaterThanOrEqual(40)
+    expect(spec.homologyArms.upstreamStart).toBeGreaterThan(verF.lengthBp)
+    expect(spec.homologyArms.downstreamEnd).toBeLessThan(TEST_LOCUS_SEQ.length - verR.lengthBp + 1)
+    expect(verF.sequence).not.toBe(armUpF.sequence)
+    expect(verR.sequence).not.toBe(armDnR.sequence)
+    expect(spec.homologyArms.upstreamArm).not.toContain(verF.sequence)
+    expect(spec.homologyArms.downstreamArm).not.toContain(reverseComplement(verR.sequence))
+
+    const gb = exportBuildPackGenBank(plan)
+    expect(gb).toContain(`primer_bind     1..${verF.lengthBp}`)
+    expect(gb).toContain(`misc_feature    ${spec.homologyArms.upstreamStart}..${spec.homologyArms.upstreamEnd}`)
+    expect(gb).toContain(`misc_feature    ${spec.homologyArms.downstreamStart}..${spec.homologyArms.downstreamEnd}`)
+    expect(gb).toContain(`primer_bind     complement(${TEST_LOCUS_SEQ.length - verR.lengthBp + 1}..${TEST_LOCUS_SEQ.length})`)
+  })
+
+  it('omits colony-PCR verification primers with an explicit warning when sequence lacks external flanks outside homology arms', () => {
+    const c = campaign('c4')
+    c.host = { preset: 'ecoli' }
+    const d = design('d4', 'Short locus without external flanks')
+    d.interventions = [{ type: 'knockout', targets: ['ldhA'], details: 'Short sequence' }]
+
+    const shortSeq = TEST_LOCUS_SEQ.slice(0, 120)
+    const plan = designHostBuildPlan(c, d, `>ldhA\n${shortSeq}`)
+    const spec = plan.targets[0]
+
+    expect(spec.primers.some((p) => p.role === 'forward-verify')).toBe(false)
+    expect(spec.primers.some((p) => p.role === 'reverse-verify')).toBe(false)
+    expect(spec.primers.some((p) => p.role === 'arm-up-fwd')).toBe(true)
+    expect(spec.homologyArms.verifyOuterFlankBp).toBe(0)
+    expect(spec.homologyArms.warning).toContain('unintegrated donor DNA')
+  })
 })

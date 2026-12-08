@@ -37,6 +37,17 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
   const handlers: Record<IpcApiChannel, (...args: any[]) => unknown> = {
     getSettings: () => engine.getSettings(),
     saveSettings: (settings) => engine.saveSettings(settings),
+    getSystemStatus: () => engine.getSystemStatus(),
+    testSimulationSidecar: (draft) => engine.testSimulationSidecar(draft),
+    pickSimulationModelFile: async () => {
+      const options = {
+        properties: ['openFile'] as Array<'openFile'>,
+        filters: [{ name: 'GEM Model (SBML / JSON)', extensions: ['xml', 'sbml', 'json'] }]
+      }
+      const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? undefined
+      const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+      return result.canceled || !result.filePaths[0] ? null : result.filePaths[0]
+    },
     testMcp: (server, draft) => engine.testMcp(server, draft),
     testRegistryMcp: (server) => engine.testRegistryMcp(server),
     pingLlm: (draft) => engine.pingLlm(draft),

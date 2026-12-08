@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { CampaignSnapshot } from '@shared/domain'
+import type { GlobalSearchHit } from '@shared/ipc'
 import type { KnowledgeEntry, KnowledgeProposal } from '@shared/knowledge'
 import type { LiteratureFullTextResult, LiteratureRecord } from '@shared/literature'
 import { DesignStatusBadge, Empty, EvidenceBadge, OutcomeBadge } from '../components/ui'
-import { useI18n } from '../i18n'
+import { useI18n, type MessageKey } from '../i18n'
 import {
   createKnowledgeSearch, knowledgeRecords, knowledgeKinds, withFullText, type KnowledgeKind, type KnowledgeMatch
 } from '../knowledgeSearch'
@@ -12,6 +13,28 @@ import { EntryStatusBadge, KnowledgeEntriesView } from './KnowledgeEntries'
 import { useAiContext } from '../hooks/useAiContext'
 
 const PAGE_SIZE = 25
+const GLOBAL_KINDS: readonly GlobalSearchHit['kind'][] = ['design', 'review', 'result', 'roadmap', 'knowledge']
+
+type SearchScope = 'project' | 'global'
+
+function parseFtsSnippet(snippet: string): { text: string; match: boolean }[] {
+  const parts: { text: string; match: boolean }[] = []
+  let last = 0
+  const regex = /\[([^\]]+)\]/g
+  let m: RegExpExecArray | null
+  while ((m = regex.exec(snippet)) !== null) {
+    if (m.index > last) parts.push({ text: snippet.slice(last, m.index), match: false })
+    parts.push({ text: m[1], match: true })
+    last = m.index + m[0].length
+  }
+  if (last < snippet.length) parts.push({ text: snippet.slice(last), match: false })
+  return parts.length ? parts : [{ text: snippet, match: false }]
+}
+
+function globalKindLabelKey(kind: GlobalSearchHit['kind']): MessageKey {
+  if (kind === 'knowledge') return 'knowledge.entry'
+  return `knowledge.${kind}` as MessageKey
+}
 
 export function KnowledgeBase(): JSX.Element {
   const { t } = useI18n()
@@ -70,16 +93,22 @@ export function KnowledgeBase(): JSX.Element {
 function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Element {
   const { t, date } = useI18n()
   const openSource = useStore((state) => state.openKnowledgeSource)
+  const selectCampaign = useStore((state) => state.selectCampaign)
+  const selectTab = useStore((state) => state.selectKnowledgeTab)
   const { campaign, designs, results, reviews, metaReviews } = snapshot
+  const [scope, setScope] = useState<SearchScope>('project')
   const [literature, setLiterature] = useState<LiteratureRecord[] | null>(null)
   const [entries, setEntries] = useState<KnowledgeEntry[]>([])
   const [literatureFailed, setLiteratureFailed] = useState(false)
   const [retry, setRetry] = useState(0)
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<KnowledgeKind | ''>('')
+  const [globalKind, setGlobalKind] = useState<GlobalSearchHit['kind'] | ''>('')
   const [limit, setLimit] = useState(PAGE_SIZE)
   const [fullText, setFullText] = useState<{ query: string; result: LiteratureFullTextResult } | null>(null)
   const [fullTextFailed, setFullTextFailed] = useState(false)
+  const [globalHits, setGlobalHits] = useState<{ query: string; hits: GlobalSearchHit[] } | null>(null)
+  const [globalFailed, setGlobalFailed] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -93,6 +122,7 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
   // The main process indexes attachments on first use, so an empty query still
   // warms the full-text index when the page opens.
   useEffect(() => {
+    if (scope !== 'project') return
     let cancelled = false
     setFullTextFailed(false)
     void window.api.searchLiteratureFullText(campaign.id, query).then(
@@ -100,70 +130,202 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
       () => { if (!cancelled) setFullTextFailed(true) }
     )
     return () => { cancelled = true }
-  }, [campaign.id, query, retry])
+  }, [campaign.id, query, retry, scope])
+
+  useEffect(() => {
+    if (scope !== 'global') return
+    const trimmed = query.trim()
+    if (!trimmed) {
+      setGlobalHits({ query: '', hits: [] })
+      setGlobalFailed(false)
+      return
+    }
+    let cancelled = false
+    setGlobalFailed(false)
+    void window.api.searchGlobalKnowledge(trimmed, { limit: 60 }).then(
+      (hits) => { if (!cancelled) setGlobalHits({ query: trimmed, hits }) },
+      () => { if (!cancelled) setGlobalFailed(true) }
+    )
+    return () => { cancelled = true }
+  }, [query, retry, scope])
 
   const search = useMemo(() => createKnowledgeSearch(knowledgeRecords(
     { campaign, designs, results, reviews, metaReviews }, literature ?? [], entries, t
   )), [campaign, designs, results, reviews, metaReviews, literature, entries, t])
   const fullTextResult = fullText?.query === query ? fullText.result : null
-  const searchingFullText = !!query.trim() && !fullTextResult && !fullTextFailed
+  const searchingFullText = scope === 'project' && !!query.trim() && !fullTextResult && !fullTextFailed
   const matches = useMemo(() => withFullText(search(query, kind), literature ?? [], fullTextResult, query, kind),
     [search, query, kind, literature, fullTextResult])
 
+  const trimmedQuery = query.trim()
+  const searchingGlobal = scope === 'global' && !!trimmedQuery && globalHits?.query !== trimmedQuery && !globalFailed
+  const filteredGlobalHits = useMemo(() => {
+    if (scope !== 'global' || !trimmedQuery || globalHits?.query !== trimmedQuery) return []
+    return globalKind ? globalHits.hits.filter((h) => h.kind === globalKind) : globalHits.hits
+  }, [scope, trimmedQuery, globalHits, globalKind])
+
+  const openGlobalHit = async (hit: GlobalSearchHit) => {
+    if (hit.campaignId === '__shared__') {
+      selectTab('entries')
+      return
+    }
+    if (hit.campaignId !== campaign.id) {
+      await selectCampaign(hit.campaignId)
+    }
+    if (hit.kind === 'review') {
+      const loaded = useStore.getState().snapshot
+      const review = loaded?.reviews.find((r) => r.id === hit.recordId)
+      if (review) {
+        openSource('design', review.designId)
+      } else {
+        useStore.getState().setView('designs')
+      }
+      return
+    }
+    const mappedKind: KnowledgeKind = hit.kind === 'knowledge' ? 'entry' : hit.kind
+    openSource(mappedKind, hit.recordId)
+  }
+
   return (
     <>
-      <div className="card pad-lg knowledge-filters">
-        <label className="field">
-          <span>{t('knowledge.search')}</span>
-          <input type="search" value={query} maxLength={300} placeholder={t('knowledge.searchPlaceholder')}
-            onChange={(event) => { setQuery(event.target.value); setLimit(PAGE_SIZE) }} />
-        </label>
-        <label className="field">
-          <span>{t('knowledge.recordType')}</span>
-          <select value={kind} onChange={(event) => {
-            const value = event.target.value
-            setKind(knowledgeKinds.find((entry) => entry === value) ?? '')
-            setLimit(PAGE_SIZE)
-          }}>
-            <option value="">{t('knowledge.allTypes')}</option>
-            {knowledgeKinds.map((value) => <option key={value} value={value}>{t(`knowledge.${value}`)}</option>)}
-          </select>
-        </label>
+      <div className="card pad-lg col gap-md">
+        <div className="row wrap gap-sm" role="group" aria-label={t('knowledge.searchScope')}>
+          <button
+            type="button"
+            className={scope === 'project' ? 'btn btn-primary btn-sm' : 'btn btn-sm'}
+            aria-pressed={scope === 'project'}
+            onClick={() => { setScope('project'); setLimit(PAGE_SIZE) }}
+          >
+            {t('knowledge.scopeProject')}
+          </button>
+          <button
+            type="button"
+            className={scope === 'global' ? 'btn btn-primary btn-sm' : 'btn btn-sm'}
+            aria-pressed={scope === 'global'}
+            onClick={() => { setScope('global'); setLimit(PAGE_SIZE) }}
+          >
+            {t('knowledge.scopeGlobal')}
+          </button>
+        </div>
+        <div className="knowledge-filters">
+          <label className="field">
+            <span>{t('knowledge.search')}</span>
+            <input type="search" value={query} maxLength={300} placeholder={t('knowledge.searchPlaceholder')}
+              onChange={(event) => { setQuery(event.target.value); setLimit(PAGE_SIZE) }} />
+          </label>
+          {scope === 'project' ? (
+            <label className="field">
+              <span>{t('knowledge.recordType')}</span>
+              <select value={kind} onChange={(event) => {
+                const value = event.target.value
+                setKind(knowledgeKinds.find((entry) => entry === value) ?? '')
+                setLimit(PAGE_SIZE)
+              }}>
+                <option value="">{t('knowledge.allTypes')}</option>
+                {knowledgeKinds.map((value) => <option key={value} value={value}>{t(`knowledge.${value}`)}</option>)}
+              </select>
+            </label>
+          ) : (
+            <label className="field">
+              <span>{t('knowledge.recordType')}</span>
+              <select value={globalKind} onChange={(event) => {
+                const value = event.target.value
+                setGlobalKind(GLOBAL_KINDS.find((entry) => entry === value) ?? '')
+                setLimit(PAGE_SIZE)
+              }}>
+                <option value="">{t('knowledge.allTypes')}</option>
+                {GLOBAL_KINDS.map((value) => (
+                  <option key={value} value={value}>{t(globalKindLabelKey(value))}</option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
       </div>
-      {literatureFailed && <div className="card row gap-sm wrap" role="alert">
-        <span>{t('knowledge.literatureError')}</span>
-        <button className="btn btn-sm" onClick={() => {
-          setLiteratureFailed(false)
-          setRetry((count) => count + 1)
-        }}>{t('common.retry')}</button>
-      </div>}
-      {fullTextFailed && <div className="card row gap-sm wrap" role="alert">
-        <span>{t('knowledge.fullTextError')}</span>
-        <button className="btn btn-sm" onClick={() => {
-          setFullTextFailed(false)
-          setRetry((count) => count + 1)
-        }}>{t('common.retry')}</button>
-      </div>}
-      {!literature && !literatureFailed && <p role="status" className="hint">{t('literature.loading')}</p>}
-      {searchingFullText && <p role="status" className="hint">{t('knowledge.fullTextSearching')}</p>}
-      {fullTextResult && fullTextResult.status.unreadable > 0 && <p className="hint">
-        {t('knowledge.fullTextUnreadable', { count: fullTextResult.status.unreadable })}
-      </p>}
-      {matches.length > 0 ? (
-        <section className="col gap-sm" aria-label={t('knowledge.results')}>
-          <div className="hint" role="status">{t('knowledge.matchCount', { count: matches.length })}</div>
-          <ul className="knowledge-list col gap-sm">
-            {matches.slice(0, limit).map((entry) => (
-              <KnowledgeItem key={`${entry.kind}:${entry.sourceId}`} entry={entry} date={date}
-                onOpen={() => openSource(entry.kind, entry.sourceId)} />
-            ))}
-          </ul>
-          {matches.length > limit && <div>
-            <button className="btn" onClick={() => setLimit((value) => value + PAGE_SIZE)}>{t('knowledge.showMore')}</button>
+
+      {scope === 'project' ? (
+        <>
+          {literatureFailed && <div className="card row gap-sm wrap" role="alert">
+            <span>{t('knowledge.literatureError')}</span>
+            <button className="btn btn-sm" onClick={() => {
+              setLiteratureFailed(false)
+              setRetry((count) => count + 1)
+            }}>{t('common.retry')}</button>
           </div>}
-        </section>
-      ) : (literature || literatureFailed) && !searchingFullText && (
-        <Empty title={t(query.trim() || kind || literatureFailed ? 'knowledge.noMatches' : 'knowledge.empty')} />
+          {fullTextFailed && <div className="card row gap-sm wrap" role="alert">
+            <span>{t('knowledge.fullTextError')}</span>
+            <button className="btn btn-sm" onClick={() => {
+              setFullTextFailed(false)
+              setRetry((count) => count + 1)
+            }}>{t('common.retry')}</button>
+          </div>}
+          {!literature && !literatureFailed && <p role="status" className="hint">{t('literature.loading')}</p>}
+          {searchingFullText && <p role="status" className="hint">{t('knowledge.fullTextSearching')}</p>}
+          {fullTextResult && fullTextResult.status.unreadable > 0 && <p className="hint">
+            {t('knowledge.fullTextUnreadable', { count: fullTextResult.status.unreadable })}
+          </p>}
+          {matches.length > 0 ? (
+            <section className="col gap-sm" aria-label={t('knowledge.results')}>
+              <div className="hint" role="status">{t('knowledge.matchCount', { count: matches.length })}</div>
+              <ul className="knowledge-list col gap-sm">
+                {matches.slice(0, limit).map((entry) => (
+                  <KnowledgeItem key={`${entry.kind}:${entry.sourceId}`} entry={entry} date={date}
+                    onOpen={() => openSource(entry.kind, entry.sourceId)} />
+                ))}
+              </ul>
+              {matches.length > limit && <div>
+                <button className="btn" onClick={() => setLimit((value) => value + PAGE_SIZE)}>{t('knowledge.showMore')}</button>
+              </div>}
+            </section>
+          ) : (literature || literatureFailed) && !searchingFullText && (
+            <Empty title={t(query.trim() || kind || literatureFailed ? 'knowledge.noMatches' : 'knowledge.empty')} />
+          )}
+        </>
+      ) : (
+        <>
+          {globalFailed && <div className="card row gap-sm wrap" role="alert">
+            <span>{t('knowledge.globalSearchError')}</span>
+            <button className="btn btn-sm" onClick={() => {
+              setGlobalFailed(false)
+              setRetry((count) => count + 1)
+            }}>{t('common.retry')}</button>
+          </div>}
+          {searchingGlobal && <p role="status" className="hint">{t('knowledge.globalSearchSearching')}</p>}
+          {!trimmedQuery ? (
+            <Empty title={t('knowledge.globalSearchPrompt')} />
+          ) : filteredGlobalHits.length > 0 ? (
+            <section className="col gap-sm" aria-label={t('knowledge.results')}>
+              <div className="hint" role="status">{t('knowledge.matchCount', { count: filteredGlobalHits.length })}</div>
+              <ul className="knowledge-list col gap-sm">
+                {filteredGlobalHits.slice(0, limit).map((hit) => (
+                  <li key={`${hit.campaignId}:${hit.kind}:${hit.recordId}`} className="card knowledge-item">
+                    <div className="col gap-sm">
+                      <div className="row gap-sm wrap">
+                        <span className="badge accent">{t(globalKindLabelKey(hit.kind))}</span>
+                        <span className="badge">
+                          {hit.campaignId === '__shared__' ? t('knowledge.sharedScope') : hit.campaignTitle}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="text-button knowledge-source"
+                        onClick={() => void openGlobalHit(hit)}
+                      >
+                        {hit.title}
+                      </button>
+                      {hit.snippet && <Excerpt parts={parseFtsSnippet(hit.snippet)} />}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {filteredGlobalHits.length > limit && <div>
+                <button className="btn" onClick={() => setLimit((value) => value + PAGE_SIZE)}>{t('knowledge.showMore')}</button>
+              </div>}
+            </section>
+          ) : !searchingGlobal && !globalFailed && (
+            <Empty title={t('knowledge.noMatches')} />
+          )}
+        </>
       )}
     </>
   )

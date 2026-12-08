@@ -35,6 +35,7 @@ import {
   type AgentRole,
   type AppSettings,
   type AssistantSettings,
+  type HostPresetId,
   type LLMProvider,
   type McpRegistryServerConfig,
   type McpTransportKind,
@@ -42,7 +43,16 @@ import {
   type ProviderProfileConfig,
   type UiTheme
 } from '@shared/domain'
-import type { LlmPingResult, McpTestResult, McpTool, ProviderCredentials, ProviderModelProbe } from '@shared/ipc'
+import { HOST_PRESETS } from '@shared/hosts'
+import type {
+  LlmPingResult,
+  McpTestResult,
+  McpTool,
+  ProviderCredentials,
+  ProviderModelProbe,
+  SimulationSidecarTestResult,
+  SystemStatus
+} from '@shared/ipc'
 import { defaultSelectedModels, getProvider, getProviderProfile, resolveBaseUrl } from '@shared/providers'
 import { useAiContext } from '../hooks/useAiContext'
 
@@ -83,6 +93,8 @@ export function Settings(): JSX.Element {
   const [providerId, setProviderId] = useState<LLMProvider>(settings?.llm.tiers.fastTier.provider ?? 'anthropic')
   const [tests, setTests] = useState<Record<string, McpTestResult | 'loading'>>({})
   const [registryTests, setRegistryTests] = useState<Record<string, Omit<McpTestResult, 'server'> | 'loading'>>({})
+  const [simTest, setSimTest] = useState<SimulationSidecarTestResult | 'loading' | null>(null)
+  const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null)
   const [llmTest, setLlmTest] = useState<{ probe: ProviderModelProbe; result: LlmPingResult | 'loading' }>()
   const [modelFetch, setModelFetch] = useState<ModelDiscovery>({})
   const requests = useRef(new Map<string, symbol>())
@@ -90,6 +102,15 @@ export function Settings(): JSX.Element {
     subView: tab,
     summary: `Settings (${tab})`
   })
+
+  useEffect(() => {
+    let cancelled = false
+    void window.api.getSystemStatus().then(
+      (status) => { if (!cancelled) setSystemStatus(status) },
+      () => { if (!cancelled) setSystemStatus(null) }
+    )
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     if (!settings) return
@@ -181,6 +202,21 @@ export function Settings(): JSX.Element {
       if (cleanedAssistant.model) payload.llm.chatModel = structuredClone(cleanedAssistant.model)
       else delete payload.llm.chatModel
     }
+    if (payload.simulation) {
+      const pythonCommand = payload.simulation.pythonCommand?.trim() || undefined
+      const sidecarScriptPath = payload.simulation.sidecarScriptPath?.trim() || undefined
+      const cleanedPaths: Partial<Record<HostPresetId, string>> = {}
+      for (const [hostKey, rawPath] of Object.entries(payload.simulation.modelPaths ?? {})) {
+        const trimmedPath = rawPath?.trim()
+        if (trimmedPath) cleanedPaths[hostKey as HostPresetId] = trimmedPath
+      }
+      payload.simulation = {
+        enabled: Boolean(payload.simulation.enabled),
+        ...(pythonCommand ? { pythonCommand } : {}),
+        ...(sidecarScriptPath ? { sidecarScriptPath } : {}),
+        ...(Object.keys(cleanedPaths).length ? { modelPaths: cleanedPaths } : {})
+      }
+    }
     setSaving(true)
     setSaveError(undefined)
     try {
@@ -214,6 +250,20 @@ export function Settings(): JSX.Element {
       setRegistryTests((prev) => ({ ...prev, [cleaned.id]: res }))
     } catch (err) {
       setRegistryTests((prev) => ({ ...prev, [cleaned.id]: { ok: false, message: String(err) } }))
+    }
+  }
+
+  const testSimulation = async () => {
+    setSimTest('loading')
+    try {
+      const res = await window.api.testSimulationSidecar(draft.simulation ?? { enabled: true })
+      setSimTest(res)
+    } catch (err) {
+      setSimTest({
+        ok: false,
+        pythonCommand: draft.simulation?.pythonCommand?.trim() || 'python3',
+        message: err instanceof Error ? err.message : String(err)
+      })
     }
   }
 
@@ -353,7 +403,13 @@ export function Settings(): JSX.Element {
               <div className="col gap-lg">
                 <ResearchStepsSection draft={draft} patch={patch} step={step} onSelectStep={setStep}
                   onOpenProviders={() => switchTab('providers')} />
-                <EngineRunSettings draft={draft} patch={patch} />
+                <EngineRunSettings draft={draft} patch={patch} systemStatus={systemStatus} />
+                <SimulationSettingsSection
+                  draft={draft}
+                  patch={patch}
+                  testResult={simTest}
+                  onTest={testSimulation}
+                />
               </div>
             )}
             {tab === 'assistant' && (
@@ -467,10 +523,12 @@ function AppearanceTab({
 
 function EngineRunSettings({
   draft,
-  patch
+  patch,
+  systemStatus
 }: {
   draft: AppSettings
   patch: (fn: (d: AppSettings) => void) => void
+  systemStatus: SystemStatus | null
 }): JSX.Element {
   const { t } = useI18n()
   const [concurrencyInput, setConcurrencyInput] = useState(() => String(draft.run.concurrency))
@@ -557,6 +615,179 @@ function EngineRunSettings({
           checked={draft.safety.enforceBiosafety}
           onChange={(e) => patch((d) => (d.safety.enforceBiosafety = e.target.checked))}
         />{t('settings.enforceBiosafetyGateAutoRejectLow')}</label>
+      {systemStatus && (
+        <div className="row wrap gap-sm" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+          <span className="hint">{t('settings.storageEngine')}:</span>
+          <span className={`badge ${systemStatus.sqliteEnabled ? 'ok' : 'warn'}`}>
+            {systemStatus.sqliteEnabled ? t('settings.storageSqlite') : t('settings.storageJsonFallback')}
+          </span>
+          <span className="hint mono">{t('settings.storageRuntimeHint', { version: systemStatus.nodeVersion })}</span>
+        </div>
+      )}
+    </section>
+  )
+}
+
+const SIMULATION_HOSTS: HostPresetId[] = [
+  'ecoli',
+  'scerevisiae',
+  'cglutamicum',
+  'bsubtilis',
+  'pputida',
+  'ppastoris',
+  'custom'
+]
+
+function SimulationSettingsSection({
+  draft,
+  patch,
+  testResult,
+  onTest
+}: {
+  draft: AppSettings
+  patch: (fn: (d: AppSettings) => void) => void
+  testResult: SimulationSidecarTestResult | 'loading' | null
+  onTest: () => void
+}): JSX.Element {
+  const { t } = useI18n()
+  const sim = draft.simulation ?? { enabled: false }
+  const modelPaths = sim.modelPaths ?? {}
+
+  const mutateSim = (fn: (s: NonNullable<AppSettings['simulation']>) => void) => {
+    patch((d) => {
+      d.simulation ??= { enabled: false }
+      fn(d.simulation)
+    })
+  }
+
+  const browseModel = async (hostId: HostPresetId) => {
+    const picked = await window.api.pickSimulationModelFile().catch(() => null)
+    if (!picked) return
+    mutateSim((s) => {
+      s.modelPaths ??= {}
+      s.modelPaths[hostId] = picked
+    })
+  }
+
+  return (
+    <section className="card pad-lg col gap-md" aria-labelledby="settings-simulation-title">
+      <div className="row wrap gap-sm" style={{ alignItems: 'flex-start' }}>
+        <div className="col gap-xs" style={{ flex: 1, minWidth: 220 }}>
+          <h2 id="settings-simulation-title" className="card-title" style={{ margin: 0 }}>{t('settings.simulationTitle')}</h2>
+          <p className="faint" style={{ fontSize: 'var(--fs-sm)', margin: 0 }}>{t('settings.simulationHint')}</p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={testResult === 'loading'}
+          onClick={onTest}
+        >
+          <IconRefresh size={13} />{' '}
+          {testResult === 'loading' ? t('settings.simulationTesting') : t('settings.simulationTest')}
+        </button>
+      </div>
+
+      <label className="checkbox-row" style={{ fontWeight: 600 }}>
+        <input
+          type="checkbox"
+          checked={Boolean(sim.enabled)}
+          onChange={(e) => mutateSim((s) => { s.enabled = e.target.checked })}
+        />
+        {t('settings.simulationEnable')}
+      </label>
+
+      <div className="grid grid-2">
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label htmlFor="settings-sim-python">{t('settings.simulationPythonCommand')}</label>
+          <input
+            id="settings-sim-python"
+            value={sim.pythonCommand ?? ''}
+            placeholder="python3"
+            disabled={!sim.enabled}
+            onChange={(e) => mutateSim((s) => { s.pythonCommand = e.target.value || undefined })}
+          />
+        </div>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label htmlFor="settings-sim-script">{t('settings.simulationScriptPath')}</label>
+          <input
+            id="settings-sim-script"
+            value={sim.sidecarScriptPath ?? ''}
+            placeholder={t('settings.simulationScriptPlaceholder')}
+            disabled={!sim.enabled}
+            onChange={(e) => mutateSim((s) => { s.sidecarScriptPath = e.target.value || undefined })}
+          />
+        </div>
+      </div>
+
+      <div className="col gap-sm">
+        <div>
+          <div style={{ fontWeight: 600, fontSize: 'var(--fs-sm)' }}>{t('settings.simulationModelPaths')}</div>
+          <p className="hint" style={{ margin: '2px 0 0' }}>{t('settings.simulationModelPathsHint')}</p>
+        </div>
+        {SIMULATION_HOSTS.map((hostId) => {
+          const preset = HOST_PRESETS[hostId]
+          const label = preset?.name ?? hostId
+          const value = modelPaths[hostId] ?? ''
+          return (
+            <div key={hostId} className="row wrap gap-sm" style={{ alignItems: 'center' }}>
+              <label htmlFor={`settings-sim-model-${hostId}`} style={{ width: 170, fontSize: 'var(--fs-sm)' }}>
+                {label}
+              </label>
+              <input
+                id={`settings-sim-model-${hostId}`}
+                style={{ flex: 1, minWidth: 200 }}
+                value={value}
+                placeholder="/path/to/model.xml"
+                disabled={!sim.enabled}
+                onChange={(e) => {
+                  const nextVal = e.target.value
+                  mutateSim((s) => {
+                    s.modelPaths ??= {}
+                    if (nextVal) s.modelPaths[hostId] = nextVal
+                    else delete s.modelPaths[hostId]
+                  })
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!sim.enabled}
+                onClick={() => void browseModel(hostId)}
+              >
+                {t('settings.simulationBrowse')}
+              </button>
+              {value && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  disabled={!sim.enabled}
+                  onClick={() => mutateSim((s) => { delete s.modelPaths?.[hostId] })}
+                >
+                  {t('settings.simulationClear')}
+                </button>
+              )}
+            </div>
+          )
+        })}
+      </div>
+
+      {testResult && testResult !== 'loading' && (
+        <div className="col gap-xs">
+          <div className={`badge ${testResult.ok ? 'ok' : 'err'}`}>{testResult.message}</div>
+          {testResult.scriptPath && (
+            <span className="hint mono">{testResult.pythonCommand} · {testResult.scriptPath}</span>
+          )}
+          {testResult.checkedModels && Object.keys(testResult.checkedModels).length > 0 && (
+            <ul className="list-tight hint" style={{ marginTop: 4 }}>
+              {Object.entries(testResult.checkedModels).map(([host, info]) => (
+                <li key={host} className="mono">
+                  [{info.ok ? 'OK' : 'ERR'}] {host}: {info.detail}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </section>
   )
 }

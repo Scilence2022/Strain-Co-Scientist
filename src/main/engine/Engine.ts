@@ -30,7 +30,9 @@ import type {
   ProviderCredentials,
   ProviderModelProbe,
   ModelListResult,
-  RecordResultInput
+  RecordResultInput,
+  SimulationSidecarTestResult,
+  SystemStatus
 } from '@shared/ipc'
 import { computeCalibration } from './learn/Calibration'
 import { getProvider, getProviderProfile, resolveBaseUrl } from '@shared/providers'
@@ -47,6 +49,7 @@ import { LiteratureLibrary } from '../reference/LiteratureLibrary'
 import { LiteratureFullText } from '../reference/LiteratureFullText'
 import { verifyCitationsForDesign } from '../reference/citationVerifier'
 import { verifyDesignWithFallback } from '../simulation/MetabolicVerifier'
+import { testGemSidecar } from '../simulation/GemSidecar'
 import { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
 import { KnowledgeRetrieval } from '../knowledge/KnowledgeRetrieval'
 import { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
@@ -147,6 +150,18 @@ export class Engine {
 
   getSettings(): AppSettings {
     return this.store.getSettings()
+  }
+
+  getSystemStatus(): SystemStatus {
+    return {
+      storageBackend: this.store.sqliteEnabled ? 'sqlite' : 'json-fallback',
+      sqliteEnabled: this.store.sqliteEnabled,
+      nodeVersion: process.versions.node
+    }
+  }
+
+  async testSimulationSidecar(draft?: AppSettings['simulation']): Promise<SimulationSidecarTestResult> {
+    return testGemSidecar(draft ?? this.getSettings().simulation)
   }
 
   async saveSettings(settings: AppSettings): Promise<AppSettings> {

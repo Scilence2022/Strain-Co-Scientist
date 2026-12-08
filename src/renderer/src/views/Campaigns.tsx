@@ -205,6 +205,7 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
   const [target, setTarget] = useState('')
   const [depth, setDepth] = useState(1)
   const [budget, setBudget] = useState<Pick<ComputeBudget, 'initialGeneration' | 'targetDesigns' | 'maxCycles'>>(DEPTHS[1].budget)
+  const [maxTotalTokensInput, setMaxTotalTokensInput] = useState('')
   const [tournamentConfig, setTournamentConfig] =
     useState<TournamentConfig>(DEFAULT_TOURNAMENT_CONFIG)
   const [submitting, setSubmitting] = useState(false)
@@ -219,6 +220,16 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
 
   const submit = async () => {
     if (!validGoal || !validReference || submitting) return
+    const trimmedTokens = maxTotalTokensInput.trim()
+    let parsedMaxTokens: number | undefined
+    if (trimmedTokens !== '') {
+      const num = Number(trimmedTokens)
+      if (!Number.isInteger(num) || num < 1_000 || num > 100_000_000) {
+        setError(t('projects.maxTotalTokensRangeError'))
+        return
+      }
+      parsedMaxTokens = num
+    }
     const input: CreateCampaignInput = {
       title: title.trim() || productTarget.trim(),
       productTarget: productTarget.trim(),
@@ -238,7 +249,10 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
       },
       preferences: preferences.trim(),
       tournamentConfig,
-      computeBudget: budget
+      computeBudget: {
+        ...budget,
+        ...(parsedMaxTokens !== undefined ? { maxTotalTokens: parsedMaxTokens } : {})
+      }
     }
     const validation = campaignInputSchema.safeParse(input)
     if (!validation.success) {
@@ -566,6 +580,24 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
                     />
                   </div>
                 ))}
+              </div>
+              <div className="field" style={{ marginTop: 10 }}>
+                <label htmlFor="budget-maxTotalTokens">{t('projects.maxTotalTokens')}</label>
+                <input
+                  id="budget-maxTotalTokens"
+                  type="number"
+                  inputMode="numeric"
+                  min={1000}
+                  max={100000000}
+                  step={1000}
+                  value={maxTotalTokensInput}
+                  placeholder={t('projects.maxTotalTokensPlaceholder')}
+                  onChange={(e) => {
+                    setMaxTotalTokensInput(e.target.value)
+                    if (error) setError(null)
+                  }}
+                />
+                <span className="hint">{t('projects.maxTotalTokensHint')}</span>
               </div>
               <label className="checkbox-row">
                 <input
