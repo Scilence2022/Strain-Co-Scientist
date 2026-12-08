@@ -351,6 +351,25 @@ export class SqliteStorage {
     this.db.prepare('DELETE FROM chat_messages WHERE scope_id = ?').run(scopeId)
   }
 
+  ftsRowCount(): number {
+    if (this.closed) return 0
+    const row = this.db.prepare('SELECT COUNT(*) AS cnt FROM search_fts').get()
+    return Number(row?.cnt ?? 0) || 0
+  }
+
+  clearSearchIndex(): void {
+    if (this.closed) return
+    this.runTransaction(() => {
+      this.db.prepare('DELETE FROM search_fts').run()
+    })
+  }
+
+  compact(): void {
+    if (this.closed) return
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);')
+    this.db.exec('VACUUM;')
+  }
+
   private runTransaction(fn: () => void): void {
     this.db.exec('BEGIN IMMEDIATE')
     try {

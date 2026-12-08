@@ -180,6 +180,31 @@ export interface SystemStatus {
   storageBackend: 'sqlite' | 'json-fallback'
   sqliteEnabled: boolean
   nodeVersion: string
+  electronVersion?: string
+  credentialEncryptionAvailable: boolean
+  dataDirectory: string
+  campaignCount: number
+  ftsIndexedRows: number
+  diskUsage: {
+    sqliteBytes: number
+    campaignsBytes: number
+    totalBytes: number
+  }
+}
+
+export interface RebuildSearchIndexResult {
+  ok: boolean
+  campaignsIndexed: number
+  knowledgeEntriesIndexed: number
+  totalIndexedRows: number
+  message: string
+}
+
+export interface CompactStorageResult {
+  ok: boolean
+  beforeBytes: number
+  afterBytes: number
+  message: string
 }
 
 export interface SimulationSidecarTestResult {
@@ -197,6 +222,9 @@ export interface IpcApi {
   getSettings(): Promise<AppSettings>
   saveSettings(settings: AppSettings): Promise<AppSettings>
   getSystemStatus(): Promise<SystemStatus>
+  openDataDirectory(): Promise<void>
+  rebuildSearchIndex(): Promise<RebuildSearchIndexResult>
+  compactStorage(): Promise<CompactStorageResult>
   testSimulationSidecar(draft?: AppSettings['simulation']): Promise<SimulationSidecarTestResult>
   pickSimulationModelFile(): Promise<string | null>
   testMcp(server: 'deepResearch' | 'codexomics', draft?: McpServerConfig): Promise<McpTestResult>

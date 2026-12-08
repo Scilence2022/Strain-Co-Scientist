@@ -38,6 +38,12 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     getSettings: () => engine.getSettings(),
     saveSettings: (settings) => engine.saveSettings(settings),
     getSystemStatus: () => engine.getSystemStatus(),
+    openDataDirectory: async () => {
+      const error = await shell.openPath(engine.dataDirectory)
+      if (error) throw new Error(error)
+    },
+    rebuildSearchIndex: () => engine.rebuildSearchIndex(),
+    compactStorage: () => engine.compactStorage(),
     testSimulationSidecar: (draft) => engine.testSimulationSidecar(draft),
     pickSimulationModelFile: async () => {
       const options = {

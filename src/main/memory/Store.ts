@@ -158,6 +158,111 @@ export class Store {
     return this.sqlite !== null
   }
 
+  /** Absolute path to the local application data root. */
+  get dataDirectory(): string {
+    return this.root
+  }
+
+  /** Whether OS keychain credential encryption (`safeStorage`) is active. */
+  get credentialEncryptionAvailable(): boolean {
+    return this.cipher.available
+  }
+
+  async getStorageStats(): Promise<{
+    campaignCount: number
+    ftsIndexedRows: number
+    diskUsage: { sqliteBytes: number; campaignsBytes: number; totalBytes: number }
+  }> {
+    const sqliteFiles = ['strain-co-scientist.db', 'strain-co-scientist.db-wal', 'strain-co-scientist.db-shm']
+    const [sqliteSizes, campaignsBytes, totalBytes] = await Promise.all([
+      Promise.all(sqliteFiles.map((name) => safeFileSize(join(this.root, name)))),
+      dirSizeBytes(this.campaignsDir),
+      dirSizeBytes(this.root)
+    ])
+    const sqliteBytes = sqliteSizes.reduce((sum, n) => sum + n, 0)
+    return {
+      campaignCount: this.cache.size,
+      ftsIndexedRows: this.sqlite?.ftsRowCount() ?? 0,
+      diskUsage: { sqliteBytes, campaignsBytes, totalBytes }
+    }
+  }
+
+  async compactDatabase(): Promise<{ ok: boolean; beforeBytes: number; afterBytes: number; message: string }> {
+    const sqliteFiles = ['strain-co-scientist.db', 'strain-co-scientist.db-wal', 'strain-co-scientist.db-shm']
+    const measure = async () =>
+      (await Promise.all(sqliteFiles.map((name) => safeFileSize(join(this.root, name))))).reduce((a, b) => a + b, 0)
+
+    if (!this.sqlite) {
+      return { ok: false, beforeBytes: 0, afterBytes: 0, message: 'SQLite storage is not active in this runtime.' }
+    }
+    await this.flush()
+    return this.enqueue(async () => {
+      const beforeBytes = await measure()
+      this.sqlite!.compact()
+      const afterBytes = await measure()
+      return {
+        ok: true,
+        beforeBytes,
+        afterBytes,
+        message: `Compacted SQLite database (${formatBytesShort(beforeBytes)} → ${formatBytesShort(afterBytes)}).`
+      }
+    })
+  }
+
+  async rebuildSearchIndex(
+    loadProjectEntries: (campaignId: string) => Promise<KnowledgeEntry[]>,
+    loadSharedEntries: () => Promise<KnowledgeEntry[]>
+  ): Promise<{
+    ok: boolean
+    campaignsIndexed: number
+    knowledgeEntriesIndexed: number
+    totalIndexedRows: number
+    message: string
+  }> {
+    if (!this.sqlite) {
+      return {
+        ok: false,
+        campaignsIndexed: 0,
+        knowledgeEntriesIndexed: 0,
+        totalIndexedRows: 0,
+        message: 'SQLite FTS5 storage is not active in this runtime.'
+      }
+    }
+    await this.flush()
+    const snapshots = Array.from(this.cache.values())
+    const projectEntryLists = await Promise.all(
+      snapshots.map(async (snap) => ({
+        snap,
+        entries: await loadProjectEntries(snap.campaign.id).catch(() => [] as KnowledgeEntry[])
+      }))
+    )
+    const sharedEntries = await loadSharedEntries().catch(() => [] as KnowledgeEntry[])
+
+    return this.enqueue(async () => {
+      this.sqlite!.clearSearchIndex()
+      let knowledgeEntriesIndexed = 0
+      for (const { snap, entries } of projectEntryLists) {
+        this.sqlite!.upsertCampaignSnapshot(snap)
+        if (entries.length) {
+          this.sqlite!.syncKnowledgeEntries('project', snap.campaign.id, snap.campaign.title, entries)
+          knowledgeEntriesIndexed += entries.length
+        }
+      }
+      if (sharedEntries.length) {
+        this.sqlite!.syncKnowledgeEntries('shared', '__shared__', 'Shared knowledge', sharedEntries)
+        knowledgeEntriesIndexed += sharedEntries.length
+      }
+      const totalIndexedRows = this.sqlite!.ftsRowCount()
+      return {
+        ok: true,
+        campaignsIndexed: snapshots.length,
+        knowledgeEntriesIndexed,
+        totalIndexedRows,
+        message: `Rebuilt FTS5 index across ${snapshots.length} project(s) and ${knowledgeEntriesIndexed} knowledge entries (${totalIndexedRows} indexed rows).`
+      }
+    })
+  }
+
   // -- Settings -------------------------------------------------------------
 
   getSettings(): AppSettings {
@@ -895,4 +1000,38 @@ function toOverrideRef(val: any, legacyProvider: LLMProvider): ModelRef | undefi
     }
   }
   return undefined
+}
+
+async function safeFileSize(path: string): Promise<number> {
+  try {
+    const st = await fs.stat(path)
+    return st.isFile() ? st.size : 0
+  } catch {
+    return 0
+  }
+}
+
+async function dirSizeBytes(dir: string): Promise<number> {
+  let total = 0
+  let entries: import('node:fs').Dirent[]
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  for (const entry of entries) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      total += await dirSizeBytes(full)
+    } else if (entry.isFile()) {
+      total += await safeFileSize(full)
+    }
+  }
+  return total
+}
+
+function formatBytesShort(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
