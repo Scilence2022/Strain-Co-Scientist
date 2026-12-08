@@ -30,8 +30,10 @@ import type {
   ProviderCredentials,
   ProviderModelProbe,
   ModelListResult,
+  RebuildSearchIndexResult,
   RecordResultInput,
   SimulationSidecarTestResult,
+  CompactStorageResult,
   SystemStatus
 } from '@shared/ipc'
 import { computeCalibration } from './learn/Calibration'
@@ -152,12 +154,34 @@ export class Engine {
     return this.store.getSettings()
   }
 
-  getSystemStatus(): SystemStatus {
+  get dataDirectory(): string {
+    return this.store.dataDirectory
+  }
+
+  async getSystemStatus(): Promise<SystemStatus> {
+    const stats = await this.store.getStorageStats()
     return {
       storageBackend: this.store.sqliteEnabled ? 'sqlite' : 'json-fallback',
       sqliteEnabled: this.store.sqliteEnabled,
-      nodeVersion: process.versions.node
+      nodeVersion: process.versions.node,
+      ...(process.versions.electron ? { electronVersion: process.versions.electron } : {}),
+      credentialEncryptionAvailable: this.store.credentialEncryptionAvailable,
+      dataDirectory: this.store.dataDirectory,
+      campaignCount: stats.campaignCount,
+      ftsIndexedRows: stats.ftsIndexedRows,
+      diskUsage: stats.diskUsage
     }
+  }
+
+  async rebuildSearchIndex(): Promise<RebuildSearchIndexResult> {
+    return this.store.rebuildSearchIndex(
+      (campaignId) => this.knowledge.list(campaignId),
+      () => this.knowledge.listShared()
+    )
+  }
+
+  async compactStorage(): Promise<CompactStorageResult> {
+    return this.store.compactDatabase()
   }
 
   async testSimulationSidecar(draft?: AppSettings['simulation']): Promise<SimulationSidecarTestResult> {

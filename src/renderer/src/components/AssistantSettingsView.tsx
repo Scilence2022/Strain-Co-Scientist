@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   CHAT_BUILTIN_TOOLS,
   CHAT_TOOL_CATEGORIES,
@@ -17,8 +17,7 @@ import type { LlmPingResult } from '@shared/ipc'
 import { PROVIDERS_ORDERED, getProvider, getProviderProfile } from '@shared/providers'
 import { useI18n, type MessageKey } from '../i18n'
 import { modelProviderLabel } from '../i18n/display'
-import { useStore } from '../store/useStore'
-import { IconArrowLeft, IconCheck, IconPlus, IconRefresh, IconTrash } from './Icons'
+import { IconCheck, IconPlus, IconRefresh, IconTrash } from './Icons'
 import { ModelRefField } from './ModelRefField'
 
 const EFFORT_OPTIONS: AssistantEffort[] = ['low', 'medium', 'high', 'max']
@@ -639,126 +638,6 @@ export function AssistantSettingsContent({
         <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenProviders}>
           {t('chat.settings.manageProviders')}
         </button>
-      </div>
-    </div>
-  )
-}
-
-export function AssistantSettingsView({ onBack }: { onBack: () => void }): JSX.Element {
-  const { t } = useI18n()
-  const { settings, setSettings, openSettings } = useStore()
-  const [draft, setDraft] = useState<AssistantSettings>(() =>
-    settings ? normalizeAssistantDraft(settings) : structuredClone(DEFAULT_ASSISTANT_SETTINGS)
-  )
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const [saveError, setSaveError] = useState<string>()
-
-  useEffect(() => {
-    if (!settings) return
-    setDraft(normalizeAssistantDraft(settings))
-  }, [settings])
-
-  const baseline = useMemo(
-    () => (settings ? JSON.stringify(cleanAssistantDraft(normalizeAssistantDraft(settings))) : ''),
-    [settings]
-  )
-  const cleanedDraft = useMemo(() => cleanAssistantDraft(draft), [draft])
-  const hasInvalidModel = hasInvalidAssistantModel(draft)
-  const dirty = Boolean(settings) && (JSON.stringify(cleanedDraft) !== baseline || hasInvalidModel)
-
-  if (!settings) {
-    return (
-      <div className="assistant-settings col gap-md">
-        <header className="chat-head">
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onBack}>
-            <IconArrowLeft size={14} /> {t('chat.settings.backToChat')}
-          </button>
-          <h2>{t('chat.settings.title')}</h2>
-        </header>
-        <div className="empty">{t('settings.loading')}</div>
-      </div>
-    )
-  }
-
-  const patch = (fn: (d: AssistantSettings) => void) => {
-    setDraft((current) => {
-      const next = structuredClone(current)
-      fn(next)
-      return next
-    })
-    setSaved(false)
-    setSaveError(undefined)
-  }
-
-  const save = async () => {
-    if (saving || !dirty) return
-    if (hasInvalidModel) {
-      setSaveError(t('settings.workerValidationError'))
-      return
-    }
-    setSaving(true)
-    setSaveError(undefined)
-    try {
-      const nextSettings: AppSettings = structuredClone(settings)
-      nextSettings.assistant = cleanedDraft
-      if (cleanedDraft.model) {
-        nextSettings.llm.chatModel = structuredClone(cleanedDraft.model)
-      } else {
-        delete nextSettings.llm.chatModel
-      }
-      const persisted = await window.api.saveSettings(nextSettings)
-      setSettings(persisted)
-      setDraft(normalizeAssistantDraft(persisted))
-      setSaved(true)
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <div className="assistant-settings">
-      <header className="chat-head assistant-settings-head">
-        <div className="row gap-xs chat-head-title">
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onBack} aria-label={t('chat.settings.backToChat')}>
-            <IconArrowLeft size={14} /> {t('chat.settings.backToChat')}
-          </button>
-          <h2>{t('chat.settings.title')}</h2>
-        </div>
-        <div className="row gap-xs">
-          {saved && !dirty && (
-            <span className="badge ok" role="status">
-              <IconCheck size={12} /> {t('settings.saved')}
-            </span>
-          )}
-          <button type="button" className="btn btn-sm btn-primary" disabled={!dirty || saving} onClick={() => void save()}>
-            {saving ? t('common.saving') : t('common.saveChanges')}
-          </button>
-        </div>
-      </header>
-
-      <div className="assistant-settings-body col gap-md">
-        {saveError && (
-          <p className="form-error" role="alert">
-            {saveError}
-          </p>
-        )}
-
-        <AssistantSettingsContent
-          draft={draft}
-          llm={settings.llm}
-          patch={patch}
-          onResetDefaults={() => {
-            setDraft(structuredClone(DEFAULT_ASSISTANT_SETTINGS))
-            setSaved(false)
-            setSaveError(undefined)
-          }}
-          onOpenProviders={() => openSettings('providers')}
-          onOpenMcp={() => openSettings('grounding')}
-          layout="panel"
-        />
       </div>
     </div>
   )

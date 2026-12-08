@@ -741,13 +741,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     chatStore.getState().applyChatEvent({ kind: 'chat-cleared', campaignId: 'camp1', scopeId: 'camp1' })
     expect(chatStore.getState().messagesByScope['camp1']).toEqual([])
 
-    // Panel mode switching and per-turn effort forwarding
-    expect(chatStore.getState().panelMode).toBe('chat')
-    chatStore.getState().toggleSettingsMode()
-    expect(chatStore.getState().panelMode).toBe('settings')
-    chatStore.getState().setPanelMode('chat')
-    expect(chatStore.getState().panelMode).toBe('chat')
-
+    // Per-turn effort forwarding
     await chatStore.getState().sendMessage('Deep check', liveCtx, { locale: 'en', useTools: false, effort: 'max' })
     expect(bridge.sendChatMessage).toHaveBeenLastCalledWith({
       content: 'Deep check',

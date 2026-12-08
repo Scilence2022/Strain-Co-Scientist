@@ -8,7 +8,6 @@ import { destinations } from '../navigation'
 import { useStore } from '../store/useStore'
 import { useChatStore } from '../store/useChatStore'
 import { useEffectiveAiContext } from '../hooks/useAiContext'
-import { AssistantSettingsView } from './AssistantSettingsView'
 import { ChatActionCard } from './ChatActionCard'
 import { ChatMarkdown } from './ChatMarkdown'
 import {
@@ -107,7 +106,6 @@ export function AiChatPanel(): JSX.Element {
   const { snapshot, settings, setSettings, openSettings } = useStore()
   const {
     open,
-    panelMode,
     messagesByScope,
     loadedScopes,
     streamStatusByScope,
@@ -115,7 +113,6 @@ export function AiChatPanel(): JSX.Element {
     error,
     clearError,
     setOpen,
-    setPanelMode,
     lockContext,
     unlockContext,
     loadMessages,
@@ -201,14 +198,6 @@ export function AiChatPanel(): JSX.Element {
     if (!el || !stickToBottomRef.current) return
     el.scrollTop = el.scrollHeight
   }, [messages.length, messages.at(-1)?.content, streamStatus.phase])
-
-  if (panelMode === 'settings') {
-    return (
-      <aside className="chat-panel" aria-label={t('chat.settings.title')}>
-        <AssistantSettingsView onBack={() => setPanelMode('chat')} />
-      </aside>
-    )
-  }
 
   const formatContextLabel = (ctx: ChatViewContext): string => {
     const base = t(viewTitleKey(ctx.view))
@@ -410,7 +399,7 @@ export function AiChatPanel(): JSX.Element {
             className="btn btn-icon btn-ghost"
             aria-label={t('chat.openAssistantSettings')}
             title={t('chat.openAssistantSettings')}
-            onClick={() => setPanelMode('settings')}
+            onClick={() => openSettings('assistant')}
           >
             <IconSettings size={15} />
           </button>

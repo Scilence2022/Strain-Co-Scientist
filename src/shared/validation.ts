@@ -273,6 +273,9 @@ const result = z.object({
 export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   getSettings: z.tuple([]), saveSettings: z.tuple([settingsSchema]),
   getSystemStatus: z.tuple([]),
+  openDataDirectory: z.tuple([]),
+  rebuildSearchIndex: z.tuple([]),
+  compactStorage: z.tuple([]),
   testSimulationSidecar: z.union([z.tuple([]), z.tuple([simulationSettingsSchema.optional()])]),
   pickSimulationModelFile: z.tuple([]),
   testMcp: z.union([z.tuple([mcpServer]), z.tuple([mcpServer, server])]),

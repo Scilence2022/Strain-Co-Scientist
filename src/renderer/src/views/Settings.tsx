@@ -45,11 +45,13 @@ import {
 } from '@shared/domain'
 import { HOST_PRESETS } from '@shared/hosts'
 import type {
+  CompactStorageResult,
   LlmPingResult,
   McpTestResult,
   McpTool,
   ProviderCredentials,
   ProviderModelProbe,
+  RebuildSearchIndexResult,
   SimulationSidecarTestResult,
   SystemStatus
 } from '@shared/ipc'
@@ -69,7 +71,8 @@ const TABS: { key: TabKey; label: MessageKey }[] = [
   { key: 'models', label: 'settings.modelDefaults' },
   { key: 'providers', label: 'common.providers' },
   { key: 'appearance', label: 'settings.appearance' },
-  { key: 'grounding', label: 'settings.mcpServers' }
+  { key: 'grounding', label: 'settings.mcpServers' },
+  { key: 'storage', label: 'settings.storage' }
 ]
 
 function credentials(profile?: ProviderProfileConfig): ProviderCredentials {
@@ -95,6 +98,7 @@ export function Settings(): JSX.Element {
   const [registryTests, setRegistryTests] = useState<Record<string, Omit<McpTestResult, 'server'> | 'loading'>>({})
   const [simTest, setSimTest] = useState<SimulationSidecarTestResult | 'loading' | null>(null)
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null)
+  const [statusLoading, setStatusLoading] = useState(false)
   const [llmTest, setLlmTest] = useState<{ probe: ProviderModelProbe; result: LlmPingResult | 'loading' }>()
   const [modelFetch, setModelFetch] = useState<ModelDiscovery>({})
   const requests = useRef(new Map<string, symbol>())
@@ -103,14 +107,22 @@ export function Settings(): JSX.Element {
     summary: `Settings (${tab})`
   })
 
+  const refreshSystemStatus = async () => {
+    setStatusLoading(true)
+    try {
+      const status = await window.api.getSystemStatus()
+      setSystemStatus(status)
+    } catch {
+      setSystemStatus(null)
+    } finally {
+      setStatusLoading(false)
+    }
+  }
+
   useEffect(() => {
-    let cancelled = false
-    void window.api.getSystemStatus().then(
-      (status) => { if (!cancelled) setSystemStatus(status) },
-      () => { if (!cancelled) setSystemStatus(null) }
-    )
-    return () => { cancelled = true }
-  }, [])
+    if (tab !== 'storage') return
+    void refreshSystemStatus()
+  }, [tab])
 
   useEffect(() => {
     if (!settings) return
@@ -403,7 +415,7 @@ export function Settings(): JSX.Element {
               <div className="col gap-lg">
                 <ResearchStepsSection draft={draft} patch={patch} step={step} onSelectStep={setStep}
                   onOpenProviders={() => switchTab('providers')} />
-                <EngineRunSettings draft={draft} patch={patch} systemStatus={systemStatus} />
+                <EngineRunSettings draft={draft} patch={patch} />
                 <SimulationSettingsSection
                   draft={draft}
                   patch={patch}
@@ -453,6 +465,13 @@ export function Settings(): JSX.Element {
                   delete next[id]
                   return next
                 })}
+              />
+            )}
+            {tab === 'storage' && (
+              <StorageTab
+                status={systemStatus}
+                loading={statusLoading}
+                onRefresh={() => void refreshSystemStatus()}
               />
             )}
           </>}
@@ -523,12 +542,10 @@ function AppearanceTab({
 
 function EngineRunSettings({
   draft,
-  patch,
-  systemStatus
+  patch
 }: {
   draft: AppSettings
   patch: (fn: (d: AppSettings) => void) => void
-  systemStatus: SystemStatus | null
 }): JSX.Element {
   const { t } = useI18n()
   const [concurrencyInput, setConcurrencyInput] = useState(() => String(draft.run.concurrency))
@@ -615,16 +632,197 @@ function EngineRunSettings({
           checked={draft.safety.enforceBiosafety}
           onChange={(e) => patch((d) => (d.safety.enforceBiosafety = e.target.checked))}
         />{t('settings.enforceBiosafetyGateAutoRejectLow')}</label>
-      {systemStatus && (
-        <div className="row wrap gap-sm" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
-          <span className="hint">{t('settings.storageEngine')}:</span>
-          <span className={`badge ${systemStatus.sqliteEnabled ? 'ok' : 'warn'}`}>
-            {systemStatus.sqliteEnabled ? t('settings.storageSqlite') : t('settings.storageJsonFallback')}
-          </span>
-          <span className="hint mono">{t('settings.storageRuntimeHint', { version: systemStatus.nodeVersion })}</span>
-        </div>
-      )}
     </section>
+  )
+}
+
+function formatStorageBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, Math.round(bytes || 0))} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+function StorageTab({
+  status,
+  loading,
+  onRefresh
+}: {
+  status: SystemStatus | null
+  loading: boolean
+  onRefresh: () => void
+}): JSX.Element {
+  const { t, number } = useI18n()
+  const [rebuilding, setRebuilding] = useState(false)
+  const [rebuildResult, setRebuildResult] = useState<RebuildSearchIndexResult | null>(null)
+  const [compacting, setCompacting] = useState(false)
+  const [compactResult, setCompactResult] = useState<CompactStorageResult | null>(null)
+  const [openError, setOpenError] = useState<string | null>(null)
+
+  const handleOpenFolder = async () => {
+    setOpenError(null)
+    try {
+      await window.api.openDataDirectory()
+    } catch (err) {
+      setOpenError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const handleRebuild = async () => {
+    if (rebuilding) return
+    setRebuilding(true)
+    setRebuildResult(null)
+    try {
+      const res = await window.api.rebuildSearchIndex()
+      setRebuildResult(res)
+      onRefresh()
+    } catch (err) {
+      setRebuildResult({
+        ok: false,
+        campaignsIndexed: 0,
+        knowledgeEntriesIndexed: 0,
+        totalIndexedRows: 0,
+        message: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setRebuilding(false)
+    }
+  }
+
+  const handleCompact = async () => {
+    if (compacting) return
+    setCompacting(true)
+    setCompactResult(null)
+    try {
+      const res = await window.api.compactStorage()
+      setCompactResult(res)
+      onRefresh()
+    } catch (err) {
+      setCompactResult({
+        ok: false,
+        beforeBytes: 0,
+        afterBytes: 0,
+        message: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setCompacting(false)
+    }
+  }
+
+  return (
+    <div className="col gap-lg">
+      <section className="card pad-lg col gap-md" aria-labelledby="settings-storage-engine-title">
+        <div className="row wrap gap-sm" style={{ alignItems: 'center' }}>
+          <div className="col gap-xs" style={{ flex: 1, minWidth: 220 }}>
+            <h2 id="settings-storage-engine-title" className="card-title" style={{ margin: 0 }}>{t('settings.storageTitle')}</h2>
+            <p className="faint" style={{ fontSize: 'var(--fs-sm)', margin: 0 }}>{t('settings.storageHint')}</p>
+          </div>
+          <button type="button" className="btn btn-sm" disabled={loading} onClick={onRefresh}>
+            <IconRefresh size={13} /> {loading ? t('settings.storageRefreshing') : t('settings.storageRefresh')}
+          </button>
+        </div>
+
+        {status ? (
+          <>
+            <div className="row wrap gap-md" style={{ alignItems: 'center' }}>
+              <div className="row gap-sm" style={{ alignItems: 'center' }}>
+                <span className="hint">{t('settings.storageEngine')}:</span>
+                <span className={`badge ${status.sqliteEnabled ? 'ok' : 'warn'}`}>
+                  {status.sqliteEnabled ? t('settings.storageSqlite') : t('settings.storageJsonFallback')}
+                </span>
+              </div>
+              <div className="row gap-sm" style={{ alignItems: 'center' }}>
+                <span className="hint">{t('settings.storageEncryption')}:</span>
+                <span className={`badge ${status.credentialEncryptionAvailable ? 'ok' : 'warn'}`}>
+                  {status.credentialEncryptionAvailable
+                    ? t('settings.storageEncryptionActive')
+                    : t('settings.storageEncryptionFallback')}
+                </span>
+              </div>
+            </div>
+            <div className="row wrap gap-md hint mono">
+              <span>{t('settings.storageRuntimeHint', { version: status.nodeVersion })}</span>
+              {status.electronVersion && (
+                <span>Electron {status.electronVersion}</span>
+              )}
+            </div>
+            {!status.sqliteEnabled && (
+              <p className="hint" style={{ margin: 0 }}>{t('settings.storageSqliteFallbackHelp')}</p>
+            )}
+          </>
+        ) : (
+          <p className="hint" style={{ margin: 0 }}>{t('settings.loading')}</p>
+        )}
+      </section>
+
+      <section className="card pad-lg col gap-md" aria-labelledby="settings-storage-usage-title">
+        <h2 id="settings-storage-usage-title" className="card-title" style={{ margin: 0 }}>{t('settings.storageLocationTitle')}</h2>
+        {status && (
+          <>
+            <div className="row wrap gap-sm" style={{ alignItems: 'center' }}>
+              <code style={{ flex: 1, minWidth: 220, overflowWrap: 'anywhere' }}>{status.dataDirectory}</code>
+              <button type="button" className="btn btn-sm" onClick={() => void handleOpenFolder()}>
+                {t('settings.storageOpenFolder')}
+              </button>
+            </div>
+            {openError && <p className="form-error" role="alert" style={{ margin: 0 }}>{openError}</p>}
+            <div className="grid grid-3">
+              <div className="lineage-node col gap-xs">
+                <span className="hint">{t('settings.storageTotalSize')}</span>
+                <b className="mono">{formatStorageBytes(status.diskUsage.totalBytes)}</b>
+              </div>
+              <div className="lineage-node col gap-xs">
+                <span className="hint">{t('settings.storageSqliteSize')}</span>
+                <b className="mono">{formatStorageBytes(status.diskUsage.sqliteBytes)}</b>
+              </div>
+              <div className="lineage-node col gap-xs">
+                <span className="hint">{t('settings.storageProjectsSize')}</span>
+                <b className="mono">{formatStorageBytes(status.diskUsage.campaignsBytes)}</b>
+              </div>
+            </div>
+            <div className="row wrap gap-md hint">
+              <span>{t('settings.storageCampaignCount', { count: number(status.campaignCount) })}</span>
+              <span>{t('settings.storageFtsRows', { count: number(status.ftsIndexedRows) })}</span>
+            </div>
+          </>
+        )}
+      </section>
+
+      <section className="card pad-lg col gap-md" aria-labelledby="settings-storage-maint-title">
+        <div className="col gap-xs">
+          <h2 id="settings-storage-maint-title" className="card-title" style={{ margin: 0 }}>{t('settings.storageMaintenanceTitle')}</h2>
+          <p className="faint" style={{ fontSize: 'var(--fs-sm)', margin: 0 }}>{t('settings.storageMaintenanceHint')}</p>
+        </div>
+        <div className="row wrap gap-sm">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!status?.sqliteEnabled || rebuilding}
+            onClick={() => void handleRebuild()}
+          >
+            <IconRefresh size={13} /> {rebuilding ? t('settings.storageRebuilding') : t('settings.storageRebuildIndex')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!status?.sqliteEnabled || compacting}
+            onClick={() => void handleCompact()}
+          >
+            {compacting ? t('settings.storageCompacting') : t('settings.storageCompactDb')}
+          </button>
+        </div>
+        {rebuildResult && (
+          <div className={`badge ${rebuildResult.ok ? 'ok' : 'err'}`} role="status">
+            {rebuildResult.message}
+          </div>
+        )}
+        {compactResult && (
+          <div className={`badge ${compactResult.ok ? 'ok' : 'err'}`} role="status">
+            {compactResult.message}
+          </div>
+        )}
+      </section>
+    </div>
   )
 }
 

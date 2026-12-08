@@ -64,16 +64,37 @@ describe('privileged IPC boundary', () => {
     expect(removeProposal).toHaveBeenCalledWith('campaign1', 'proposal1')
   })
 
-  it('exposes system storage status and validates simulation sidecar test payloads', async () => {
-    const getSystemStatus = vi.fn(() => ({ storageBackend: 'sqlite', sqliteEnabled: true, nodeVersion: '22.16.0' }))
-    const testSimulationSidecar = vi.fn(async () => ({ ok: true, pythonCommand: 'python3', message: 'COBRApy ready' }))
-    registerIpc({ getSystemStatus, testSimulationSidecar } as unknown as Engine, () => true)
-
-    await expect(state.handlers.get('getSystemStatus')!({})).resolves.toEqual({
+  it('exposes system storage status, maintenance channels, and validates simulation sidecar test payloads', async () => {
+    const getSystemStatus = vi.fn(async () => ({
       storageBackend: 'sqlite',
       sqliteEnabled: true,
-      nodeVersion: '22.16.0'
+      nodeVersion: '22.16.0',
+      credentialEncryptionAvailable: true,
+      dataDirectory: '/tmp/scs-data',
+      campaignCount: 2,
+      ftsIndexedRows: 12,
+      diskUsage: { sqliteBytes: 4096, campaignsBytes: 2048, totalBytes: 8192 }
+    }))
+    const rebuildSearchIndex = vi.fn(async () => ({
+      ok: true, campaignsIndexed: 2, knowledgeEntriesIndexed: 1, totalIndexedRows: 12, message: 'Rebuilt'
+    }))
+    const compactStorage = vi.fn(async () => ({
+      ok: true, beforeBytes: 4096, afterBytes: 4096, message: 'Compacted'
+    }))
+    const testSimulationSidecar = vi.fn(async () => ({ ok: true, pythonCommand: 'python3', message: 'COBRApy ready' }))
+    registerIpc(
+      { getSystemStatus, rebuildSearchIndex, compactStorage, testSimulationSidecar } as unknown as Engine,
+      () => true
+    )
+
+    await expect(state.handlers.get('getSystemStatus')!({})).resolves.toMatchObject({
+      storageBackend: 'sqlite',
+      sqliteEnabled: true,
+      nodeVersion: '22.16.0',
+      ftsIndexedRows: 12
     })
+    await expect(state.handlers.get('rebuildSearchIndex')!({})).resolves.toMatchObject({ ok: true, campaignsIndexed: 2 })
+    await expect(state.handlers.get('compactStorage')!({})).resolves.toMatchObject({ ok: true })
     await expect(state.handlers.get('testSimulationSidecar')!({}, { enabled: 'yes' }))
       .rejects.toThrow('Invalid testSimulationSidecar request')
     expect(testSimulationSidecar).not.toHaveBeenCalled()

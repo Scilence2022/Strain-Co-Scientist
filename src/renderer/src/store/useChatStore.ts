@@ -51,7 +51,6 @@ export interface ChatStreamStatus {
 export interface ChatStoreState {
   open: boolean
   width: number
-  panelMode: 'chat' | 'settings'
   viewContext: ViewContextPatch | null
   lockedContext: ChatViewContext | null
   messagesByScope: Record<string, ChatMessage[]>
@@ -64,8 +63,6 @@ export interface ChatStoreState {
   setOpen: (open: boolean) => void
   toggleOpen: () => void
   setWidth: (width: number) => void
-  setPanelMode: (mode: 'chat' | 'settings') => void
-  toggleSettingsMode: () => void
   setViewContext: (patch: ViewContextPatch | null) => void
   lockContext: (context: ChatViewContext) => void
   unlockContext: () => void
@@ -104,7 +101,6 @@ export function createChatStore(bridge: () => PreloadBridge) {
   return create<ChatStoreState>((set, get) => ({
     open: readStorage(CHAT_OPEN_KEY) === 'true',
     width: initialWidth,
-    panelMode: 'chat',
     viewContext: null,
     lockedContext: null,
     messagesByScope: {},
@@ -128,8 +124,6 @@ export function createChatStore(bridge: () => PreloadBridge) {
       writeStorage(CHAT_WIDTH_KEY, String(next))
       set({ width: next })
     },
-    setPanelMode: (panelMode) => set({ panelMode }),
-    toggleSettingsMode: () => set((state) => ({ panelMode: state.panelMode === 'settings' ? 'chat' : 'settings' })),
     setViewContext: (viewContext) => set({ viewContext }),
     lockContext: (lockedContext) => set({ lockedContext }),
     unlockContext: () => set({ lockedContext: null }),

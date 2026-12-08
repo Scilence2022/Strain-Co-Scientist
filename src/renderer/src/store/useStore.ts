@@ -30,7 +30,7 @@ export type ViewKey =
   | 'settings'
 
 export type ExperimentSection = 'queue' | 'record' | 'notebook' | 'lineage' | 'calibration'
-export type SettingsTabKey = 'engine' | 'assistant' | 'models' | 'providers' | 'appearance' | 'grounding'
+export type SettingsTabKey = 'engine' | 'assistant' | 'models' | 'providers' | 'appearance' | 'grounding' | 'storage'
 
 const knowledgeSourceViews = {
   literature: 'literature', design: 'designs', result: 'experiments', roadmap: 'overview', entry: 'knowledge'

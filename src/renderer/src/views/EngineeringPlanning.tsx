@@ -108,7 +108,6 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
   const askAiRecommend = (targetStage: PlanningStage) => {
     const chat = useChatStore.getState()
     chat.setOpen(true)
-    chat.setPanelMode('chat')
     chat.unlockContext()
 
     const llm = settings?.llm

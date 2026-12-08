@@ -64,6 +64,27 @@ describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', ()
     expect(hits.some((h) => h.kind === 'design' && h.campaignId === 'proj1')).toBe(true)
     expect(hits.some((h) => h.kind === 'knowledge' && h.campaignId === '__shared__')).toBe(true)
 
+    // Verify storage stats, FTS5 rebuild, and SQLite VACUUM compaction.
+    const stats = await store.getStorageStats()
+    expect(stats.campaignCount).toBe(2)
+    expect(stats.ftsIndexedRows).toBeGreaterThanOrEqual(3)
+    expect(stats.diskUsage.sqliteBytes).toBeGreaterThan(0)
+    expect(stats.diskUsage.totalBytes).toBeGreaterThanOrEqual(stats.diskUsage.sqliteBytes)
+
+    const rebuilt = await store.rebuildSearchIndex(
+      (cid) => entries.list(cid),
+      () => entries.listShared()
+    )
+    expect(rebuilt.ok).toBe(true)
+    expect(rebuilt.campaignsIndexed).toBe(2)
+    expect(rebuilt.knowledgeEntriesIndexed).toBe(1)
+    expect(rebuilt.totalIndexedRows).toBeGreaterThanOrEqual(3)
+    expect(store.searchGlobal('HMG-CoA').length).toBeGreaterThanOrEqual(2)
+
+    const compacted = await store.compactDatabase()
+    expect(compacted.ok).toBe(true)
+    expect(compacted.afterBytes).toBeGreaterThan(0)
+
     // Remove snapshot.json on disk and confirm SQLite reloads the full campaign seamlessly.
     await rm(join(root, 'campaigns', 'proj1', 'snapshot.json'))
     await store.close()

@@ -185,11 +185,14 @@ describe('renderer synchronization', () => {
     expect(store.getState().planningSuggestions.campaign1?.hosts?.status).toBe('complete')
   })
 
-  it('opens settings directly on the AI research assistant tab', () => {
+  it('opens settings directly on the AI research assistant and storage tabs', () => {
     const { store } = setup()
     store.getState().openSettings('assistant')
     expect(store.getState().view).toBe('settings')
     expect(store.getState().settingsTab).toBe('assistant')
+    store.getState().openSettings('storage')
+    expect(store.getState().view).toBe('settings')
+    expect(store.getState().settingsTab).toBe('storage')
   })
 })
 
