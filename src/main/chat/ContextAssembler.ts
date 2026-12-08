@@ -19,6 +19,7 @@ import {
 } from '@shared/engineering'
 import { literatureResearch, type LiteratureRecord } from '@shared/literature'
 import { currentBatch } from '@shared/resultNotebook'
+import { scopedMetaReviews } from '@shared/roadmap'
 import { getProvider } from '@shared/providers'
 import type { Store } from '../memory/Store'
 import type { LiteratureLibrary } from '../reference/LiteratureLibrary'
@@ -237,7 +238,7 @@ async function buildModuleSection(
         .filter((d) => inEngineeringScope(c, d) && (d.status === 'active' || d.status === 'flagged'))
         .sort(compareDesigns)
       const queue = currentBatch(snap)
-      const latestMeta = snap.metaReviews.filter((m) => m.engineeringScopeId === engineeringScopeId(c)).at(-1)
+      const latestMeta = scopedMetaReviews(snap.metaReviews, engineeringScopeId(c)).at(-1)
       const lines = ['## Module: Research Workbench']
       if (candidates.length) {
         lines.push('Top Candidates:')
@@ -396,7 +397,7 @@ async function buildModuleSection(
       if (!snap) return '## Module: Engineering Roadmap\nNo active campaign.'
       const meta = (ctx.selectedMetaReviewId
         ? snap.metaReviews.find((m) => m.id === ctx.selectedMetaReviewId)
-        : undefined) ?? snap.metaReviews.filter((m) => m.engineeringScopeId === engineeringScopeId(snap.campaign)).at(-1) ?? snap.metaReviews.at(-1)
+        : undefined) ?? scopedMetaReviews(snap.metaReviews, engineeringScopeId(snap.campaign)).at(-1) ?? snap.metaReviews.at(-1)
       if (!meta) return '## Module: Engineering Roadmap\nNo roadmap meta-review generated yet.'
       const lines = [
         `## Module: Engineering Roadmap (Cycle ${meta.cycle}, id: ${meta.id})`,

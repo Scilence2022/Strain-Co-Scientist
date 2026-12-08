@@ -135,6 +135,8 @@ export interface ModelListResult {
 export interface OverviewGenResult {
   ok: boolean
   message: string
+  /** Newly persisted meta-review when generation succeeded. */
+  metaReview?: MetaReview
 }
 
 /** Request to write text content to a user-chosen file (native save dialog). */

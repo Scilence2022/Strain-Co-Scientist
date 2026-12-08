@@ -33,7 +33,7 @@ async function setup(
   const knowledge = new KnowledgeRetrieval(store, entries, new LiteratureFullText(store), new LiteratureLibrary(store))
   const proposals = new KnowledgeProposals(store, entries)
   const ctx = new EngineContext(store, { complete, ping: async () => '' }, { available: false } as never, codexomics as never, structuredClone(DEFAULT_SETTINGS), vi.fn(), undefined, knowledge, proposals)
-  return { store, campaign: c, entries, proposals, supervisor: new Supervisor(ctx, c.id) }
+  return { store, campaign: c, entries, proposals, supervisor: new Supervisor(ctx, c.id, { finalMetaReviewRetryDelayMs: 0 }) }
 }
 const response = (text: string): LLMResponse => ({ text, model: 'test', usage: { inputTokens: 1, outputTokens: 1 } })
 afterEach(async () => {
@@ -427,5 +427,53 @@ describe('supervisor orchestration', () => {
     expect(snap.usage!.outputTokens).toBeGreaterThanOrEqual(400)
     expect(snap.usage!.cacheReadTokens).toBeGreaterThanOrEqual(100)
     expect(snap.events.some((e) => e.message.includes('Token budget reached'))).toBe(true)
+  })
+
+  it('retries transient failures during final meta-review so the terminal cycle overview is persisted', async () => {
+    let metaAttempts = 0
+    const complete = vi.fn(async (req: LLMRequest) => {
+      if (req.agent === 'generation') return response('[{"title":"Resilient design"}]')
+      if (req.agent === 'reflection') return response('{"verdict":"pass","scores":{"safety":9}}')
+      if (req.agent === 'meta-review') {
+        metaAttempts += 1
+        if (metaAttempts < 3) throw new TypeError('fetch failed')
+        return response('{"overview":{"summary":"Recovered final cycle summary","areas":[{"title":"Stage 1","justification":"Key gate"}]}}')
+      }
+      return response('{}')
+    })
+    const { supervisor, store, campaign: c } = await setup(complete)
+    c.computeBudget.maxCycles = 1
+    await expect(supervisor.run()).resolves.toBe('completed')
+
+    const snap = store.getSnapshot(c.id)!
+    expect(metaAttempts).toBe(3)
+    expect(snap.metaReviews).toHaveLength(1)
+    expect(snap.metaReviews[0].cycle).toBe(1)
+    expect(snap.metaReviews[0].overview.summary).toBe('Recovered final cycle summary')
+  })
+
+  it('produces one authoritative meta-review when maxCycles lands on a multiple of 4', async () => {
+    let metaCalls = 0
+    const complete = vi.fn(async (req: LLMRequest) => {
+      if (req.agent === 'generation') return response('[{"title":"Candidate design"}]')
+      if (req.agent === 'reflection') return response('{"verdict":"pass","scores":{"safety":9}}')
+      if (req.agent === 'ranking') return response('{"scoresA":{"effectiveness":8},"scoresB":{"effectiveness":7}}')
+      if (req.agent === 'evolution') return response('{"title":"Evolved design"}')
+      if (req.agent === 'meta-review') {
+        metaCalls += 1
+        return response('{"overview":{"summary":"Cycle 4 summary","areas":[{"title":"Baseline","justification":"Verify"}]}}')
+      }
+      return response('{}')
+    })
+    const { supervisor, store, campaign: c } = await setup(complete)
+    store.upsertDesign({ ...design('d1'), reviewCount: 2, elo: 1260 })
+    store.upsertDesign({ ...design('d2'), reviewCount: 2, elo: 1240 })
+    c.computeBudget.maxCycles = 4
+    c.computeBudget.targetDesigns = 20
+    await expect(supervisor.run()).resolves.toBe('completed')
+
+    const snap = store.getSnapshot(c.id)!
+    expect(metaCalls).toBe(1)
+    expect(snap.metaReviews.map((m) => m.cycle)).toEqual([4])
   })
 })

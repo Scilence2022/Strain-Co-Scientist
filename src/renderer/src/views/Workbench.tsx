@@ -7,6 +7,7 @@ import { LabReferenceEditor } from '../components/LabReferenceEditor'
 import { useStore } from '../store/useStore'
 import { compareDesigns } from '@shared/domain'
 import { effectiveHost, engineeringScope, engineeringScopeId, hostKey, inEngineeringScope } from '@shared/engineering'
+import { scopedMetaReviews } from '@shared/roadmap'
 import {
   designGapKeys,
   experimentBrief,
@@ -72,7 +73,7 @@ export function Workbench(): JSX.Element {
     (d) => d.evidence === 'measured-confirmed' || d.evidence === 'measured-partial'
   ).length
   const targetFeedback = recorded.filter((r) => r.targetId).length
-  const latest = snapshot.metaReviews.filter((meta) => meta.engineeringScopeId === engineeringScopeId(campaign)).at(-1)
+  const latest = scopedMetaReviews(snapshot.metaReviews, engineeringScopeId(campaign)).at(-1)
   const lab = campaign.labContext
   const initialStep = () => {
     switch (literature.status) {

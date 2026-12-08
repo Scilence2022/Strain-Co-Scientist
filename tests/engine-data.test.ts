@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { snapshot, design } from './fixtures'
 import { evidenceGradeFor, type StrainDesign } from '../src/shared/domain'
 import { availablePathways, engineeringScope, type PathwayReaction } from '../src/shared/engineering'
+import { latestScopeCycle, previousCycleMetaReview, scopedMetaReviews } from '../src/shared/roadmap'
 import { experimentBrief, resultsCsv } from '../src/shared/workbench'
 import type { EngineEvent, RecordResultInput } from '../src/shared/ipc'
 import { literatureResearch, shouldReviewLiterature } from '../src/shared/literature'
@@ -214,4 +215,78 @@ describe('campaign data consistency', () => {
     ])
   })
 
+  it('regenerates overview for the latest scoped research cycle, retries empty parse once, and persists immediately', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'strain-overview-cycle-'))
+    const snap = snapshot('camp-cycle')
+    snap.campaign.status = 'completed'
+    snap.campaign.engineering = {
+      hosts: [{ id: 'h1', host: { preset: 'ecoli' }, rationale: 'Default', limitations: '', source: 'scientist' }],
+      pathways: [{ id: 'p-main', hostKey: '["ecoli","",""]', title: 'Main route', summary: '', evidence: 'unknown', limitations: '', source: 'scientist' }],
+      selectedHostId: 'h1',
+      selectedPathwayId: 'p-main'
+    }
+    const scope = engineeringScope(snap.campaign)!
+    snap.designs = [{ ...design('d1', 'camp-cycle'), engineeringScope: scope }]
+    snap.statistics = [
+      { campaignId: 'camp-cycle', engineeringScopeId: 'p-main', cycle: 28, at: 100, designsTotal: 1, designsByStatus: { draft: 0, reviewing: 0, active: 1, rejected: 0, flagged: 0 }, reviewsTotal: 0, matchesTotal: 0, topEloAvg10: 1200, bestElo: 1200, queueDepth: 0, agentWeights: {}, generationWinRate: 0, evolutionWinRate: 0, terminalProgress: 0.93 },
+      { campaignId: 'camp-cycle', engineeringScopeId: 'p-main', cycle: 30, at: 200, designsTotal: 1, designsByStatus: { draft: 0, reviewing: 0, active: 1, rejected: 0, flagged: 0 }, reviewsTotal: 0, matchesTotal: 0, topEloAvg10: 1250, bestElo: 1250, queueDepth: 0, agentWeights: {}, generationWinRate: 0, evolutionWinRate: 0, terminalProgress: 1 },
+      // An older-cycle stat from a different scope appended later must not pull p-main back.
+      { campaignId: 'camp-cycle', engineeringScopeId: 'p-other', cycle: 12, at: 300, designsTotal: 0, designsByStatus: { draft: 0, reviewing: 0, active: 0, rejected: 0, flagged: 0 }, reviewsTotal: 0, matchesTotal: 0, topEloAvg10: 1200, bestElo: 1200, queueDepth: 0, agentWeights: {}, generationWinRate: 0, evolutionWinRate: 0, terminalProgress: 0.4 }
+    ]
+    snap.metaReviews = [
+      {
+        id: 'm28',
+        campaignId: 'camp-cycle',
+        engineeringScopeId: 'p-main',
+        cycle: 28,
+        createdAt: 100,
+        critiquePatterns: ['Baseline gap'],
+        agentFeedback: {},
+        overview: { summary: 'Cycle 28 summary', areas: [{ title: 'Phase 0', justification: 'Baseline', exampleExperiments: [], relatedDesignIds: [] }] },
+        suggestedExperts: []
+      }
+    ]
+    await mkdir(join(root, 'campaigns/camp-cycle'), { recursive: true })
+    await writeFile(join(root, 'campaigns/camp-cycle/snapshot.json'), JSON.stringify(snap))
+    const events: EngineEvent[] = []
+    const engine = new Engine((e) => events.push(structuredClone(e)), root)
+    active.push({ engine, root })
+
+    const settings = engine.getSettings()
+    settings.llm.providers.local = {
+      enabled: true,
+      apiKey: '',
+      baseUrl: 'http://localhost:11434/v1'
+    }
+    settings.llm.tiers.highTier = { provider: 'local', model: 'test-model' }
+    settings.llm.tiers.fastTier = { provider: 'local', model: 'test-model' }
+    await engine.saveSettings(settings)
+
+    // First attempt returns unparseable empty overview; second succeeds.
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: 'not json' }, finish_reason: 'length' }] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{
+          message: { content: JSON.stringify({ overview: { summary: 'Cycle 30 synthesis', areas: [{ title: 'Phase 1', justification: 'Final roadmap' }] }, critiquePatterns: ['New pattern'] }) },
+          finish_reason: 'stop'
+        }]
+      })))
+    vi.stubGlobal('fetch', fetch)
+
+    const result = await engine.regenerateOverview('camp-cycle')
+    expect(result.ok).toBe(true)
+    expect(result.metaReview?.cycle).toBe(30)
+    expect(result.metaReview?.overview.summary).toBe('Cycle 30 synthesis')
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(events.some((e) => e.kind === 'meta-review' && e.metaReview.cycle === 30)).toBe(true)
+
+    // Reload from disk without waiting on debounce timers — flush() must have persisted cycle 30.
+    const reloaded = new Engine(() => {}, root)
+    active.push({ engine: reloaded, root })
+    const reloadedSnap = reloaded.getSnapshot('camp-cycle')!
+    const ordered = scopedMetaReviews(reloadedSnap.metaReviews, 'p-main')
+    expect(latestScopeCycle(reloadedSnap, 'p-main')).toBe(30)
+    expect(ordered.map((m) => m.cycle)).toEqual([28, 30])
+    expect(previousCycleMetaReview(ordered, ordered[1])?.cycle).toBe(28)
+  })
 })

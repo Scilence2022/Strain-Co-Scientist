@@ -1,4 +1,5 @@
 import type {
+  CampaignSnapshot,
   ExperimentalResult,
   MetaReview,
   ResearchOverviewArea,
@@ -113,4 +114,62 @@ export function compareRoadmaps(current: MetaReview, previous: MetaReview): Road
     newCritiques: curCritiques.filter((c) => !prevCritiqueSet.has(c.norm)).map((c) => c.raw),
     resolvedCritiques: prevCritiques.filter((c) => !curCritiqueSet.has(c.norm)).map((c) => c.raw)
   }
+}
+
+/** True when a meta-review contains usable summary prose or roadmap stages. */
+export function hasUsableOverview(meta: Pick<MetaReview, 'overview'>): boolean {
+  return Boolean(meta.overview.summary.trim() || meta.overview.areas.length > 0)
+}
+
+/**
+ * Filter meta-reviews to usable snapshots in the active engineering scope,
+ * ordered chronologically by cycle then creation time.
+ */
+export function scopedMetaReviews(
+  metaReviews: readonly MetaReview[],
+  scopeId: string | undefined
+): MetaReview[] {
+  return metaReviews
+    .filter((m) => m.engineeringScopeId === scopeId && hasUsableOverview(m))
+    .sort((a, b) => (a.cycle - b.cycle) || (a.createdAt - b.createdAt))
+}
+
+/**
+ * Find the most recent meta-review from an earlier cycle so regenerating the
+ * current cycle still diffs against the prior cycle rather than itself.
+ */
+export function previousCycleMetaReview(
+  orderedMetas: readonly MetaReview[],
+  current: MetaReview
+): MetaReview | undefined {
+  for (let i = orderedMetas.length - 1; i >= 0; i--) {
+    if (orderedMetas[i].cycle < current.cycle) return orderedMetas[i]
+  }
+  return undefined
+}
+
+/**
+ * Authoritative latest research cycle reached for an engineering scope.
+ * Aligns Research Monitor, Research Overview stale-cycle detection, and
+ * manual overview regeneration.
+ */
+export function latestScopeCycle(
+  snapshot: Pick<CampaignSnapshot, 'statistics' | 'metaReviews' | 'tasks'>,
+  scopeId: string | undefined
+): number {
+  const scopedStats = snapshot.statistics.filter((s) => s.engineeringScopeId === scopeId)
+  const statSource = scopedStats.length ? scopedStats : snapshot.statistics
+  let best = 0
+  for (const s of statSource) {
+    if (s.cycle > best) best = s.cycle
+  }
+  for (const m of scopedMetaReviews(snapshot.metaReviews, scopeId)) {
+    if (m.cycle > best) best = m.cycle
+  }
+  if (best === 0) {
+    for (const task of snapshot.tasks ?? []) {
+      if (task.cycle > best) best = task.cycle
+    }
+  }
+  return best
 }
