@@ -98,6 +98,13 @@ export const assistantSettingsSchema = z.object({
   customInstructions: z.string().max(4_000)
 })
 
+export const simulationSettingsSchema = z.object({
+  enabled: z.boolean(),
+  pythonCommand: z.string().trim().max(300).optional(),
+  sidecarScriptPath: z.string().trim().max(500).optional(),
+  modelPaths: z.record(z.string().max(40), z.string().max(1000)).optional()
+})
+
 export const settingsSchema = z.object({
   llm: z.object({
     provider,
@@ -124,12 +131,7 @@ export const settingsSchema = z.object({
     { path: ['stepConcurrency'], message: 'Step concurrency cannot exceed the global worker concurrency limit' }
   ),
   safety: z.object({ enforceBiosafety: z.boolean() }),
-  simulation: z.object({
-    enabled: z.boolean(),
-    pythonCommand: z.string().trim().max(300).optional(),
-    sidecarScriptPath: z.string().trim().max(500).optional(),
-    modelPaths: z.record(z.string().max(40), z.string().max(1000)).optional()
-  }).optional(),
+  simulation: simulationSettingsSchema.optional(),
   ui: z.object({ theme: z.enum(['dark', 'light']), locale: z.enum(['en', 'zh-CN']).optional() })
 })
 
@@ -270,6 +272,9 @@ const result = z.object({
 /** Validate every renderer request at the privileged-process boundary. */
 export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   getSettings: z.tuple([]), saveSettings: z.tuple([settingsSchema]),
+  getSystemStatus: z.tuple([]),
+  testSimulationSidecar: z.union([z.tuple([]), z.tuple([simulationSettingsSchema.optional()])]),
+  pickSimulationModelFile: z.tuple([]),
   testMcp: z.union([z.tuple([mcpServer]), z.tuple([mcpServer, server])]),
   testRegistryMcp: z.tuple([mcpRegistryServerSchema]),
   pingLlm: z.union([z.tuple([]), z.tuple([providerModelProbe])]),

@@ -8,6 +8,9 @@ import { ENGINE_EVENT_CHANNEL, type EngineEvent, type PreloadBridge } from '@sha
 const api: PreloadBridge = {
   getSettings: () => ipcRenderer.invoke('getSettings'),
   saveSettings: (settings) => ipcRenderer.invoke('saveSettings', settings),
+  getSystemStatus: () => ipcRenderer.invoke('getSystemStatus'),
+  testSimulationSidecar: (...args) => ipcRenderer.invoke('testSimulationSidecar', ...args),
+  pickSimulationModelFile: () => ipcRenderer.invoke('pickSimulationModelFile'),
   testMcp: (...args) => ipcRenderer.invoke('testMcp', ...args),
   testRegistryMcp: (server) => ipcRenderer.invoke('testRegistryMcp', server),
   pingLlm: (...args) => ipcRenderer.invoke('pingLlm', ...args),

@@ -134,6 +134,16 @@ export interface HomologyArmsSpec {
   downstreamArm?: string
   upstreamBp: number
   downstreamBp: number
+  /** 1-based start coordinate of the upstream homology arm within the provided locus sequence. */
+  upstreamStart?: number
+  /** 1-based end coordinate of the upstream homology arm within the provided locus sequence. */
+  upstreamEnd?: number
+  /** 1-based start coordinate of the downstream homology arm within the provided locus sequence. */
+  downstreamStart?: number
+  /** 1-based end coordinate of the downstream homology arm within the provided locus sequence. */
+  downstreamEnd?: number
+  /** External genomic flank (bp) reserved outside each arm for colony-PCR verification primers. */
+  verifyOuterFlankBp?: number
   warning?: string
 }
 
@@ -351,9 +361,20 @@ function makePrimer(
   }
 }
 
+const MIN_VERIFY_OUTER_FLANK_BP = 40
+const IDEAL_VERIFY_OUTER_FLANK_BP = 100
+const MIN_TARGET_CORE_BP = 30
+const MIN_HOMOLOGY_ARM_BP = 24
+
 /**
- * Design flanking verification primers (~18-26 nt, Tm ~ 60°C) strictly from real sequence.
- * Never fabricates bases when the locus sequence is too short (< 80 bp).
+ * Design homology arms and external colony-PCR verification primers (~18-26 nt, Tm ~ 60°C)
+ * strictly from real genomic sequence.
+ *
+ * Verification primers (`ver_F`, `ver_R`) are placed strictly OUTSIDE the donor homology
+ * arms so colony PCR cannot amplify unintegrated donor DNA / plasmids. When the provided
+ * sequence is too short to include external flanking regions outside the arms, verification
+ * primers are intentionally omitted with an explicit biological warning rather than placed
+ * inside the homology arms.
  */
 export function designVerificationPrimers(
   targetName: string,
@@ -362,6 +383,7 @@ export function designVerificationPrimers(
 ): { primers: DesignedPrimer[]; arms: HomologyArmsSpec } {
   const seq = sequence.toUpperCase().replace(/[^ACGTN]/g, '')
   const slug = targetName.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'locus'
+  const recommendedFullBp = 2 * armLength + 2 * MIN_VERIFY_OUTER_FLANK_BP + MIN_TARGET_CORE_BP
 
   if (seq.length < 80) {
     return {
@@ -370,29 +392,58 @@ export function designVerificationPrimers(
         requiredBp: armLength,
         upstreamBp: 0,
         downstreamBp: 0,
-        warning: `Provided sequence (${seq.length} bp) is shorter than 80 bp; provide full flanking locus sequence.`
+        warning: `Provided sequence (${seq.length} bp) is shorter than 80 bp; provide at least ${recommendedFullBp} bp of flanking genomic sequence.`
       }
     }
   }
 
-  const maxFlank = Math.min(armLength, Math.floor((seq.length - 30) / 2))
-  const upstreamArm = seq.slice(0, maxFlank)
-  const downstreamArm = seq.slice(seq.length - maxFlank)
-  const warning =
-    maxFlank < armLength
-      ? `Sequence contains ${maxFlank} bp flanking arms (host rule prefers ${armLength} bp); paste longer flanking locus sequence for full arms.`
-      : undefined
+  const minWithExternalVerify = 2 * MIN_HOMOLOGY_ARM_BP + 2 * MIN_VERIFY_OUTER_FLANK_BP + MIN_TARGET_CORE_BP
+  const warnings: string[] = []
+  let outerFlank = 0
+  let armBp = 0
 
-  const fwdVerify = tunePrimerLength(seq.slice(0, Math.min(28, seq.length)), true)
-  const revRaw = tunePrimerLength(seq.slice(Math.max(0, seq.length - 28)), false)
-  const revVerify = reverseComplement(revRaw)
+  if (seq.length >= recommendedFullBp) {
+    outerFlank = Math.min(
+      IDEAL_VERIFY_OUTER_FLANK_BP,
+      Math.floor((seq.length - 2 * armLength - MIN_TARGET_CORE_BP) / 2)
+    )
+    armBp = armLength
+  } else if (seq.length >= minWithExternalVerify) {
+    outerFlank = MIN_VERIFY_OUTER_FLANK_BP
+    armBp = Math.min(armLength, Math.floor((seq.length - 2 * outerFlank - MIN_TARGET_CORE_BP) / 2))
+    if (armBp < armLength) {
+      warnings.push(
+        `Sequence accommodates ${armBp} bp homology arms plus ${outerFlank} bp external verification flanks (host rule prefers ${armLength} bp arms); provide >= ${recommendedFullBp} bp for full arms.`
+      )
+    }
+  } else {
+    outerFlank = 0
+    armBp = Math.min(armLength, Math.floor((seq.length - MIN_TARGET_CORE_BP) / 2))
+    warnings.push(
+      `Sequence (${seq.length} bp) lacks external genomic flanking DNA outside the homology arms; colony-PCR verification primers were omitted to avoid amplifying unintegrated donor DNA (provide >= ${recommendedFullBp} bp).`
+    )
+  }
 
-  const primers: DesignedPrimer[] = [
-    makePrimer(`${slug}_ver_F`, 'forward-verify', fwdVerify),
-    makePrimer(`${slug}_ver_R`, 'reverse-verify', revVerify)
-  ]
+  const upStart0 = outerFlank
+  const upEnd0 = upStart0 + armBp
+  const dnEnd0 = seq.length - outerFlank
+  const dnStart0 = dnEnd0 - armBp
+  const upstreamArm = seq.slice(upStart0, upEnd0)
+  const downstreamArm = seq.slice(dnStart0, dnEnd0)
 
-  if (upstreamArm.length >= 24 && downstreamArm.length >= 24) {
+  const primers: DesignedPrimer[] = []
+  if (outerFlank >= MIN_VERIFY_OUTER_FLANK_BP) {
+    const fwdRegion = seq.slice(0, Math.min(26, outerFlank))
+    const revRegion = seq.slice(seq.length - Math.min(26, outerFlank))
+    const fwdVerify = tunePrimerLength(fwdRegion, true)
+    const revVerify = reverseComplement(tunePrimerLength(revRegion, false))
+    primers.push(
+      makePrimer(`${slug}_ver_F`, 'forward-verify', fwdVerify),
+      makePrimer(`${slug}_ver_R`, 'reverse-verify', revVerify)
+    )
+  }
+
+  if (upstreamArm.length >= MIN_HOMOLOGY_ARM_BP && downstreamArm.length >= MIN_HOMOLOGY_ARM_BP) {
     primers.push(
       makePrimer(`${slug}_armUp_F`, 'arm-up-fwd', tunePrimerLength(upstreamArm, true)),
       makePrimer(
@@ -417,7 +468,12 @@ export function designVerificationPrimers(
       downstreamArm,
       upstreamBp: upstreamArm.length,
       downstreamBp: downstreamArm.length,
-      warning
+      upstreamStart: upStart0 + 1,
+      upstreamEnd: upEnd0,
+      downstreamStart: dnStart0 + 1,
+      downstreamEnd: dnEnd0,
+      verifyOuterFlankBp: outerFlank,
+      warning: warnings.length ? warnings.join(' ') : undefined
     }
   }
 }
@@ -554,19 +610,39 @@ export function exportBuildPackGenBank(plan: HostBuildPlan): string {
 
     const seqLen = t.sequence.length
     const featureLines: string[] = []
-    if (t.homologyArms.upstreamBp > 0) {
+    const verF = t.primers.find((p) => p.role === 'forward-verify')
+    const verR = t.primers.find((p) => p.role === 'reverse-verify')
+    if (verF) {
       featureLines.push(
-        `     misc_feature    1..${t.homologyArms.upstreamBp}`,
+        `     primer_bind     1..${verF.lengthBp}`,
+        `                     /label="${verF.name}"`,
+        `                     /note="External colony-PCR forward verification primer (outside upstream arm)"`
+      )
+    }
+    if (t.homologyArms.upstreamBp > 0) {
+      const upStart = t.homologyArms.upstreamStart ?? 1
+      const upEnd = t.homologyArms.upstreamEnd ?? t.homologyArms.upstreamBp
+      featureLines.push(
+        `     misc_feature    ${upStart}..${upEnd}`,
         `                     /label="${t.target}_up_arm"`,
         `                     /note="Upstream homology arm (${t.homologyArms.upstreamBp} bp)"`
       )
     }
     if (t.homologyArms.downstreamBp > 0) {
-      const start = Math.max(1, seqLen - t.homologyArms.downstreamBp + 1)
+      const dnStart = t.homologyArms.downstreamStart ?? Math.max(1, seqLen - t.homologyArms.downstreamBp + 1)
+      const dnEnd = t.homologyArms.downstreamEnd ?? seqLen
       featureLines.push(
-        `     misc_feature    ${start}..${seqLen}`,
+        `     misc_feature    ${dnStart}..${dnEnd}`,
         `                     /label="${t.target}_dn_arm"`,
         `                     /note="Downstream homology arm (${t.homologyArms.downstreamBp} bp)"`
+      )
+    }
+    if (verR) {
+      const revStart = Math.max(1, seqLen - verR.lengthBp + 1)
+      featureLines.push(
+        `     primer_bind     complement(${revStart}..${seqLen})`,
+        `                     /label="${verR.name}"`,
+        `                     /note="External colony-PCR reverse verification primer (outside downstream arm)"`
       )
     }
     t.guides.slice(0, 2).forEach((g, idx) => {

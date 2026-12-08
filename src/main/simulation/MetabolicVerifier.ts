@@ -359,7 +359,31 @@ export async function verifyDesignWithFallback(
     },
     signal
   )
-  if (sidecarResult) return sidecarResult
+  if (sidecarResult) {
+    const core = verifyDesignStoichiometry(campaign, design)
+    const theoreticalYield = sidecarResult.theoreticalYield ?? core.theoreticalYield
+    const cofactorBalance = sidecarResult.cofactorBalance ?? core.cofactorBalance
+    const mdfKjMol = sidecarResult.mdfKjMol ?? core.mdfKjMol
+    const bottleneckReactions = sidecarResult.bottleneckReactions ?? core.bottleneckReactions
+    let verdict = sidecarResult.verdict
+    if (theoreticalYield?.exceedsThermodynamicLimit) {
+      verdict = 'infeasible'
+    } else if (
+      verdict === 'feasible' &&
+      ((typeof mdfKjMol === 'number' && mdfKjMol < 0) ||
+        (cofactorBalance && (cofactorBalance.nadphNet < -1 || cofactorBalance.atpNet < -1)))
+    ) {
+      verdict = 'caution'
+    }
+    return {
+      ...sidecarResult,
+      verdict,
+      ...(theoreticalYield ? { theoreticalYield } : {}),
+      ...(cofactorBalance ? { cofactorBalance } : {}),
+      ...(typeof mdfKjMol === 'number' ? { mdfKjMol } : {}),
+      ...(bottleneckReactions?.length ? { bottleneckReactions } : {})
+    }
+  }
   return verifyDesignStoichiometry(campaign, design)
 }
 

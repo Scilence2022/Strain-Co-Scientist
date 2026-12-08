@@ -176,11 +176,29 @@ export interface ProjectArchiveImportResult {
   message?: string
 }
 
+export interface SystemStatus {
+  storageBackend: 'sqlite' | 'json-fallback'
+  sqliteEnabled: boolean
+  nodeVersion: string
+}
+
+export interface SimulationSidecarTestResult {
+  ok: boolean
+  message: string
+  pythonCommand: string
+  scriptPath?: string
+  cobraVersion?: string
+  checkedModels?: Record<string, { path: string; ok: boolean; detail: string }>
+}
+
 /** Invoke channels: renderer → main, request/response. */
 export interface IpcApi {
   // Settings
   getSettings(): Promise<AppSettings>
   saveSettings(settings: AppSettings): Promise<AppSettings>
+  getSystemStatus(): Promise<SystemStatus>
+  testSimulationSidecar(draft?: AppSettings['simulation']): Promise<SimulationSidecarTestResult>
+  pickSimulationModelFile(): Promise<string | null>
   testMcp(server: 'deepResearch' | 'codexomics', draft?: McpServerConfig): Promise<McpTestResult>
   testRegistryMcp(server: McpRegistryServerConfig): Promise<Omit<McpTestResult, 'server'> & { serverId: string }>
   pingLlm(draft?: ProviderModelProbe): Promise<LlmPingResult>

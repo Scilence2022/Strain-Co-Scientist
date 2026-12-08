@@ -6,6 +6,9 @@ directories:
 files:
   - out/**/*
   - package.json
+extraResources:
+  - from: scripts/metabolic_sidecar.py
+    to: scripts/metabolic_sidecar.py
 mac:
   category: public.app-category.education
   target:

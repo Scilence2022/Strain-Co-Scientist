@@ -63,4 +63,22 @@ describe('privileged IPC boundary', () => {
     await state.handlers.get('removeKnowledgeProposal')!({}, 'campaign1', 'proposal1')
     expect(removeProposal).toHaveBeenCalledWith('campaign1', 'proposal1')
   })
+
+  it('exposes system storage status and validates simulation sidecar test payloads', async () => {
+    const getSystemStatus = vi.fn(() => ({ storageBackend: 'sqlite', sqliteEnabled: true, nodeVersion: '22.16.0' }))
+    const testSimulationSidecar = vi.fn(async () => ({ ok: true, pythonCommand: 'python3', message: 'COBRApy ready' }))
+    registerIpc({ getSystemStatus, testSimulationSidecar } as unknown as Engine, () => true)
+
+    await expect(state.handlers.get('getSystemStatus')!({})).resolves.toEqual({
+      storageBackend: 'sqlite',
+      sqliteEnabled: true,
+      nodeVersion: '22.16.0'
+    })
+    await expect(state.handlers.get('testSimulationSidecar')!({}, { enabled: 'yes' }))
+      .rejects.toThrow('Invalid testSimulationSidecar request')
+    expect(testSimulationSidecar).not.toHaveBeenCalled()
+
+    await state.handlers.get('testSimulationSidecar')!({}, { enabled: true, pythonCommand: 'python3' })
+    expect(testSimulationSidecar).toHaveBeenCalledWith({ enabled: true, pythonCommand: 'python3' })
+  })
 })
