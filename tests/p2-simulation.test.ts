@@ -1,9 +1,16 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { solveLP } from '../src/main/simulation/LpSolver'
-import { resolveSidecarScriptPath, testGemSidecar } from '../src/main/simulation/GemSidecar'
+import {
+  clearSidecarPythonCache,
+  discoverCandidatePythonCommands,
+  getManagedSidecarVenvDir,
+  getVenvPythonPath,
+  resolveSidecarScriptPath,
+  testGemSidecar
+} from '../src/main/simulation/GemSidecar'
 import { verifyDesignStoichiometry, verifyDesignWithFallback } from '../src/main/simulation/MetabolicVerifier'
 import { lookupMetabolicReference, searchMetabolicDatabase } from '../src/main/reference/metabolicReference'
 import { ReflectionAgent } from '../src/main/engine/agents/ReflectionAgent'
@@ -268,6 +275,131 @@ if (req.mode === 'probe') {
       // Deterministic core-ts yield ceiling is merged in rather than dropped.
       expect(sim.theoreticalYield?.maxYieldGPerG).toBeCloseTo(0.759, 2)
     } finally {
+      await rm(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('auto-discovers managed/conda Python environments and reports actionable missing-COBRApy diagnostics', async () => {
+    clearSidecarPythonCache()
+    const tmp = await mkdtemp(join(tmpdir(), 'strain-sidecar-discovery-'))
+    try {
+      const dataDir = join(tmp, 'data')
+      const homeDir = join(tmp, 'home')
+      const cwdDir = join(tmp, 'workspace')
+      const managedPy = getVenvPythonPath(getManagedSidecarVenvDir(dataDir))
+      const projectPy = getVenvPythonPath(join(cwdDir, '.venv'))
+      const condaCobraPy = process.platform === 'win32'
+        ? join(homeDir, 'miniconda3', 'envs', 'cobrapy-env', 'python.exe')
+        : join(homeDir, 'miniconda3', 'envs', 'cobrapy-env', 'bin', 'python')
+      const condaOtherPy = process.platform === 'win32'
+        ? join(homeDir, 'miniconda3', 'envs', 'alpha-env', 'python.exe')
+        : join(homeDir, 'miniconda3', 'envs', 'alpha-env', 'bin', 'python')
+
+      for (const pyPath of [managedPy, projectPy, condaCobraPy, condaOtherPy]) {
+        await mkdir(join(pyPath, '..'), { recursive: true })
+        await writeFile(pyPath, '#!/bin/sh\n', 'utf8')
+      }
+
+      // Explicit custom command is never overridden by auto-discovery
+      expect(
+        discoverCandidatePythonCommands('/custom/bin/python3', { dataDirectory: dataDir, cwd: cwdDir, homeDir })
+      ).toEqual(['/custom/bin/python3'])
+
+      // Generic `python3` prioritizes managed venv > project .venv > generic > cobra-named conda env > other conda env
+      const candidates = discoverCandidatePythonCommands('python3', {
+        dataDirectory: dataDir,
+        cwd: cwdDir,
+        homeDir,
+        env: {}
+      })
+      expect(candidates[0]).toBe(managedPy)
+      expect(candidates[1]).toBe(projectPy)
+      expect(candidates.indexOf(condaCobraPy)).toBeGreaterThan(-1)
+      expect(candidates.indexOf(condaOtherPy)).toBeGreaterThan(candidates.indexOf(condaCobraPy))
+
+      // Missing-COBRApy probe returns actionable metadata (pythonExecutable, pythonVersion, suggestedCommand)
+      const missingScript = join(tmp, 'missing_cobra.mjs')
+      await writeFile(
+        missingScript,
+        `import { readFileSync } from 'node:fs'
+readFileSync(0, 'utf8')
+console.log(JSON.stringify({
+  ok: false,
+  error: "COBRApy import failed: No module named 'cobra'",
+  errorCode: 'MISSING_COBRA',
+  pythonExecutable: '/opt/anaconda3/bin/python3',
+  pythonVersion: '3.12.2'
+}))`,
+        'utf8'
+      )
+      const missingRes = await testGemSidecar(
+        { enabled: true, pythonCommand: process.execPath, sidecarScriptPath: missingScript },
+        { dataDirectory: dataDir, cwd: cwdDir, homeDir, env: {} }
+      )
+      expect(missingRes.ok).toBe(false)
+      expect(missingRes.missingCobra).toBe(true)
+      expect(missingRes.pythonExecutable).toBe('/opt/anaconda3/bin/python3')
+      expect(missingRes.pythonVersion).toBe('3.12.2')
+      expect(missingRes.suggestedCommand).toBe('/opt/anaconda3/bin/python3 -m pip install cobra')
+
+      // Auto-discovery picks up executable managed venv Python when configured command is blank/generic
+      if (process.platform !== 'win32') {
+        const mockManagedScript = join(tmp, 'sidecar_ok.mjs')
+        await writeFile(
+          mockManagedScript,
+          `import { readFileSync } from 'node:fs'
+const req = JSON.parse(readFileSync(0, 'utf8'))
+if (req.mode === 'probe') {
+  console.log(JSON.stringify({
+    ok: true,
+    cobraVersion: '0.29.1',
+    pythonExecutable: '${managedPy.replace(/\\/g, '\\\\')}',
+    pythonVersion: '3.12.2',
+    checkedModels: {}
+  }))
+} else {
+  console.log(JSON.stringify({
+    backend: 'cobrapy-gem',
+    modelId: 'iML1515',
+    verdict: 'feasible',
+    growthRatio: 0.91,
+    essentialityAlerts: [],
+    notes: ['Managed venv FBA']
+  }))
+}`,
+          'utf8'
+        )
+        await writeFile(managedPy, `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, 'utf8')
+        await chmod(managedPy, 0o755)
+
+        const autoRes = await testGemSidecar(
+          { enabled: false, sidecarScriptPath: mockManagedScript },
+          { dataDirectory: dataDir, cwd: cwdDir, homeDir, env: {} }
+        )
+        expect(autoRes.ok).toBe(true)
+        expect(autoRes.autoDetected).toBe(true)
+        expect(autoRes.pythonCommand).toBe(managedPy)
+        expect(autoRes.cobraVersion).toBe('0.29.1')
+        expect(autoRes.pythonVersion).toBe('3.12.2')
+
+        // Runtime simulation also picks up the managed venv transparently when pythonCommand is omitted
+        const modelFile = join(tmp, 'iML1515.xml')
+        await writeFile(modelFile, '<sbml/>', 'utf8')
+        const c = campaign()
+        c.host = { preset: 'ecoli' }
+        const d = design('managed-sim')
+        const sim = await verifyDesignWithFallback(
+          c,
+          d,
+          { enabled: true, sidecarScriptPath: mockManagedScript, modelPaths: { ecoli: modelFile } },
+          undefined,
+          { dataDirectory: dataDir, cwd: cwdDir, homeDir, env: {} }
+        )
+        expect(sim.backend).toBe('cobrapy-gem')
+        expect(sim.modelId).toBe('iML1515')
+      }
+    } finally {
+      clearSidecarPythonCache()
       await rm(tmp, { recursive: true, force: true })
     }
   })

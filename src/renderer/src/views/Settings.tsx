@@ -96,7 +96,7 @@ export function Settings(): JSX.Element {
   const [providerId, setProviderId] = useState<LLMProvider>(settings?.llm.tiers.fastTier.provider ?? 'anthropic')
   const [tests, setTests] = useState<Record<string, McpTestResult | 'loading'>>({})
   const [registryTests, setRegistryTests] = useState<Record<string, Omit<McpTestResult, 'server'> | 'loading'>>({})
-  const [simTest, setSimTest] = useState<SimulationSidecarTestResult | 'loading' | null>(null)
+  const [simTest, setSimTest] = useState<SimulationSidecarTestResult | 'loading' | 'installing' | null>(null)
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null)
   const [statusLoading, setStatusLoading] = useState(false)
   const [llmTest, setLlmTest] = useState<{ probe: ProviderModelProbe; result: LlmPingResult | 'loading' }>()
@@ -279,6 +279,27 @@ export function Settings(): JSX.Element {
     }
   }
 
+  const installSimulation = async () => {
+    setSimTest('installing')
+    try {
+      const res = await window.api.installSimulationSidecar(draft.simulation ?? { enabled: true })
+      setSimTest(res)
+      if (res.cobraVersion && res.pythonCommand) {
+        patch((d) => {
+          d.simulation ??= { enabled: false }
+          d.simulation.pythonCommand = res.pythonCommand
+        })
+      }
+    } catch (err) {
+      setSimTest({
+        ok: false,
+        pythonCommand: draft.simulation?.pythonCommand?.trim() || 'python3',
+        missingCobra: true,
+        message: err instanceof Error ? err.message : String(err)
+      })
+    }
+  }
+
   const testLlm = async () => {
     if (testResult === 'loading') return
     setLlmTest({ probe: fastProbe, result: 'loading' })
@@ -421,6 +442,7 @@ export function Settings(): JSX.Element {
                   patch={patch}
                   testResult={simTest}
                   onTest={testSimulation}
+                  onInstall={installSimulation}
                 />
               </div>
             )}
@@ -840,16 +862,19 @@ function SimulationSettingsSection({
   draft,
   patch,
   testResult,
-  onTest
+  onTest,
+  onInstall
 }: {
   draft: AppSettings
   patch: (fn: (d: AppSettings) => void) => void
-  testResult: SimulationSidecarTestResult | 'loading' | null
+  testResult: SimulationSidecarTestResult | 'loading' | 'installing' | null
   onTest: () => void
+  onInstall: () => void
 }): JSX.Element {
   const { t } = useI18n()
   const sim = draft.simulation ?? { enabled: false }
   const modelPaths = sim.modelPaths ?? {}
+  const busy = testResult === 'loading' || testResult === 'installing'
 
   const mutateSim = (fn: (s: NonNullable<AppSettings['simulation']>) => void) => {
     patch((d) => {
@@ -867,6 +892,14 @@ function SimulationSettingsSection({
     })
   }
 
+  const browsePython = async () => {
+    const picked = await window.api.pickSimulationPythonFile().catch(() => null)
+    if (!picked) return
+    mutateSim((s) => {
+      s.pythonCommand = picked
+    })
+  }
+
   return (
     <section className="card pad-lg col gap-md" aria-labelledby="settings-simulation-title">
       <div className="row wrap gap-sm" style={{ alignItems: 'flex-start' }}>
@@ -877,7 +910,7 @@ function SimulationSettingsSection({
         <button
           type="button"
           className="btn btn-sm"
-          disabled={testResult === 'loading'}
+          disabled={busy}
           onClick={onTest}
         >
           <IconRefresh size={13} />{' '}
@@ -897,13 +930,24 @@ function SimulationSettingsSection({
       <div className="grid grid-2">
         <div className="field" style={{ marginBottom: 0 }}>
           <label htmlFor="settings-sim-python">{t('settings.simulationPythonCommand')}</label>
-          <input
-            id="settings-sim-python"
-            value={sim.pythonCommand ?? ''}
-            placeholder="python3"
-            disabled={!sim.enabled}
-            onChange={(e) => mutateSim((s) => { s.pythonCommand = e.target.value || undefined })}
-          />
+          <div className="row gap-sm" style={{ alignItems: 'center' }}>
+            <input
+              id="settings-sim-python"
+              style={{ flex: 1, minWidth: 0 }}
+              value={sim.pythonCommand ?? ''}
+              placeholder="python3"
+              disabled={!sim.enabled}
+              onChange={(e) => mutateSim((s) => { s.pythonCommand = e.target.value || undefined })}
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!sim.enabled || busy}
+              onClick={() => void browsePython()}
+            >
+              {t('settings.simulationBrowse')}
+            </button>
+          </div>
         </div>
         <div className="field" style={{ marginBottom: 0 }}>
           <label htmlFor="settings-sim-script">{t('settings.simulationScriptPath')}</label>
@@ -969,11 +1013,52 @@ function SimulationSettingsSection({
         })}
       </div>
 
-      {testResult && testResult !== 'loading' && (
+      {testResult === 'installing' && (
+        <div className="col gap-xs" role="status">
+          <div className="badge warn">{t('settings.simulationInstalling')}</div>
+        </div>
+      )}
+
+      {testResult && testResult !== 'loading' && testResult !== 'installing' && (
         <div className="col gap-xs">
           <div className={`badge ${testResult.ok ? 'ok' : 'err'}`}>{testResult.message}</div>
           {testResult.scriptPath && (
-            <span className="hint mono">{testResult.pythonCommand} · {testResult.scriptPath}</span>
+            <span className="hint mono">
+              {testResult.pythonExecutable || testResult.pythonCommand}
+              {testResult.pythonVersion ? ` (Python ${testResult.pythonVersion})` : ''}
+              {' · '}
+              {testResult.scriptPath}
+            </span>
+          )}
+          {testResult.autoDetected && testResult.cobraVersion && testResult.pythonCommand !== (sim.pythonCommand ?? '') && (
+            <div className="row wrap gap-sm" style={{ alignItems: 'center', marginTop: 2 }}>
+              <span className="hint">{t('settings.simulationAutoDetected')}</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => mutateSim((s) => { s.pythonCommand = testResult.pythonCommand })}
+              >
+                {t('settings.simulationUseDetected')}
+              </button>
+            </div>
+          )}
+          {testResult.missingCobra && (
+            <div className="col gap-xs" style={{ marginTop: 4 }}>
+              <p className="hint" style={{ margin: 0 }}>{t('settings.simulationMissingCobraHint')}</p>
+              <div className="row wrap gap-sm" style={{ alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={busy}
+                  onClick={onInstall}
+                >
+                  {t('settings.simulationInstallCobra')}
+                </button>
+                <code className="hint mono">
+                  {testResult.suggestedCommand || 'pip install cobra'}
+                </code>
+              </div>
+            </div>
           )}
           {testResult.checkedModels && Object.keys(testResult.checkedModels).length > 0 && (
             <ul className="list-tight hint" style={{ marginTop: 4 }}>
