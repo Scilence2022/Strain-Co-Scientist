@@ -3,7 +3,7 @@ import { effectiveHost, selectedPathway, type PathwayReaction } from '@shared/en
 import { canonicalBioTerm } from '@shared/bioSynonyms'
 import { HOST_CORE_MODELS, PRODUCT_CHEM, SUBSTRATE_CHEM, type CoreReaction, type HostCoreModel } from './CoreModels'
 import { solveLP, type ConstraintSense } from './LpSolver'
-import { runGemSidecar } from './GemSidecar'
+import { runGemSidecar, type GemSidecarOptions } from './GemSidecar'
 
 const RT_KJ_MOL = 2.479 // 8.314e-3 * 298.15 K
 const LN_CONC_MIN = Math.log(1e-6)
@@ -338,7 +338,8 @@ export async function verifyDesignWithFallback(
   campaign: Campaign,
   design: StrainDesign,
   simConfig?: AppSettings['simulation'],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  sidecarOpts?: GemSidecarOptions
 ): Promise<SimulationEvidence> {
   const host = effectiveHost(campaign)
   const pathway = selectedPathway(campaign)
@@ -357,7 +358,8 @@ export async function verifyDesignWithFallback(
       productTarget: campaign.productTarget,
       reactions: pathway?.reactions
     },
-    signal
+    signal,
+    sidecarOpts
   )
   if (sidecarResult) {
     const core = verifyDesignStoichiometry(campaign, design)

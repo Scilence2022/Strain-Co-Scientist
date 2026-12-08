@@ -24,6 +24,7 @@ Outputs JSON to stdout when `cobra` is installed.
 """
 import json
 import os
+import platform
 import sys
 
 
@@ -34,14 +35,22 @@ def load_model(cobra, model_path: str):
 
 
 def run_probe(req: dict) -> int:
+    python_executable = sys.executable
+    python_version = platform.python_version()
     try:
         import cobra  # type: ignore
     except Exception as exc:
+        is_missing_cobra = isinstance(exc, ModuleNotFoundError) and (
+            getattr(exc, "name", None) == "cobra" or "cobra" in str(exc).lower()
+        )
         sys.stdout.write(
             json.dumps(
                 {
                     "ok": False,
                     "error": f"COBRApy import failed: {exc}",
+                    "errorCode": "MISSING_COBRA" if is_missing_cobra else "IMPORT_ERROR",
+                    "pythonExecutable": python_executable,
+                    "pythonVersion": python_version,
                 }
             )
         )
@@ -80,6 +89,8 @@ def run_probe(req: dict) -> int:
             {
                 "ok": True,
                 "cobraVersion": str(getattr(cobra, "__version__", "unknown")),
+                "pythonExecutable": python_executable,
+                "pythonVersion": python_version,
                 "checkedModels": checked_models,
             }
         )

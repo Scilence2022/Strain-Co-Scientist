@@ -82,8 +82,14 @@ describe('privileged IPC boundary', () => {
       ok: true, beforeBytes: 4096, afterBytes: 4096, message: 'Compacted'
     }))
     const testSimulationSidecar = vi.fn(async () => ({ ok: true, pythonCommand: 'python3', message: 'COBRApy ready' }))
+    const installSimulationSidecar = vi.fn(async () => ({
+      ok: true,
+      pythonCommand: '/tmp/scs-data/sidecar-venv/bin/python',
+      cobraVersion: '0.29.1',
+      message: 'COBRApy 0.29.1 ready.'
+    }))
     registerIpc(
-      { getSystemStatus, rebuildSearchIndex, compactStorage, testSimulationSidecar } as unknown as Engine,
+      { getSystemStatus, rebuildSearchIndex, compactStorage, testSimulationSidecar, installSimulationSidecar } as unknown as Engine,
       () => true
     )
 
@@ -101,5 +107,16 @@ describe('privileged IPC boundary', () => {
 
     await state.handlers.get('testSimulationSidecar')!({}, { enabled: true, pythonCommand: 'python3' })
     expect(testSimulationSidecar).toHaveBeenCalledWith({ enabled: true, pythonCommand: 'python3' })
+
+    await expect(state.handlers.get('installSimulationSidecar')!({}, { enabled: 'yes' }))
+      .rejects.toThrow('Invalid installSimulationSidecar request')
+    expect(installSimulationSidecar).not.toHaveBeenCalled()
+
+    await expect(state.handlers.get('installSimulationSidecar')!({}, { enabled: true })).resolves.toMatchObject({
+      ok: true,
+      cobraVersion: '0.29.1'
+    })
+    expect(installSimulationSidecar).toHaveBeenCalledWith({ enabled: true })
+    expect(state.handlers.has('pickSimulationPythonFile')).toBe(true)
   })
 })

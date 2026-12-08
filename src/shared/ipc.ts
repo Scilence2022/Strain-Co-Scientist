@@ -211,8 +211,13 @@ export interface SimulationSidecarTestResult {
   ok: boolean
   message: string
   pythonCommand: string
+  pythonExecutable?: string
+  pythonVersion?: string
   scriptPath?: string
   cobraVersion?: string
+  missingCobra?: boolean
+  suggestedCommand?: string
+  autoDetected?: boolean
   checkedModels?: Record<string, { path: string; ok: boolean; detail: string }>
 }
 
@@ -226,7 +231,9 @@ export interface IpcApi {
   rebuildSearchIndex(): Promise<RebuildSearchIndexResult>
   compactStorage(): Promise<CompactStorageResult>
   testSimulationSidecar(draft?: AppSettings['simulation']): Promise<SimulationSidecarTestResult>
+  installSimulationSidecar(draft?: AppSettings['simulation']): Promise<SimulationSidecarTestResult>
   pickSimulationModelFile(): Promise<string | null>
+  pickSimulationPythonFile(): Promise<string | null>
   testMcp(server: 'deepResearch' | 'codexomics', draft?: McpServerConfig): Promise<McpTestResult>
   testRegistryMcp(server: McpRegistryServerConfig): Promise<Omit<McpTestResult, 'server'> & { serverId: string }>
   pingLlm(draft?: ProviderModelProbe): Promise<LlmPingResult>

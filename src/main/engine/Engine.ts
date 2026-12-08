@@ -51,7 +51,7 @@ import { LiteratureLibrary } from '../reference/LiteratureLibrary'
 import { LiteratureFullText } from '../reference/LiteratureFullText'
 import { verifyCitationsForDesign } from '../reference/citationVerifier'
 import { verifyDesignWithFallback } from '../simulation/MetabolicVerifier'
-import { testGemSidecar } from '../simulation/GemSidecar'
+import { installGemSidecar, testGemSidecar } from '../simulation/GemSidecar'
 import { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
 import { KnowledgeRetrieval } from '../knowledge/KnowledgeRetrieval'
 import { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
@@ -144,7 +144,10 @@ export class Engine {
         const libraryRecords = await this.literature.list(campaignId).catch(() => [])
         return verifyCitationsForDesign(design, { libraryRecords, signal })
       },
-      (campaign, design, signal) => verifyDesignWithFallback(campaign, design, settings.simulation, signal)
+      (campaign, design, signal) =>
+        verifyDesignWithFallback(campaign, design, settings.simulation, signal, {
+          dataDirectory: this.store.dataDirectory
+        })
     )
   }
 
@@ -184,8 +187,23 @@ export class Engine {
     return this.store.compactDatabase()
   }
 
+  private sidecarInstallInFlight: Promise<SimulationSidecarTestResult> | null = null
+
   async testSimulationSidecar(draft?: AppSettings['simulation']): Promise<SimulationSidecarTestResult> {
-    return testGemSidecar(draft ?? this.getSettings().simulation)
+    return testGemSidecar(draft ?? this.getSettings().simulation, {
+      dataDirectory: this.store.dataDirectory
+    })
+  }
+
+  async installSimulationSidecar(draft?: AppSettings['simulation']): Promise<SimulationSidecarTestResult> {
+    if (this.sidecarInstallInFlight) return this.sidecarInstallInFlight
+    const task = installGemSidecar(draft ?? this.getSettings().simulation, {
+      dataDirectory: this.store.dataDirectory
+    }).finally(() => {
+      if (this.sidecarInstallInFlight === task) this.sidecarInstallInFlight = null
+    })
+    this.sidecarInstallInFlight = task
+    return task
   }
 
   async saveSettings(settings: AppSettings): Promise<AppSettings> {

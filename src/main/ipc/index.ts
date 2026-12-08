@@ -45,10 +45,22 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     rebuildSearchIndex: () => engine.rebuildSearchIndex(),
     compactStorage: () => engine.compactStorage(),
     testSimulationSidecar: (draft) => engine.testSimulationSidecar(draft),
+    installSimulationSidecar: (draft) => engine.installSimulationSidecar(draft),
     pickSimulationModelFile: async () => {
       const options = {
         properties: ['openFile'] as Array<'openFile'>,
         filters: [{ name: 'GEM Model (SBML / JSON)', extensions: ['xml', 'sbml', 'json'] }]
+      }
+      const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? undefined
+      const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+      return result.canceled || !result.filePaths[0] ? null : result.filePaths[0]
+    },
+    pickSimulationPythonFile: async () => {
+      const options = {
+        properties: ['openFile'] as Array<'openFile'>,
+        ...(process.platform === 'win32'
+          ? { filters: [{ name: 'Python Executable', extensions: ['exe', 'bat', 'cmd'] }] }
+          : {})
       }
       const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? undefined
       const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
