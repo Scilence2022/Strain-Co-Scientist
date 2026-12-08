@@ -185,11 +185,14 @@ describe('renderer synchronization', () => {
     expect(store.getState().planningSuggestions.campaign1?.hosts?.status).toBe('complete')
   })
 
-  it('opens settings directly on the AI research assistant and storage tabs', () => {
+  it('opens settings directly on the AI research assistant and storage tabs and closes any open design drawer', () => {
     const { store } = setup()
+    store.getState().openDesign('design1')
+    expect(store.getState().selectedDesignId).toBe('design1')
     store.getState().openSettings('assistant')
     expect(store.getState().view).toBe('settings')
     expect(store.getState().settingsTab).toBe('assistant')
+    expect(store.getState().selectedDesignId).toBeNull()
     store.getState().openSettings('storage')
     expect(store.getState().view).toBe('settings')
     expect(store.getState().settingsTab).toBe('storage')

@@ -156,6 +156,7 @@ export function createAppStore(bridge: () => PreloadBridge) {
       openSettings: (tab) => set((state) => ({
         view: 'settings',
         sourceRecordId: null,
+        selectedDesignId: null,
         settingsTab: tab ?? state.settingsTab
       })),
       selectedDesignId: null,

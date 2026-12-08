@@ -103,7 +103,15 @@ function formatTranscriptMarkdown(scopeTitle: string, messages: ChatMessage[]): 
 
 export function AiChatPanel(): JSX.Element {
   const { t, locale, number } = useI18n()
-  const { snapshot, settings, setSettings, openSettings } = useStore()
+  const { snapshot, settings, setSettings, view, settingsTab, openSettings } = useStore()
+  const onAssistantSettings = view === 'settings' && settingsTab === 'assistant'
+  const goToAssistantSettings = () => {
+    openSettings('assistant')
+    requestAnimationFrame(() => {
+      document.querySelector('.main')?.scrollTo({ top: 0, behavior: 'smooth' })
+      document.getElementById('settings-tab-assistant')?.focus()
+    })
+  }
   const {
     open,
     messagesByScope,
@@ -338,7 +346,7 @@ export function AiChatPanel(): JSX.Element {
                     className="chat-model-option"
                     onClick={() => {
                       setModelMenuOpen(false)
-                      openSettings('assistant')
+                      goToAssistantSettings()
                     }}
                   >
                     <IconSettings size={13} />
@@ -396,10 +404,11 @@ export function AiChatPanel(): JSX.Element {
           )}
           <button
             type="button"
-            className="btn btn-icon btn-ghost"
+            className={`btn btn-icon btn-ghost${onAssistantSettings ? ' is-active' : ''}`}
             aria-label={t('chat.openAssistantSettings')}
+            aria-pressed={onAssistantSettings}
             title={t('chat.openAssistantSettings')}
-            onClick={() => openSettings('assistant')}
+            onClick={goToAssistantSettings}
           >
             <IconSettings size={15} />
           </button>

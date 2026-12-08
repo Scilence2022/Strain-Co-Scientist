@@ -2090,6 +2090,11 @@ input, select, textarea { font-size: 14px; }
   white-space: nowrap;
 }
 
+.chat-head .btn-icon.is-active {
+  color: var(--accent-strong);
+  background: var(--accent-wash);
+}
+
 .chat-model-pill {
   max-width: 150px;
   overflow: hidden;
