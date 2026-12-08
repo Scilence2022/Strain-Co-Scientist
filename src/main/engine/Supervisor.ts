@@ -17,7 +17,7 @@ import { ReflectionAgent } from './agents/ReflectionAgent'
 import { RankingAgent } from './agents/RankingAgent'
 import { ProximityAgent } from './agents/ProximityAgent'
 import { EvolutionAgent } from './agents/EvolutionAgent'
-import { MetaReviewAgent } from './agents/MetaReviewAgent'
+import { MetaReviewAgent, isEmptyOverview } from './agents/MetaReviewAgent'
 import { parseGoalPrompt, resultsToText, SYSTEM_PREAMBLE, type GenerationStrategy } from './prompts'
 import { calibrationNote, computeCalibration, resultFingerprint } from './learn/Calibration'
 import { lineageSummaryForPrompts } from '@shared/strainLineage'
@@ -55,11 +55,14 @@ export class Supervisor {
   private scopeEloHistory: number[] = []
   private scopeCycleOffset = 0
   private abortController = new AbortController()
+  private finalMetaReviewRetryDelayMs: number
 
   constructor(
     private ctx: EngineContext,
-    private campaignId: string
+    private campaignId: string,
+    opts?: { finalMetaReviewRetryDelayMs?: number }
   ) {
+    this.finalMetaReviewRetryDelayMs = opts?.finalMetaReviewRetryDelayMs ?? 1_500
     ctx = this.ctx = ctx.forRun(this.abortController.signal, campaignId)
     this.generation = new GenerationAgent(ctx)
     this.reflection = new ReflectionAgent(ctx)
@@ -354,8 +357,10 @@ export class Supervisor {
       }
     }
 
-    // 8) Meta-review every 4 cycles.
-    if (scopeCycle % 4 === 0 && active.length >= 2) {
+    // 8) Meta-review every 4 cycles (skip on the terminal max-cycle boundary
+    //    because finalize() synthesises the authoritative end-of-run overview
+    //    after the final cycle's tasks complete).
+    if (scopeCycle % 4 === 0 && scopeCycle < campaign.computeBudget.maxCycles && active.length >= 2) {
       tasks.push({
         agent: 'meta-review',
         label: 'Synthesise meta-review feedback',
@@ -575,20 +580,66 @@ export class Supervisor {
   }
 
   private async finalize(campaign: Campaign, cycle: number): Promise<void> {
-    // Always produce a final meta-review / research overview.
-    const active = this.scopedDesigns(campaign).filter((d) => d.status !== 'rejected')
-    if (active.length >= 1) {
-      try {
-        await this.metaReview.synthesize(campaign, cycle)
-      } catch (err) {
-        this.ctx.signal?.throwIfAborted()
-        this.ctx.log(campaign.id, 'meta-review', 'warning', `Final meta-review failed: ${String(err)}`)
-      }
-    }
     const stats = this.ctx.store.getSnapshot(campaign.id)?.statistics ?? []
     if (stats[stats.length - 1]?.cycle !== cycle) this.recordStatistics(campaign, cycle)
+
+    // Always produce a final meta-review / research overview unless this cycle
+    // already persisted a usable one in the current engineering scope.
+    const scopeId = engineeringScopeId(campaign)
+    const active = this.scopedDesigns(campaign).filter((d) => d.status !== 'rejected')
+    const existingForCycle = (this.ctx.store.getSnapshot(campaign.id)?.metaReviews ?? []).some(
+      (m) => m.engineeringScopeId === scopeId && m.cycle === cycle && !isEmptyOverview(m)
+    )
+    if (active.length >= 1 && !existingForCycle) {
+      const maxAttempts = 3
+      let lastErr: unknown
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          await this.metaReview.synthesize(campaign, cycle)
+          lastErr = undefined
+          break
+        } catch (err) {
+          this.ctx.signal?.throwIfAborted()
+          lastErr = err
+          if (attempt < maxAttempts) {
+            this.ctx.log(
+              campaign.id,
+              'meta-review',
+              'warning',
+              `Final meta-review attempt ${attempt}/${maxAttempts} failed (${String(err)}); retrying…`
+            )
+            await sleepAbortable(this.finalMetaReviewRetryDelayMs * attempt, this.ctx.signal)
+          }
+        }
+      }
+      if (lastErr !== undefined) {
+        this.ctx.log(campaign.id, 'meta-review', 'warning', `Final meta-review failed: ${String(lastErr)}`)
+      }
+    }
     this.ctx.log(campaign.id, 'supervisor', 'success', `Campaign reached terminal state after ${cycle} cycles`)
   }
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    signal?.throwIfAborted()
+    return Promise.resolve()
+  }
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason)
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 function truncate(s: string, n = 40): string {

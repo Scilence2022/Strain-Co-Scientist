@@ -6,7 +6,15 @@ import { DesignStatusBadge, Empty, EvidenceBadge } from '../components/ui'
 import { IconCheck, IconDownload, IconFlag, IconOverview, IconRefresh } from '../components/Icons'
 import type { AgentRole, RoadmapStageKind, StrainDesign } from '@shared/domain'
 import { engineeringScopeId, inEngineeringScope } from '@shared/engineering'
-import { compareRoadmaps, deriveStageStatus, summarizeEvidenceStanding } from '@shared/roadmap'
+import {
+  compareRoadmaps,
+  deriveStageStatus,
+  hasUsableOverview,
+  latestScopeCycle,
+  previousCycleMetaReview,
+  scopedMetaReviews,
+  summarizeEvidenceStanding
+} from '@shared/roadmap'
 import { buildOverviewMarkdown, slugify } from '../overviewMarkdown'
 import { useAiContext } from '../hooks/useAiContext'
 
@@ -45,8 +53,18 @@ function renderInline(text: string): ReactNode[] {
 }
 
 export function ResearchOverview(): JSX.Element {
-  const { t, dateTime } = useI18n()
-  const { snapshot, openDesign, openExperiments, setView, workspaceTasks, runWorkspaceTask, sourceRecordId } = useStore()
+  const { t, dateTime, time } = useI18n()
+  const {
+    snapshot,
+    openDesign,
+    openExperiments,
+    setView,
+    workspaceTasks,
+    runWorkspaceTask,
+    applyEvent,
+    refreshSnapshot,
+    sourceRecordId
+  } = useStore()
   const [exportError, setExportError] = useState<string | null>(null)
   const [exported, setExported] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -96,16 +114,16 @@ export function ResearchOverview(): JSX.Element {
   const busy = task?.status === 'running'
   const error = exportError ?? (task?.status === 'failed' ? task.message : null)
 
-  // Filter to non-empty meta-reviews so blank LLM parse failures are treated as
-  // "not generated" and allow retry instead of rendering an empty card.
-  const scopedMetas = snapshot.metaReviews.filter(
-    (m) => m.engineeringScopeId === scopeId && (m.overview.summary.trim() || m.overview.areas.length > 0)
-  )
+  // Filter to non-empty meta-reviews in chronological order so blank LLM parse
+  // failures are treated as "not generated" and latest is always highest cycle.
+  const scopedMetas = scopedMetaReviews(snapshot.metaReviews, scopeId)
   const latest = scopedMetas.at(-1)
+  const latestResearchCycle = latestScopeCycle(snapshot, scopeId)
+  const isStale = Boolean(latest && latestResearchCycle > latest.cycle && snapshot.campaign.status !== 'running')
   const source = sourceRecordId
     ? snapshot.metaReviews.find(({ id }) => id === sourceRecordId)
     : (selectedMetaId ? scopedMetas.find(({ id }) => id === selectedMetaId) : undefined) ?? latest
-  const meta = source && (source.overview.summary.trim() || source.overview.areas.length > 0) ? source : undefined
+  const meta = source && hasUsableOverview(source) ? source : undefined
   const historical = !!meta && !!latest && meta.id !== latest.id
 
   const scopedDesigns = snapshot.designs.filter((d) => inEngineeringScope(snapshot.campaign, d))
@@ -114,18 +132,30 @@ export function ResearchOverview(): JSX.Element {
   const standing = summarizeEvidenceStanding(scopedDesigns, scopedResults)
 
   const designById = new Map(snapshot.designs.map((d) => [d.id, d]))
-  const currentMetaIdx = meta ? scopedMetas.findIndex((m) => m.id === meta.id) : -1
-  const previousMeta = currentMetaIdx > 0 ? scopedMetas[currentMetaIdx - 1] : undefined
+  const previousMeta = meta ? previousCycleMetaReview(scopedMetas, meta) : undefined
   const diff = meta && previousMeta ? compareRoadmaps(meta, previousMeta) : undefined
+  const cycleCounts = new Map<number, number>()
+  for (const m of scopedMetas) cycleCounts.set(m.cycle, (cycleCounts.get(m.cycle) ?? 0) + 1)
 
   const generate = () => {
+    const activeCampaignId = snapshot.campaign.id
     setExportError(null)
     setExported(false)
     setSelectedMetaId(null)
-    void runWorkspaceTask(taskKey, { view: 'overview', campaignId: snapshot.campaign.id, labelKey: 'overview.generatingTheResearchOverview' }, async () => {
-      const result = await window.api.regenerateOverview(snapshot.campaign.id)
-      if (!result.ok) throw new Error(result.message)
-    })
+    if (sourceRecordId) setView('overview')
+    void runWorkspaceTask(
+      taskKey,
+      { view: 'overview', campaignId: activeCampaignId, labelKey: 'overview.generatingTheResearchOverview' },
+      async () => {
+        const result = await window.api.regenerateOverview(activeCampaignId)
+        if (!result.ok) throw new Error(result.message)
+        if (result.metaReview) {
+          applyEvent({ kind: 'meta-review', campaignId: activeCampaignId, metaReview: result.metaReview })
+        } else {
+          await refreshSnapshot()
+        }
+      }
+    )
   }
 
   const exportOverview = async () => {
@@ -254,13 +284,21 @@ export function ResearchOverview(): JSX.Element {
                 setSelectedMetaId(nextId === latest?.id ? null : nextId)
               }}
             >
-              {[...scopedMetas].reverse().map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.id === latest?.id
-                    ? t('overview.cycleLatestOption', { cycle: m.cycle })
-                    : t('overview.cycleOption', { cycle: m.cycle })}
-                </option>
-              ))}
+              {[...scopedMetas].reverse().map((m) => {
+                const baseLabel = m.id === latest?.id
+                  ? (isStale
+                      ? t('overview.cycleLatestStaleOption', { cycle: m.cycle, researchCycle: latestResearchCycle })
+                      : t('overview.cycleLatestOption', { cycle: m.cycle }))
+                  : t('overview.cycleOption', { cycle: m.cycle })
+                const label = (cycleCounts.get(m.cycle) ?? 0) > 1
+                  ? `${baseLabel} · ${time(m.createdAt)}`
+                  : baseLabel
+                return (
+                  <option key={m.id} value={m.id}>
+                    {label}
+                  </option>
+                )
+              })}
             </select>
           )}
           {historical ? (
@@ -292,7 +330,10 @@ export function ResearchOverview(): JSX.Element {
                 disabled={busy}
                 title={t('overview.reSynthesiseFromTheCurrentCampaign')}
               >
-                <IconRefresh size={13} /> {busy ? t('overview.regenerating') : t('overview.regenerate')}
+                <IconRefresh size={13} />{' '}
+                {busy
+                  ? t('overview.regenerating')
+                  : (isStale ? t('overview.regenerateForCycle', { cycle: latestResearchCycle }) : t('overview.regenerate'))}
               </button>
             </>
           )}
@@ -314,6 +355,20 @@ export function ResearchOverview(): JSX.Element {
             }}
           >
             {t('knowledge.currentRoadmap')}
+          </button>
+        </div>
+      )}
+
+      {!historical && isStale && latest && (
+        <div className="evidence-banner is-model-only row wrap gap-sm">
+          <span style={{ flex: 1 }}>
+            {t('overview.staleCycleBanner', { summaryCycle: latest.cycle, researchCycle: latestResearchCycle })}
+          </span>
+          <button className="btn btn-sm btn-primary" onClick={generate} disabled={busy}>
+            <IconRefresh size={13} />{' '}
+            {busy
+              ? t('overview.regenerating')
+              : t('overview.generateCycleSummary', { cycle: latestResearchCycle })}
           </button>
         </div>
       )}

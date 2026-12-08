@@ -95,6 +95,43 @@ describe('LLM request reliability', () => {
     })
   })
 
+  it('retries transient fetch network errors and succeeds when a later attempt recovers', async () => {
+    const fetch = vi.fn()
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockRejectedValueOnce(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ message: { content: 'Recovered after network drop' }, finish_reason: 'stop' }]
+      })))
+    vi.stubGlobal('fetch', fetch)
+    const res = await client({ maxRetries: 2, retryBaseDelayMs: 0 }).complete(request)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(res.text).toBe('Recovered after network drop')
+  })
+
+  it('does not retry a stream drop after partial deltas were already emitted', async () => {
+    const encoder = new TextEncoder()
+    const brokenStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"Partial "},"finish_reason":null}]}\n\n'))
+      },
+      pull() {
+        throw new TypeError('terminated')
+      }
+    })
+    const fetch = vi.fn().mockResolvedValue(new Response(brokenStream, {
+      headers: { 'content-type': 'text/event-stream; charset=utf-8' }
+    }))
+    vi.stubGlobal('fetch', fetch)
+    const deltas: string[] = []
+    await expect(client({ maxRetries: 2, retryBaseDelayMs: 0 }).complete({
+      ...request,
+      stream: true,
+      onDelta: (d) => deltas.push(d)
+    })).rejects.toThrow('terminated')
+    expect(deltas).toEqual(['Partial '])
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('aborts promptly while waiting on retry backoff', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response('Rate limited', { status: 429, headers: { 'retry-after': '10' } })))
     const controller = new AbortController()

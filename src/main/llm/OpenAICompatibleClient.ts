@@ -4,9 +4,33 @@ import { getProvider, resolveBaseUrl, type ProviderDefinition } from '@shared/pr
 import type { LLMProvider } from '@shared/domain'
 
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504])
+const RETRYABLE_NETWORK_CODES = new Set([
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'EPIPE',
+  'EAI_AGAIN',
+  'ENOTFOUND',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET'
+])
 const DEFAULT_MAX_RETRIES = 2
 const DEFAULT_RETRY_BASE_DELAY_MS = 500
 const MAX_RETRY_DELAY_MS = 15_000
+
+function isRetryableTransportError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  if (err instanceof TypeError) return true
+  const code = (err as { code?: unknown }).code
+  if (typeof code === 'string' && RETRYABLE_NETWORK_CODES.has(code)) return true
+  const cause = (err as { cause?: unknown }).cause
+  if (cause && cause !== err) return isRetryableTransportError(cause)
+  return false
+}
 
 /**
  * Provider/model-specific request parameter overrides isolated from transport
@@ -209,59 +233,76 @@ export class OpenAICompatibleClient implements LLMClient {
     const maxRetries = Math.max(0, req.maxRetries ?? this.cfg.maxRetries ?? DEFAULT_MAX_RETRIES)
     const baseDelayMs = Math.max(0, this.cfg.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS)
 
-    let lastHttpError: Error | undefined
+    let lastError: Error | undefined
+    const computeBackoff = (attempt: number, retryAfter?: number): number =>
+      retryAfter ?? Math.min(
+        MAX_RETRY_DELAY_MS,
+        Math.round(baseDelayMs * (2 ** attempt) * (0.75 + Math.random() * 0.5))
+      )
     try {
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        const res = await fetch(`${this.baseUrl}/chat/completions`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(body),
-          signal
-        })
-        if (!res || typeof res.ok !== 'boolean') {
-          if (lastHttpError) throw lastHttpError
-          throw new Error(`LLM request failed (${providerLabel}): invalid HTTP response`)
-        }
-        if (!res.ok) {
-          const errText = await res.text().catch(() => {
-            signal.throwIfAborted()
-            return ''
+        let emittedDelta = false
+        const trackDelta = req.onDelta
+          ? (delta: string) => {
+              emittedDelta = true
+              req.onDelta?.(delta)
+            }
+          : undefined
+        try {
+          const res = await fetch(`${this.baseUrl}/chat/completions`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+            signal
           })
-          const detail = errText || res.statusText
-          const safeDetail = this.cfg.apiKey ? detail.replaceAll(this.cfg.apiKey, '[redacted]') : detail
-          const error = new Error(`LLM request failed (${providerLabel} ${res.status}): ${safeDetail}`)
-          if (RETRYABLE_STATUSES.has(res.status) && attempt < maxRetries) {
-            lastHttpError = error
-            const retryAfter = parseRetryAfterMs(res.headers.get('retry-after'))
-            const backoff = retryAfter ?? Math.min(
-              MAX_RETRY_DELAY_MS,
-              Math.round(baseDelayMs * (2 ** attempt) * (0.75 + Math.random() * 0.5))
-            )
-            await sleepAbortable(backoff, signal)
+          if (!res || typeof res.ok !== 'boolean') {
+            if (lastError) throw lastError
+            throw new Error(`LLM request failed (${providerLabel}): invalid HTTP response`)
+          }
+          if (!res.ok) {
+            const errText = await res.text().catch(() => {
+              signal.throwIfAborted()
+              return ''
+            })
+            const detail = errText || res.statusText
+            const safeDetail = this.cfg.apiKey ? detail.replaceAll(this.cfg.apiKey, '[redacted]') : detail
+            const error = new Error(`LLM request failed (${providerLabel} ${res.status}): ${safeDetail}`)
+            if (RETRYABLE_STATUSES.has(res.status) && attempt < maxRetries) {
+              lastError = error
+              const retryAfter = parseRetryAfterMs(res.headers.get('retry-after'))
+              await sleepAbortable(computeBackoff(attempt, retryAfter), signal)
+              continue
+            }
+            throw error
+          }
+
+          const contentType = res.headers.get('content-type')?.toLowerCase() ?? ''
+          if (contentType.includes('text/event-stream')) {
+            return await readSseCompletion(res, model, trackDelta)
+          }
+
+          const json: any = await res.json()
+          const text = extractTextContent(json.choices?.[0]?.message?.content)
+          if (!text.trim()) {
+            throw new Error('LLM returned no text content')
+          }
+          trackDelta?.(text)
+          return {
+            text,
+            model,
+            stopReason: json.choices?.[0]?.finish_reason ?? undefined,
+            usage: extractUsage(json.usage)
+          }
+        } catch (err) {
+          if (!signal.aborted && !emittedDelta && attempt < maxRetries && isRetryableTransportError(err)) {
+            lastError = err instanceof Error ? err : new Error(String(err))
+            await sleepAbortable(computeBackoff(attempt), signal)
             continue
           }
-          throw error
-        }
-
-        const contentType = res.headers.get('content-type')?.toLowerCase() ?? ''
-        if (contentType.includes('text/event-stream')) {
-          return await readSseCompletion(res, model, req.onDelta)
-        }
-
-        const json: any = await res.json()
-        const text = extractTextContent(json.choices?.[0]?.message?.content)
-        if (!text.trim()) {
-          throw new Error('LLM returned no text content')
-        }
-        req.onDelta?.(text)
-        return {
-          text,
-          model,
-          stopReason: json.choices?.[0]?.finish_reason ?? undefined,
-          usage: extractUsage(json.usage)
+          throw err
         }
       }
-      throw lastHttpError ?? new Error(`LLM request failed (${providerLabel})`)
+      throw lastError ?? new Error(`LLM request failed (${providerLabel})`)
     } catch (err) {
       if (deadline.aborted && signal.reason === deadline.reason) {
         throw new Error(`LLM request to ${providerLabel} (${model}) timed out after ${timeoutMs / 1000} seconds`, { cause: err })

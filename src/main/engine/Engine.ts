@@ -16,8 +16,9 @@ import type {
 import { DEFAULT_TOURNAMENT_CONFIG, evidenceGradeFor, type TournamentConfig } from '@shared/domain'
 import { formatGenotypeSummary, type SaveStrainInstanceInput } from '@shared/strainLineage'
 import { hostDisplayName } from '@shared/hosts'
-import { effectiveHost, engineeringScope, formatHost, inEngineeringScope, resultScopeLabel,
+import { effectiveHost, engineeringScope, engineeringScopeId, formatHost, inEngineeringScope, resultScopeLabel,
   type EngineeringDecision, type EngineeringPlan, type PlanningStage } from '@shared/engineering'
+import { latestScopeCycle } from '@shared/roadmap'
 import { decideEngineeringPlan, suggestEngineeringOptions } from './EngineeringPlanning'
 import type {
   CreateCampaignInput,
@@ -30,6 +31,7 @@ import type {
   ProviderCredentials,
   ProviderModelProbe,
   ModelListResult,
+  OverviewGenResult,
   RebuildSearchIndexResult,
   RecordResultInput,
   SimulationSidecarTestResult,
@@ -467,20 +469,27 @@ export class Engine {
    * parse failure). Only persists a result that actually contains an overview,
    * so a failed retry never overwrites a good one with a blank card.
    */
-  async regenerateOverview(id: string): Promise<{ ok: boolean; message: string }> {
+  async regenerateOverview(id: string): Promise<OverviewGenResult> {
     const campaign = this.store.getCampaign(id)
     if (!campaign) return { ok: false, message: 'Campaign not found' }
     const snapshot = this.store.getSnapshot(id)
-    const designs = (snapshot?.designs ?? []).filter((d) => d.status !== 'rejected' && inEngineeringScope(campaign, d))
+    if (!snapshot) return { ok: false, message: 'Campaign not found' }
+    const designs = snapshot.designs.filter((d) => d.status !== 'rejected' && inEngineeringScope(campaign, d))
     if (designs.length === 0) {
       return { ok: false, message: 'No designs to synthesise an overview from yet.' }
     }
-    const stats = snapshot?.statistics ?? []
-    const cycle = stats.length ? stats[stats.length - 1].cycle : 0
+    const scopeId = engineeringScopeId(campaign)
+    const cycle = latestScopeCycle(snapshot, scopeId)
     try {
-      const meta = await new MetaReviewAgent(this.ctx.forRun(undefined, id)).generate(structuredClone(campaign), cycle)
+      const agent = new MetaReviewAgent(this.ctx.forRun(undefined, id))
+      let meta = await agent.generate(structuredClone(campaign), cycle)
+      if (isEmptyOverview(meta)) {
+        this.ctx.log(id, 'meta-review', 'warning', 'Manual overview generation returned no usable content; retrying once')
+        meta = await agent.generate(structuredClone(campaign), cycle)
+      }
       if (isEmptyOverview(meta)) {
         this.ctx.log(id, 'meta-review', 'warning', 'Manual overview generation returned no usable content')
+        await this.store.flush()
         return {
           ok: false,
           message:
@@ -492,12 +501,18 @@ export class Engine {
         id,
         'meta-review',
         'success',
-        `Research overview generated on request: ${meta.overview.areas.length} roadmap areas`
+        `Research overview generated on request (cycle ${meta.cycle}): ${meta.overview.areas.length} roadmap areas`
       )
-      return { ok: true, message: `Generated ${meta.overview.areas.length} roadmap areas.` }
+      await this.store.flush()
+      return {
+        ok: true,
+        message: `Generated cycle ${meta.cycle} overview (${meta.overview.areas.length} roadmap areas).`,
+        metaReview: meta
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       this.ctx.log(id, 'meta-review', 'error', `Manual overview generation failed: ${message}`)
+      await this.store.flush().catch(() => {})
       return { ok: false, message }
     }
   }
