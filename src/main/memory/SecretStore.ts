@@ -85,6 +85,9 @@ function mapSecrets(settings: AppSettings, transform: (value: string) => string)
       if (srv?.accessToken) srv.accessToken = transform(srv.accessToken)
     }
   }
+  if (copy.mcpServer?.accessToken) {
+    copy.mcpServer.accessToken = transform(copy.mcpServer.accessToken)
+  }
   return copy
 }
 

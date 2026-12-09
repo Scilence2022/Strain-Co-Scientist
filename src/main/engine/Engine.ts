@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { genId } from '../util/id'
 import type {
   AppSettings,
@@ -31,6 +32,7 @@ import type {
   ExpertReviewInput,
   GlobalSearchHit,
   McpTestResult,
+  McpServerStatus,
   LlmPingResult,
   ProjectFolderSummary,
   ProviderCredentials,
@@ -51,6 +53,7 @@ import { createLLMClient, listModels, type LLMClient } from '../llm'
 import { McpConnection, McpManager } from '../mcp/McpManager'
 import { DeepResearchClient } from '../mcp/DeepResearchClient'
 import { CodexomicsClient } from '../mcp/CodexomicsClient'
+import { StrainMcpServer } from '../mcp/StrainMcpServer'
 import { EngineContext } from './context'
 import { Supervisor } from './Supervisor'
 import { MetaReviewAgent, isEmptyOverview } from './agents/MetaReviewAgent'
@@ -143,6 +146,7 @@ export class Engine {
   private knowledgeRetrieval: KnowledgeRetrieval
   private store: Store
   private mcp: McpManager
+  private mcpExposure: StrainMcpServer
   private llm: LLMClient
   private ctx: EngineContext
   private running = new Map<string, { supervisor: Supervisor; done: Promise<void> }>()
@@ -194,6 +198,9 @@ export class Engine {
         startNewStudy: (input) => this.startNewStudy(input)
       }
     })
+    this.mcpExposure = new StrainMcpServer(this)
+    void this.mcpExposure.configure(settings.mcpServer)
+      .catch((error) => console.error('Could not start the Strain Co-Scientist MCP server', error))
     // Hydrate SQLite FTS5 index with shared knowledge entries asynchronously on startup.
     void this.knowledge.listShared()
       .then((shared) => { if (shared.length) this.store.syncKnowledgeIndex('shared', '__shared__', shared) })
@@ -280,11 +287,20 @@ export class Engine {
     return task
   }
 
+  getMcpServerStatus(): McpServerStatus {
+    return this.mcpExposure.getStatus()
+  }
+
   async saveSettings(settings: AppSettings): Promise<AppSettings> {
-    const saved = await this.store.saveSettings(settings)
+    const next = structuredClone(settings)
+    if (next.mcpServer.enabled && !next.mcpServer.accessToken) {
+      next.mcpServer.accessToken = randomBytes(32).toString('base64url')
+    }
+    const saved = await this.store.saveSettings(next)
     this.mcp.update(saved.mcp.deepResearch, saved.mcp.codexomics, saved.mcp.servers ?? [])
     this.llm = createLLMClient(saved)
     this.ctx = this.buildContext(saved)
+    await this.mcpExposure.configure(saved.mcpServer)
     return saved
   }
 
@@ -1258,6 +1274,7 @@ export class Engine {
     }
     await Promise.all(runs.map(([, run]) => run.done))
     await this.mcp.close()
+    await this.mcpExposure.close()
     await this.store.close()
   }
 }

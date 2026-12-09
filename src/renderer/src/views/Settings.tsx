@@ -1,7 +1,7 @@
 import { isLocale, LOCALES, useI18n, type MessageKey } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { useStore, type SettingsTabKey } from '../store/useStore'
-import { IconCheck, IconPlus, IconRefresh, IconTrash } from '../components/Icons'
+import { IconCheck, IconCopy, IconPlus, IconRefresh, IconTrash } from '../components/Icons'
 import {
   cleanMcpServerDraft,
   createNewMcpServer,
@@ -49,6 +49,7 @@ import type {
   LlmPingResult,
   McpTestResult,
   McpTool,
+  McpServerStatus,
   ProviderCredentials,
   ProviderModelProbe,
   RebuildSearchIndexResult,
@@ -98,6 +99,7 @@ export function Settings(): JSX.Element {
   const [registryTests, setRegistryTests] = useState<Record<string, Omit<McpTestResult, 'server'> | 'loading'>>({})
   const [simTest, setSimTest] = useState<SimulationSidecarTestResult | 'loading' | 'installing' | null>(null)
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null)
+  const [mcpServerStatus, setMcpServerStatus] = useState<McpServerStatus | null>(null)
   const [statusLoading, setStatusLoading] = useState(false)
   const [llmTest, setLlmTest] = useState<{ probe: ProviderModelProbe; result: LlmPingResult | 'loading' }>()
   const [modelFetch, setModelFetch] = useState<ModelDiscovery>({})
@@ -119,10 +121,22 @@ export function Settings(): JSX.Element {
     }
   }
 
+  const refreshMcpServerStatus = async () => {
+    try {
+      setMcpServerStatus(await window.api.getMcpServerStatus())
+    } catch {
+      setMcpServerStatus(null)
+    }
+  }
+
   useEffect(() => {
     if (tab !== 'storage') return
     void refreshSystemStatus()
   }, [tab])
+
+  useEffect(() => {
+    if (tab === 'grounding') void refreshMcpServerStatus()
+  }, [tab, settings?.mcpServer])
 
   useEffect(() => {
     if (!settings) return
@@ -478,6 +492,8 @@ export function Settings(): JSX.Element {
               <GroundingTab
                 draft={draft}
                 patch={patch}
+                status={mcpServerStatus}
+                onRefreshStatus={() => void refreshMcpServerStatus()}
                 tests={tests}
                 registryTests={registryTests}
                 onTestMcp={testMcp}
@@ -1120,6 +1136,8 @@ function SimulationSettingsSection({
 function GroundingTab({
   draft,
   patch,
+  status,
+  onRefreshStatus,
   tests,
   registryTests,
   onTestMcp,
@@ -1128,6 +1146,8 @@ function GroundingTab({
 }: {
   draft: AppSettings
   patch: (fn: (d: AppSettings) => void) => void
+  status: McpServerStatus | null
+  onRefreshStatus: () => void
   tests: Record<string, McpTestResult | 'loading'>
   registryTests: Record<string, Omit<McpTestResult, 'server'> | 'loading'>
   onTestMcp: (server: 'deepResearch' | 'codexomics') => void
@@ -1163,6 +1183,8 @@ function GroundingTab({
 
   return (
     <div className="col gap-md">
+      <StrainMcpExposureSection draft={draft} patch={patch} status={status} onRefreshStatus={onRefreshStatus} />
+
       <div className="card pad-lg">
         <div className="card-title" style={{ marginBottom: 6 }}>{t('settings.groundingMcpServers')}</div>
         <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0 }}>{t('settings.optionalConnectTheDeepResearchServer')}</p>
@@ -1225,6 +1247,181 @@ function GroundingTab({
         )}
       </div>
     </div>
+  )
+}
+
+function StrainMcpExposureSection({
+  draft,
+  patch,
+  status,
+  onRefreshStatus
+}: {
+  draft: AppSettings
+  patch: (fn: (d: AppSettings) => void) => void
+  status: McpServerStatus | null
+  onRefreshStatus: () => void
+}): JSX.Element {
+  const { t } = useI18n()
+  const [copied, setCopied] = useState<'url' | 'token' | 'config' | null>(null)
+  const [copyError, setCopyError] = useState(false)
+  const exposure = draft.mcpServer
+  const url = status?.url ?? `http://127.0.0.1:${exposure.port}/mcp`
+  const token = exposure.accessToken ?? ''
+  const clientConfig = JSON.stringify({
+    mcpServers: {
+      'strain-co-scientist': {
+        type: 'http',
+        url,
+        headers: { Authorization: `Bearer ${token || '<access-token>'}` }
+      }
+    }
+  }, null, 2)
+
+  const copy = async (kind: 'url' | 'token' | 'config', value: string) => {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(kind)
+      setCopyError(false)
+    } catch {
+      setCopyError(true)
+    }
+  }
+
+  return (
+    <section className="card pad-lg col gap-md" aria-labelledby="settings-strain-mcp-title">
+      <div className="row wrap gap-sm" style={{ alignItems: 'flex-start' }}>
+        <div className="col gap-xs" style={{ flex: 1, minWidth: 260 }}>
+          <h2 id="settings-strain-mcp-title" className="card-title" style={{ margin: 0 }}>{t('settings.mcpExposureTitle')}</h2>
+          <p className="faint" style={{ fontSize: 'var(--fs-sm)', margin: 0 }}>{t('settings.mcpExposureHint')}</p>
+        </div>
+        {status && (
+          <span className={`badge ${status.running ? 'ok' : status.enabled ? 'warn' : ''}`}>
+            {status.running
+              ? t('settings.mcpExposureRunning', { count: status.toolCount })
+              : status.enabled ? t('settings.mcpExposureStopped') : t('settings.mcpExposureDisabled')}
+          </span>
+        )}
+        <button type="button" className="btn btn-sm" onClick={onRefreshStatus}>
+          <IconRefresh size={13} /> {t('settings.mcpExposureRefresh')}
+        </button>
+      </div>
+
+      <label className="checkbox-row" style={{ fontWeight: 600 }}>
+        <input
+          type="checkbox"
+          checked={exposure.enabled}
+          onChange={(event) => patch((d) => { d.mcpServer.enabled = event.target.checked })}
+        />
+        {t('settings.mcpExposureEnable')}
+      </label>
+
+      <div className="grid grid-2">
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label htmlFor="settings-strain-mcp-url">{t('settings.mcpExposureUrl')}</label>
+          <div className="row gap-sm">
+            <input id="settings-strain-mcp-url" className="mono" style={{ flex: 1, minWidth: 0 }} value={url} readOnly />
+            <button type="button" className="btn btn-sm" onClick={() => void copy('url', url)}>
+              <IconCopy size={13} /> {copied === 'url' ? t('settings.mcpCopied') : t('settings.mcpCopy')}
+            </button>
+          </div>
+        </div>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label htmlFor="settings-strain-mcp-port">{t('settings.mcpExposurePort')}</label>
+          <input
+            id="settings-strain-mcp-port"
+            type="number"
+            min={1024}
+            max={65535}
+            step={1}
+            value={exposure.port}
+            disabled={!exposure.enabled}
+            onChange={(event) => patch((d) => { d.mcpServer.port = Number(event.target.value) })}
+          />
+          <span className="hint">{t('settings.mcpExposureLoopback')}</span>
+        </div>
+      </div>
+
+      <div className="field" style={{ marginBottom: 0 }}>
+        <label htmlFor="settings-strain-mcp-token">{t('settings.mcpExposureToken')}</label>
+        <div className="row wrap gap-sm">
+          <input
+            id="settings-strain-mcp-token"
+            type="password"
+            className="mono"
+            style={{ flex: 1, minWidth: 220 }}
+            value={token}
+            placeholder={t('settings.mcpExposureTokenPlaceholder')}
+            readOnly
+          />
+          <button type="button" className="btn btn-sm" disabled={!token} onClick={() => void copy('token', token)}>
+            <IconCopy size={13} /> {copied === 'token' ? t('settings.mcpCopied') : t('settings.mcpCopy')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!exposure.enabled}
+            onClick={() => patch((d) => { delete d.mcpServer.accessToken })}
+          >
+            {t('settings.mcpExposureRegenerate')}
+          </button>
+        </div>
+        <span className="hint">{t('settings.mcpExposureTokenHint')}</span>
+      </div>
+
+      <div className="col gap-xs">
+        <label className="checkbox-row" style={{ fontWeight: 600 }}>
+          <input
+            type="checkbox"
+            checked={exposure.allowWrite}
+            disabled={!exposure.enabled}
+            onChange={(event) => patch((d) => { d.mcpServer.allowWrite = event.target.checked })}
+          />
+          {t('settings.mcpExposureAllowWrite')}
+        </label>
+        <span className="hint">{t('settings.mcpExposureWriteHint')}</span>
+      </div>
+
+      <details>
+        <summary>{t('settings.mcpExposureClientConfig')}</summary>
+        <div className="col gap-sm" style={{ marginTop: 10 }}>
+          <p className="hint" style={{ margin: 0 }}>{t('settings.mcpExposureClientConfigHint')}</p>
+          <pre className="chat-code-block" style={{ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{clientConfig}</pre>
+          <div>
+            <button type="button" className="btn btn-sm" onClick={() => void copy('config', clientConfig)}>
+              <IconCopy size={13} /> {copied === 'config' ? t('settings.mcpCopied') : t('settings.mcpCopyConfig')}
+            </button>
+          </div>
+        </div>
+      </details>
+
+      <details>
+        <summary>{t('settings.mcpExposureTools')}</summary>
+        <div className="grid grid-2" style={{ marginTop: 10 }}>
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 'var(--fs-sm)', marginBottom: 6 }}>{t('settings.mcpExposureReadTools')}</div>
+            <ul className="list-tight hint mono">
+              <li>strain_list_projects</li>
+              <li>strain_get_study</li>
+              <li>strain_search_workspace</li>
+              <li>strain_list_literature</li>
+            </ul>
+          </div>
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 'var(--fs-sm)', marginBottom: 6 }}>{t('settings.mcpExposureWriteTools')}</div>
+            <ul className="list-tight hint mono">
+              <li>strain_create_study</li>
+              <li>strain_control_study</li>
+              <li>strain_continue_study</li>
+              <li>strain_record_experiment_result</li>
+              <li>strain_run_design_simulation</li>
+            </ul>
+          </div>
+        </div>
+      </details>
+
+      {status?.error && <p className="form-error" role="alert" style={{ margin: 0 }}>{status.error}</p>}
+      {copyError && <p className="form-error" role="alert" style={{ margin: 0 }}>{t('settings.mcpCopyFailed')}</p>}
+    </section>
   )
 }
 

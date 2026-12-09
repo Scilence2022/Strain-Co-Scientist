@@ -75,6 +75,9 @@ describe('privileged IPC boundary', () => {
       ftsIndexedRows: 12,
       diskUsage: { sqliteBytes: 4096, campaignsBytes: 2048, totalBytes: 8192 }
     }))
+    const getMcpServerStatus = vi.fn(() => ({
+      enabled: true, running: true, allowWrite: false, url: 'http://127.0.0.1:3927/mcp', toolCount: 4
+    }))
     const rebuildSearchIndex = vi.fn(async () => ({
       ok: true, campaignsIndexed: 2, knowledgeEntriesIndexed: 1, totalIndexedRows: 12, message: 'Rebuilt'
     }))
@@ -89,7 +92,7 @@ describe('privileged IPC boundary', () => {
       message: 'COBRApy 0.29.1 ready.'
     }))
     registerIpc(
-      { getSystemStatus, rebuildSearchIndex, compactStorage, testSimulationSidecar, installSimulationSidecar } as unknown as Engine,
+      { getSystemStatus, getMcpServerStatus, rebuildSearchIndex, compactStorage, testSimulationSidecar, installSimulationSidecar } as unknown as Engine,
       () => true
     )
 
@@ -99,6 +102,7 @@ describe('privileged IPC boundary', () => {
       nodeVersion: '22.16.0',
       ftsIndexedRows: 12
     })
+    await expect(state.handlers.get('getMcpServerStatus')!({})).resolves.toMatchObject({ running: true, toolCount: 4 })
     await expect(state.handlers.get('rebuildSearchIndex')!({})).resolves.toMatchObject({ ok: true, campaignsIndexed: 2 })
     await expect(state.handlers.get('compactStorage')!({})).resolves.toMatchObject({ ok: true })
     await expect(state.handlers.get('testSimulationSidecar')!({}, { enabled: 'yes' }))

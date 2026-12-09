@@ -112,6 +112,13 @@ export const simulationSettingsSchema = z.object({
   modelPaths: z.record(z.string().max(40), z.string().max(1000)).optional()
 })
 
+export const mcpExposureSettingsSchema = z.object({
+  enabled: z.boolean(),
+  port: integer(1024, 65_535),
+  accessToken: z.string().trim().min(16).max(500).optional(),
+  allowWrite: z.boolean()
+})
+
 export const settingsSchema = z.object({
   llm: z.object({
     provider,
@@ -129,6 +136,7 @@ export const settingsSchema = z.object({
     codexomics: server,
     servers: z.array(mcpRegistryServerSchema).max(32).optional()
   }),
+  mcpServer: mcpExposureSettingsSchema,
   run: z.object({
     concurrency: integer(1, MAX_WORKER_CONCURRENCY),
     stepConcurrency: stepConcurrencySchema.optional(),
@@ -295,6 +303,7 @@ const result = z.object({
 export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   getSettings: z.tuple([]), saveSettings: z.tuple([settingsSchema]),
   getSystemStatus: z.tuple([]),
+  getMcpServerStatus: z.tuple([]),
   openDataDirectory: z.tuple([]),
   rebuildSearchIndex: z.tuple([]),
   compactStorage: z.tuple([]),

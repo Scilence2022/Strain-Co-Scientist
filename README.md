@@ -93,7 +93,7 @@ See `src/main/engine/learn/Calibration.ts` and the `Experiments` view.
   **Sonnet 4.6** (`claude-sonnet-4-6`) for Ranking/Proximity/Evolution.
   All per-agent models are configurable in Settings. An OpenAI-compatible
   adapter is also included.
-- `@modelcontextprotocol/sdk` streamable-HTTP client for grounding.
+- `@modelcontextprotocol/sdk` Streamable HTTP client for grounding and local MCP server for external agents.
 - `d3-force` for the proximity map; all other charts are hand-rolled SVG.
 
 ## Grounding via MCP (optional)
@@ -108,6 +108,35 @@ In **Settings → Grounding**, connect either or both servers (with a
 
 When a server is unreachable, the corresponding agent step degrades gracefully
 (the design is annotated rather than failing).
+
+### Expose Strain Co-Scientist to other agents
+
+In **Settings → MCP Servers**, enable **Expose Strain Co-Scientist as an MCP
+Server** and save. The app starts a Streamable HTTP endpoint at
+`http://127.0.0.1:3927/mcp` while it is running. It listens only on loopback and
+requires a generated Bearer token on every request. The settings page shows the
+live status and a copyable client configuration, for example:
+
+```json
+{
+  "mcpServers": {
+    "strain-co-scientist": {
+      "type": "http",
+      "url": "http://127.0.0.1:3927/mcp",
+      "headers": { "Authorization": "Bearer <access-token>" }
+    }
+  }
+}
+```
+
+Read-only mode is the default and exposes `strain_list_projects`,
+`strain_get_study`, `strain_search_workspace`, and `strain_list_literature`.
+Enabling **Allow research mutations and model-backed work** additionally exposes
+`strain_create_study`, `strain_control_study`, `strain_continue_study`,
+`strain_record_experiment_result`, and `strain_run_design_simulation`. Starting
+or continuing research uses the configured model providers and may incur API
+costs. Regenerating the token and saving revokes existing sessions. The token is
+encrypted with the OS credential store when available.
 
 ### Metabolic database lookup
 
@@ -424,7 +453,7 @@ src/
   main/
     engine/      Supervisor, TaskQueue, agents/, tournament/, prompts/
     llm/         provider-agnostic client (Anthropic + OpenAI-compatible)
-    mcp/         deep-research & CodeXomics MCP wrappers
+    mcp/         external MCP clients and the local Strain MCP server
     memory/      persistent context-memory store
     ipc/         typed ipcMain handlers
   preload/       contextBridge typed `window.api`

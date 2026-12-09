@@ -289,4 +289,16 @@ describe('campaign data consistency', () => {
     expect(ordered.map((m) => m.cycle)).toEqual([28, 30])
     expect(previousCycleMetaReview(ordered, ordered[1])?.cycle).toBe(28)
   })
+
+  it('generates and preserves the local MCP access token when applying settings', async () => {
+    const { engine } = await setup()
+    const settings = engine.getSettings()
+    settings.mcpServer = { enabled: true, port: 0, allowWrite: false }
+    const saved = await engine.saveSettings(settings)
+    expect(saved.mcpServer.accessToken).toMatch(/^[a-zA-Z0-9_-]{43}$/)
+    expect(engine.getMcpServerStatus()).toMatchObject({ enabled: true, running: true, toolCount: 4 })
+
+    const savedAgain = await engine.saveSettings(saved)
+    expect(savedAgain.mcpServer.accessToken).toBe(saved.mcpServer.accessToken)
+  })
 })

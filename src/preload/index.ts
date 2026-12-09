@@ -9,6 +9,7 @@ const api: PreloadBridge = {
   getSettings: () => ipcRenderer.invoke('getSettings'),
   saveSettings: (settings) => ipcRenderer.invoke('saveSettings', settings),
   getSystemStatus: () => ipcRenderer.invoke('getSystemStatus'),
+  getMcpServerStatus: () => ipcRenderer.invoke('getMcpServerStatus'),
   openDataDirectory: () => ipcRenderer.invoke('openDataDirectory'),
   rebuildSearchIndex: () => ipcRenderer.invoke('rebuildSearchIndex'),
   compactStorage: () => ipcRenderer.invoke('compactStorage'),

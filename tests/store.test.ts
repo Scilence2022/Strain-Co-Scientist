@@ -242,6 +242,7 @@ describe('persistent memory', () => {
       profiles: { [profileId]: { name: 'Secondary', apiKey: 'sk-ant-secondary' } }
     }
     settings.mcp.deepResearch.accessToken = 'mcp-secret-token'
+    settings.mcpServer = { enabled: true, port: 4321, allowWrite: false, accessToken: 'strain-mcp-secret-token' }
     await store.saveSettings(settings)
 
     const rawOnDisk = JSON.parse(await readFile(join(root, 'settings.json'), 'utf8'))
@@ -249,12 +250,15 @@ describe('persistent memory', () => {
     expect(rawOnDisk.llm.providers.anthropic.apiKey).not.toContain('sk-ant-primary')
     expect(isEncryptedSecret(rawOnDisk.llm.providers.anthropic.profiles[profileId].apiKey)).toBe(true)
     expect(isEncryptedSecret(rawOnDisk.mcp.deepResearch.accessToken)).toBe(true)
+    expect(isEncryptedSecret(rawOnDisk.mcpServer.accessToken)).toBe(true)
+    expect(rawOnDisk.mcpServer.accessToken).not.toContain('strain-mcp-secret-token')
 
     const reopened = new Store(root, testCipher)
     stores.push(reopened)
     expect(reopened.getSettings().llm.providers.anthropic?.apiKey).toBe('sk-ant-primary')
     expect(reopened.getSettings().llm.providers.anthropic?.profiles?.[profileId].apiKey).toBe('sk-ant-secondary')
     expect(reopened.getSettings().mcp.deepResearch.accessToken).toBe('mcp-secret-token')
+    expect(reopened.getSettings().mcpServer).toEqual(settings.mcpServer)
 
     // Gracefully drops undecryptable credentials when keychain encryption is unavailable.
     const unavailableCipher: SecretCipher = { available: false, encrypt: () => '', decrypt: () => '' }
