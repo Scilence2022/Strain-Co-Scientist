@@ -364,7 +364,7 @@ export class Store {
               ...project,
               title: typeof onDisk.title === 'string' && onDisk.title.trim() ? onDisk.title : project.title,
               productTarget: typeof onDisk.productTarget === 'string' && onDisk.productTarget.trim() ? onDisk.productTarget : project.productTarget,
-              description: typeof onDisk.description === 'string' ? onDisk.description : project.description,
+              description: typeof onDisk.description === 'string' ? onDisk.description : undefined,
               createdAt: typeof onDisk.createdAt === 'number' ? onDisk.createdAt : project.createdAt,
               updatedAt: typeof onDisk.updatedAt === 'number' ? onDisk.updatedAt : project.updatedAt
             }
@@ -441,11 +441,22 @@ export class Store {
     // 2) Scan studies inside registered explicit project folders (<projectFolder>/studies/*/study.json).
     for (const project of this.projects.values()) {
       const studiesDir = join(project.folderPath, 'studies')
-      if (!existsSync(studiesDir)) continue
-      for (const entry of readdirSync(studiesDir)) {
+      let entries: string[]
+      try {
+        const info = lstatSync(studiesDir, { throwIfNoEntry: false })
+        if (!info) continue
+        if (!info.isDirectory()) throw new Error('Expected a regular studies directory')
+        entries = readdirSync(studiesDir, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => entry.name)
+      } catch (err) {
+        console.warn(`Could not scan the studies folder for project ${project.id}`, err)
+        continue
+      }
+      for (const entry of entries) {
         const file = join(studiesDir, entry, 'study.json')
-        if (!existsSync(file)) continue
         try {
+          if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) continue
           const snap = normalizeSnapshot(JSON.parse(readFileSync(file, 'utf8')) as CampaignSnapshot)
           this.assertId(snap.campaign.id)
           snap.campaign.projectId = project.id
@@ -620,14 +631,37 @@ export class Store {
         ...(patch.title !== undefined ? { title: patch.title.trim() || existing.title } : {}),
         ...(patch.productTarget !== undefined ? { productTarget: patch.productTarget.trim() || existing.productTarget } : {}),
         ...(patch.description !== undefined ? { description: patch.description.trim() || undefined } : {}),
-        updatedAt: Date.now()
+        updatedAt: Math.max(Date.now(), existing.updatedAt + 1)
       }
+      if (!this.explicitProjectIds.has(projectId)) {
+        this.projects.set(projectId, updated)
+        return structuredClone(updated)
+      }
+
+      const manifest = join(updated.folderPath, 'project.json')
+      const info = await fs.lstat(manifest).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+        throw error
+      })
+      if (!info?.isFile() || JSON.parse(await fs.readFile(manifest, 'utf8'))?.id !== projectId) {
+        throw new Error('The project folder is unavailable or no longer matches this project')
+      }
+
+      // The portable manifest is authoritative. Do not show an edit that failed
+      // to reach disk, or recreate a removed folder while saving metadata.
+      await this.atomicWrite(manifest, updated)
       this.projects.set(projectId, updated)
-      if (this.explicitProjectIds.has(projectId)) {
-        await fs.mkdir(updated.folderPath, { recursive: true })
-        await this.atomicWrite(join(updated.folderPath, 'project.json'), updated)
+      // The registry and index are recoverable from the existing folder on
+      // restart. If a cache write fails, the committed edit still succeeded.
+      try {
         this.sqlite?.upsertProject(updated)
+      } catch (err) {
+        console.warn('Project metadata saved, but the SQLite index could not be updated', err)
+      }
+      try {
         await this.persistProjectsRegistry()
+      } catch (err) {
+        console.warn('Project metadata saved, but the local registry could not be updated', err)
       }
       return structuredClone(updated)
     })
