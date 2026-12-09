@@ -1560,7 +1560,7 @@ export const zhCN = {
   'settings.workerValidationError': '每个已配置的 worker 都需要指定模型且权重必须大于 0。',
 
   'sidebar.purpose.dashboard': '查看当前项目、最新证据和建议的下一步。',
-  'sidebar.purpose.campaigns': '查看并管理当前项目工作空间、独立文件夹、旗下研究及全部项目。',
+  'sidebar.purpose.campaigns': '查看并管理当前项目工作空间、独立文件夹及旗下所有研究。',
   'sidebar.purpose.literature-research': '围绕已确认的宿主和合成途径调研，并记录当前途径的调研进度。',
   'sidebar.purpose.literature': '搜索、导入和管理当前项目的文献及全文。',
   'sidebar.purpose.knowledge': '检索当前项目的文献、设计方案、实验结果、研究总结和知识条目，并维护知识条目。',

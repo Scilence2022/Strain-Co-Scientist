@@ -452,7 +452,8 @@ a {
 }
 .study-table-wrap {
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--r-lg);
+  background: var(--bg-surface);
   overflow-x: auto;
 }
 .study-table-wrap .table th,
@@ -468,45 +469,6 @@ a {
 }
 .table tr.is-selected-row {
   background: var(--accent-wash);
-}
-.projects-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 12px;
-}
-.project-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px 16px;
-  cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease;
-}
-.project-card:hover {
-  border-color: var(--border-strong);
-}
-.project-card.is-active {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
-}
-.project-card-title {
-  font-size: var(--fs-md);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.project-card-folder {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  overflow: hidden;
-}
-.project-card-folder > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .nav-item, .sidebar-toggle {
   display: flex;
