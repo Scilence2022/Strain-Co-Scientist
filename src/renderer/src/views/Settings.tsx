@@ -493,6 +493,17 @@ export function Settings(): JSX.Element {
               <StorageTab
                 status={systemStatus}
                 loading={statusLoading}
+                workspaceRoot={draft.storage?.workspaceRoot ?? ''}
+                onWorkspaceRootChange={(workspaceRoot) =>
+                  setDraft((current) =>
+                    current
+                      ? {
+                          ...current,
+                          storage: workspaceRoot.trim() ? { workspaceRoot: workspaceRoot.trim() } : undefined
+                        }
+                      : current
+                  )
+                }
                 onRefresh={() => void refreshSystemStatus()}
               />
             )}
@@ -668,10 +679,14 @@ function formatStorageBytes(bytes: number): string {
 function StorageTab({
   status,
   loading,
+  workspaceRoot,
+  onWorkspaceRootChange,
   onRefresh
 }: {
   status: SystemStatus | null
   loading: boolean
+  workspaceRoot: string
+  onWorkspaceRootChange: (value: string) => void
   onRefresh: () => void
 }): JSX.Element {
   const { t, number } = useI18n()
@@ -786,6 +801,29 @@ function StorageTab({
               <button type="button" className="btn btn-sm" onClick={() => void handleOpenFolder()}>
                 {t('settings.storageOpenFolder')}
               </button>
+            </div>
+            <div className="field">
+              <label htmlFor="settings-workspace-root">{t('settings.projectsWorkspaceRoot')}</label>
+              <div className="row wrap gap-sm">
+                <input
+                  id="settings-workspace-root"
+                  style={{ flex: 1, minWidth: 220 }}
+                  value={workspaceRoot}
+                  placeholder={status.projectsRoot ?? ''}
+                  onChange={(e) => onWorkspaceRootChange(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={async () => {
+                    const picked = await window.api.pickProjectDirectory()
+                    if (picked) onWorkspaceRootChange(picked)
+                  }}
+                >
+                  {t('projects.chooseFolder')}
+                </button>
+              </div>
+              <span className="hint">{t('settings.projectsWorkspaceRootHint')}</span>
             </div>
             {openError && <p className="form-error" role="alert" style={{ margin: 0 }}>{openError}</p>}
             <div className="grid grid-3">

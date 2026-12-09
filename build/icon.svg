@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="120" y1="80" x2="904" y2="944" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1b2836" />
+      <stop offset="55%" stop-color="#131c26" />
+      <stop offset="100%" stop-color="#0d141c" />
+    </linearGradient>
+    <radialGradient id="glow" cx="512" cy="512" r="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3fb6a8" stop-opacity="0.16" />
+      <stop offset="65%" stop-color="#3fb6a8" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#3fb6a8" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="ring" x1="210" y1="200" x2="820" y2="830" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#76efe0" />
+      <stop offset="55%" stop-color="#45bfb0" />
+      <stop offset="100%" stop-color="#288d82" />
+    </linearGradient>
+    <linearGradient id="spark" x1="680" y1="176" x2="848" y2="344" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9cf7eb" />
+      <stop offset="100%" stop-color="#46c4b5" />
+    </linearGradient>
+    <linearGradient id="rim" x1="120" y1="56" x2="904" y2="968" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6ce5d6" stop-opacity="0.34" />
+      <stop offset="45%" stop-color="#3fb6a8" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.06" />
+    </linearGradient>
+  </defs>
+
+  <!-- Squircle container (macOS optical proportions) -->
+  <rect x="56" y="56" width="912" height="912" rx="208" fill="url(#bg)" />
+  <rect x="56" y="56" width="912" height="912" rx="208" fill="url(#glow)" />
+  <rect x="60" y="60" width="904" height="904" rx="204" stroke="url(#rim)" stroke-width="8" />
+
+  <!-- Outer open circular plasmid ring (Proposal A) -->
+  <path
+    d="M 828.3 433.1 A 326 326 0 1 1 634.1 209.7"
+    stroke="url(#ring)"
+    stroke-width="52"
+    stroke-linecap="round"
+  />
+
+  <!-- Rational discovery 4-point spark in the plasmid edit gap -->
+  <path
+    d="M 764 176 Q 764 260 848 260 Q 764 260 764 344 Q 764 260 680 260 Q 764 260 764 176 Z"
+    fill="url(#spark)"
+  />
+
+  <!-- Inner hexagonal metabolic scaffold (Proposal C) -->
+  <path
+    d="M 512 324 L 674.8 418 L 674.8 606 L 512 700 L 349.2 606 L 349.2 418 Z"
+    stroke="#4ccabb"
+    stroke-opacity="0.38"
+    stroke-width="18"
+    stroke-linejoin="round"
+  />
+
+  <!-- Three-way metabolic flux pathways -->
+  <path
+    d="M 512 512 L 512 324 M 512 512 L 674.8 606 M 512 512 L 349.2 606"
+    stroke="#e8f0f6"
+    stroke-width="34"
+    stroke-linecap="round"
+  />
+
+  <!-- Terminal metabolite nodes (target flux node accented in teal) -->
+  <circle cx="512" cy="324" r="35" fill="#e8f0f6" />
+  <circle cx="349.2" cy="606" r="35" fill="#e8f0f6" />
+  <circle cx="674.8" cy="606" r="35" fill="#6ce5d6" />
+
+  <!-- Central catalytic hub -->
+  <circle cx="512" cy="512" r="64" fill="#4ccabb" />
+  <circle cx="512" cy="512" r="27" fill="#101820" />
+</svg>

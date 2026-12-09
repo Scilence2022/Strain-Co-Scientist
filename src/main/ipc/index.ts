@@ -147,6 +147,43 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
 
     exportFile: (input) => exportFile(input),
 
+    listProjects: () => engine.listProjects(),
+    createProject: (input) => engine.createProject(input),
+    updateProject: (projectId, patch) => engine.updateProject(projectId, patch),
+    deleteProject: (projectId, deleteFiles) => engine.deleteProject(projectId, deleteFiles),
+    openProjectFolder: async (projectId) => {
+      const dir = engine.projectDirectory(projectId)
+      const error = await shell.openPath(dir)
+      if (error) throw new Error(error)
+    },
+    getProjectFolderSummary: (projectId) => engine.getProjectFolderSummary(projectId),
+    pickProjectDirectory: async () => {
+      const options = {
+        properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>
+      }
+      const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? undefined
+      const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+      return result.canceled || !result.filePaths[0] ? null : result.filePaths[0]
+    },
+    attachProjectFolder: async (folderPath?: string) => {
+      let target = folderPath?.trim()
+      if (!target) {
+        const options = {
+          properties: ['openDirectory'] as Array<'openDirectory'>
+        }
+        const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? undefined
+        const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+        if (picked.canceled || !picked.filePaths[0]) return { ok: false, cancelled: true }
+        target = picked.filePaths[0]
+      }
+      try {
+        const attached = await engine.attachProjectFolder(target)
+        return { ok: true, ...attached }
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : String(err) }
+      }
+    },
+
     listCampaigns: () => engine.listCampaigns(),
     createCampaign: (input) => engine.createCampaign(input),
     deleteCampaign: (id) => engine.deleteCampaign(id),

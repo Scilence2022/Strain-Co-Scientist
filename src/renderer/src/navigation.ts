@@ -5,43 +5,43 @@ import {
   IconLog, IconMap, IconMonitor, IconOverview, IconTarget, IconTournament
 } from './components/Icons'
 
-interface Destination {
+export interface Destination {
   key: ViewKey
   label: MessageKey
   icon: typeof IconDashboard
 }
 
+/** Project-level shared modules (shared across all studies inside the active Project). */
+export const projectNavigation: Destination[] = [
+  { key: 'campaigns', label: 'common.researchProjects', icon: IconCampaigns },
+  { key: 'literature', label: 'literature.title', icon: IconOverview },
+  { key: 'knowledge', label: 'knowledge.title', icon: IconLog }
+]
+
+/** Study-level DBTL workflow modules for the currently selected Study. */
+export const studyWorkflowNavigation: Destination[] = [
+  { key: 'dashboard', label: 'common.researchWorkbench', icon: IconDashboard },
+  { key: 'hosts', label: 'common.hostSelection', icon: IconBeaker },
+  { key: 'pathways', label: 'common.synthesisPathways', icon: IconGraph },
+  { key: 'literature-research', label: 'literature.step', icon: IconOverview },
+  { key: 'designs', label: 'common.candidateDesigns', icon: IconTarget },
+  { key: 'experiments', label: 'common.experimentsResults', icon: IconExperiment },
+  { key: 'overview', label: 'common.engineeringRoadmap', icon: IconOverview },
+  { key: 'expert', label: 'common.researchGuidance', icon: IconExpert }
+]
+
+/** Study-level analysis & monitoring modules (collapsible in the sidebar). */
+export const studyAnalysisNavigation: Destination[] = [
+  { key: 'monitor', label: 'navigation.researchMonitor', icon: IconMonitor },
+  { key: 'tournament', label: 'navigation.designTournament', icon: IconTournament },
+  { key: 'proximity', label: 'navigation.designSimilarityMap', icon: IconMap },
+  { key: 'log', label: 'common.activityLog', icon: IconLog }
+]
+
 export const navigation: { label: MessageKey; items: Destination[] }[] = [
-  {
-    label: 'navigation.workspace',
-    items: [
-      { key: 'dashboard', label: 'common.researchWorkbench', icon: IconDashboard },
-      { key: 'campaigns', label: 'common.researchProjects', icon: IconCampaigns },
-      { key: 'literature', label: 'literature.title', icon: IconOverview },
-      { key: 'knowledge', label: 'knowledge.title', icon: IconLog }
-    ]
-  },
-  {
-    label: 'navigation.labWorkflow',
-    items: [
-      { key: 'hosts', label: 'common.hostSelection', icon: IconBeaker },
-      { key: 'pathways', label: 'common.synthesisPathways', icon: IconGraph },
-      { key: 'literature-research', label: 'literature.step', icon: IconOverview },
-      { key: 'designs', label: 'common.candidateDesigns', icon: IconTarget },
-      { key: 'experiments', label: 'common.experimentsResults', icon: IconExperiment },
-      { key: 'overview', label: 'common.engineeringRoadmap', icon: IconOverview },
-      { key: 'expert', label: 'common.researchGuidance', icon: IconExpert }
-    ]
-  },
-  {
-    label: 'navigation.analysis',
-    items: [
-      { key: 'monitor', label: 'navigation.researchMonitor', icon: IconMonitor },
-      { key: 'tournament', label: 'navigation.designTournament', icon: IconTournament },
-      { key: 'proximity', label: 'navigation.designSimilarityMap', icon: IconMap },
-      { key: 'log', label: 'common.activityLog', icon: IconLog }
-    ]
-  }
+  { label: 'navigation.projectSection', items: projectNavigation },
+  { label: 'navigation.labWorkflow', items: studyWorkflowNavigation },
+  { label: 'navigation.analysis', items: studyAnalysisNavigation }
 ]
 
 export const destinations = navigation.flatMap((group) => group.items)

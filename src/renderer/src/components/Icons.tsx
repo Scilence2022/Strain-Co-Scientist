@@ -274,3 +274,28 @@ export const IconArrowLeft = (p: P) => (
     </>
   </S>
 )
+
+export const IconFolder = (p: P) => (
+  <S {...p}>
+    <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.7l2 2.5h8.3A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" />
+  </S>
+)
+
+export const IconFolderOpen = (p: P) => (
+  <S {...p}>
+    <>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1.5" />
+      <path d="M3 11.5h18l-1.8 7A2 2 0 0 1 17.3 20H5.5a2 2 0 0 1-2-1.7L2.6 12a.5.5 0 0 1 .4-.5Z" />
+    </>
+  </S>
+)
+
+export const IconLayers = (p: P) => (
+  <S {...p}>
+    <>
+      <path d="m12 3 9 4.5-9 4.5-9-4.5Z" />
+      <path d="m3 12 9 4.5 9-4.5" />
+      <path d="m3 16.5 9 4.5 9-4.5" />
+    </>
+  </S>
+)

@@ -15,6 +15,7 @@ import type {
 import type {
   AppSettings,
   LabContext,
+  Project,
   Campaign,
   CampaignSnapshot,
   Review,
@@ -47,10 +48,47 @@ import type {
 } from './chat'
 export type { SaveStrainInstanceInput }
 
-/** Payload to create a campaign (id/timestamps assigned by main). */
+/** Payload to create a top-level project with its own folder. */
+export interface CreateProjectInput {
+  title: string
+  productTarget: string
+  description?: string
+  /** Optional parent directory or explicit target folder path. */
+  folderPath?: string
+}
+
+/** Payload to update editable metadata on an existing project. */
+export interface UpdateProjectInput {
+  title?: string
+  productTarget?: string
+  description?: string
+}
+
+export interface ProjectFolderSubdirSummary {
+  name: string
+  fileCount: number
+  totalBytes: number
+}
+
+export interface ProjectFolderSummary {
+  projectId: string
+  folderPath: string
+  exists: boolean
+  subfolders: ProjectFolderSubdirSummary[]
+}
+
+export interface AttachProjectFolderResult {
+  ok: boolean
+  cancelled?: boolean
+  project?: Project
+  studiesLoaded?: number
+  message?: string
+}
+
+/** Payload to create a study/campaign (id/timestamps assigned by main). */
 export type CreateCampaignInput = Omit<
   Campaign,
-  'id' | 'createdAt' | 'updatedAt' | 'status' | 'researchPlan' | 'engineering' | 'literatureResearchByPathway'
+  'id' | 'createdAt' | 'updatedAt' | 'status' | 'researchPlan' | 'engineering' | 'literatureResearchByPathway' | 'studyFolderName'
 >
 
 /** A manually-authored design contributed by the scientist (expert-in-the-loop). */
@@ -185,6 +223,8 @@ export interface SystemStatus {
   electronVersion?: string
   credentialEncryptionAvailable: boolean
   dataDirectory: string
+  projectsRoot?: string
+  projectCount?: number
   campaignCount: number
   ftsIndexedRows: number
   diskUsage: {
@@ -282,7 +322,17 @@ export interface IpcApi {
   // File export (native save dialog)
   exportFile(input: ExportFileInput): Promise<ExportFileResult>
 
-  // Campaign lifecycle
+  // Projects (top-level folders owning 1..N studies, shared literature & knowledge)
+  listProjects(): Promise<Project[]>
+  createProject(input: CreateProjectInput): Promise<Project>
+  updateProject(projectId: string, patch: UpdateProjectInput): Promise<Project>
+  deleteProject(projectId: string, deleteFiles?: boolean): Promise<void>
+  openProjectFolder(projectId: string): Promise<void>
+  getProjectFolderSummary(projectId: string): Promise<ProjectFolderSummary>
+  pickProjectDirectory(): Promise<string | null>
+  attachProjectFolder(folderPath?: string): Promise<AttachProjectFolderResult>
+
+  // Campaign (Study) lifecycle
   listCampaigns(): Promise<Campaign[]>
   createCampaign(input: CreateCampaignInput): Promise<Campaign>
   deleteCampaign(id: string): Promise<void>
@@ -336,6 +386,8 @@ export type IpcApiChannel = keyof IpcApi
 
 /** Event channels: main → renderer, push. */
 export type EngineEvent =
+  | { kind: 'project-upsert'; project: Project }
+  | { kind: 'project-deleted'; projectId: string }
   | { kind: 'campaign-upsert'; campaignId: string; campaign: Campaign }
   | { kind: 'activity'; campaignId: string; event: ActivityEvent }
   | { kind: 'statistics'; campaignId: string; stats: SystemStatistics }

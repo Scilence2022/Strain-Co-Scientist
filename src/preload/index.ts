@@ -49,6 +49,15 @@ const api: PreloadBridge = {
 
   exportFile: (input) => ipcRenderer.invoke('exportFile', input),
 
+  listProjects: () => ipcRenderer.invoke('listProjects'),
+  createProject: (input) => ipcRenderer.invoke('createProject', input),
+  updateProject: (projectId, patch) => ipcRenderer.invoke('updateProject', projectId, patch),
+  deleteProject: (projectId, deleteFiles) => ipcRenderer.invoke('deleteProject', projectId, deleteFiles),
+  openProjectFolder: (projectId) => ipcRenderer.invoke('openProjectFolder', projectId),
+  getProjectFolderSummary: (projectId) => ipcRenderer.invoke('getProjectFolderSummary', projectId),
+  pickProjectDirectory: () => ipcRenderer.invoke('pickProjectDirectory'),
+  attachProjectFolder: (folderPath) => ipcRenderer.invoke('attachProjectFolder', folderPath),
+
   listCampaigns: () => ipcRenderer.invoke('listCampaigns'),
   createCampaign: (input) => ipcRenderer.invoke('createCampaign', input),
   deleteCampaign: (id) => ipcRenderer.invoke('deleteCampaign', id),

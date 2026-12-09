@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeImage, nativeTheme, shell } from 'electron'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ENGINE_EVENT_CHANNEL, type EngineEvent } from '@shared/ipc'
@@ -9,7 +10,17 @@ let mainWindow: BrowserWindow | null = null
 let engine: Engine | null = null
 const rendererUrl = new URL(process.env['ELECTRON_RENDERER_URL'] ?? pathToFileURL(join(__dirname, '../renderer/index.html')).href).href
 
+function resolveAppIconPath(): string | undefined {
+  const candidates = [
+    join(app.getAppPath(), 'build/icon.png'),
+    join(__dirname, '../../build/icon.png'),
+    join(process.resourcesPath, 'icon.png')
+  ]
+  return candidates.find((candidate) => existsSync(candidate))
+}
+
 function createWindow(): void {
+  const iconPath = resolveAppIconPath()
   mainWindow = new BrowserWindow({
     width: 1480,
     height: 940,
@@ -17,6 +28,7 @@ function createWindow(): void {
     minHeight: 700,
     show: false,
     backgroundColor: '#11161d',
+    ...(iconPath ? { icon: iconPath } : {}),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -55,6 +67,13 @@ function emitEngineEvent(event: EngineEvent): void {
 
 app.whenReady().then(() => {
   nativeTheme.themeSource = 'dark'
+  if (process.platform === 'darwin' && app.dock) {
+    const iconPath = resolveAppIconPath()
+    if (iconPath) {
+      const image = nativeImage.createFromPath(iconPath)
+      if (!image.isEmpty()) app.dock.setIcon(image)
+    }
+  }
   engine = new Engine(emitEngineEvent)
   registerIpc(engine, (event) => {
     return event.sender === mainWindow?.webContents &&

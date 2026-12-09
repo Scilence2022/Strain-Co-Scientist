@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import type { CampaignSnapshot } from '@shared/domain'
+import type { CampaignSnapshot, Project } from '@shared/domain'
 import type { ChatMessage } from '@shared/chat'
 import type { GlobalSearchHit } from '@shared/ipc'
 import type { KnowledgeEntry, KnowledgeEntryTier } from '@shared/knowledge'
@@ -73,6 +73,15 @@ export class SqliteStorage {
       PRAGMA synchronous = NORMAL;
       PRAGMA foreign_keys = ON;
 
+      CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        updated_at INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        product_target TEXT NOT NULL,
+        folder_path TEXT NOT NULL,
+        project_json TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS campaigns (
         id TEXT PRIMARY KEY,
         updated_at INTEGER NOT NULL,
@@ -119,6 +128,51 @@ export class SqliteStorage {
       CREATE INDEX IF NOT EXISTS idx_chat_messages_scope_created
         ON chat_messages(scope_id, created_at);
     `)
+  }
+
+  listProjects(): Project[] {
+    if (this.closed) return []
+    const rows = this.db.prepare('SELECT project_json FROM projects ORDER BY updated_at DESC').all()
+    const projects: Project[] = []
+    for (const row of rows) {
+      try {
+        projects.push(JSON.parse(String(row.project_json)) as Project)
+      } catch {
+        // Skip damaged rows rather than failing startup.
+      }
+    }
+    return projects
+  }
+
+  upsertProject(project: Project): void {
+    if (this.closed) return
+    this.db.prepare(`
+      INSERT INTO projects (id, updated_at, title, product_target, folder_path, project_json)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        updated_at = excluded.updated_at,
+        title = excluded.title,
+        product_target = excluded.product_target,
+        folder_path = excluded.folder_path,
+        project_json = excluded.project_json
+    `).run(
+      project.id,
+      project.updatedAt,
+      project.title,
+      project.productTarget,
+      project.folderPath,
+      JSON.stringify(project)
+    )
+  }
+
+  deleteProject(id: string): void {
+    if (this.closed) return
+    this.runTransaction(() => {
+      this.db.prepare('DELETE FROM projects WHERE id = ?').run(id)
+      this.db.prepare('DELETE FROM knowledge_entries WHERE campaign_id = ?').run(id)
+      this.db.prepare('DELETE FROM search_fts WHERE campaign_id = ?').run(id)
+      this.db.prepare('DELETE FROM chat_messages WHERE scope_id = ?').run(id)
+    })
   }
 
   listCampaignSnapshots(): CampaignSnapshot[] {
@@ -207,12 +261,16 @@ export class SqliteStorage {
     this.runTransaction(tx)
   }
 
-  deleteCampaign(id: string): void {
+  deleteCampaign(id: string, preserveKnowledge = false): void {
     if (this.closed) return
     this.runTransaction(() => {
       this.db.prepare('DELETE FROM campaigns WHERE id = ?').run(id)
-      this.db.prepare('DELETE FROM knowledge_entries WHERE campaign_id = ?').run(id)
-      this.db.prepare('DELETE FROM search_fts WHERE campaign_id = ?').run(id)
+      if (!preserveKnowledge) {
+        this.db.prepare('DELETE FROM knowledge_entries WHERE campaign_id = ?').run(id)
+        this.db.prepare('DELETE FROM search_fts WHERE campaign_id = ?').run(id)
+      } else {
+        this.db.prepare("DELETE FROM search_fts WHERE campaign_id = ? AND kind != 'knowledge'").run(id)
+      }
       this.db.prepare('DELETE FROM chat_messages WHERE scope_id = ?').run(id)
     })
   }

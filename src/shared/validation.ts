@@ -132,6 +132,7 @@ export const settingsSchema = z.object({
   ),
   safety: z.object({ enforceBiosafety: z.boolean() }),
   simulation: simulationSettingsSchema.optional(),
+  storage: z.object({ workspaceRoot: z.string().trim().max(1000).optional() }).optional(),
   ui: z.object({ theme: z.enum(['dark', 'light']), locale: z.enum(['en', 'zh-CN']).optional() })
 })
 
@@ -223,7 +224,21 @@ const engineeringDecisionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('clear-pathway') })
 ])
 
+export const projectInputSchema = z.object({
+  title: required,
+  productTarget: required,
+  description: text.optional(),
+  folderPath: z.string().trim().max(1000).optional()
+})
+
+export const projectUpdateSchema = z.object({
+  title: required.optional(),
+  productTarget: required.optional(),
+  description: text.optional()
+})
+
 export const campaignInputSchema = z.object({
+  projectId: id.optional(),
   title: text.trim(), productTarget: required, goal: required,
   host: z.object({ ...hostShape, preset: z.enum([...hostPresets, 'agnostic']) })
     .refine(namedHost, 'Custom hosts require a name'),
@@ -314,6 +329,14 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   removeKnowledgeProposal: z.tuple([id, id]),
   exportProjectArchive: z.tuple([id]),
   importProjectArchive: z.union([z.tuple([]), z.tuple([z.string().max(50_000_000).optional()])]),
+  listProjects: z.tuple([]),
+  createProject: z.tuple([projectInputSchema]),
+  updateProject: z.tuple([id, projectUpdateSchema]),
+  deleteProject: z.union([z.tuple([id]), z.tuple([id, z.boolean().optional()])]),
+  openProjectFolder: z.tuple([id]),
+  getProjectFolderSummary: z.tuple([id]),
+  pickProjectDirectory: z.tuple([]),
+  attachProjectFolder: z.union([z.tuple([]), z.tuple([z.string().trim().max(1000).optional()])]),
   listCampaigns: z.tuple([]), createCampaign: z.tuple([campaignInputSchema]), deleteCampaign: z.tuple([id]), getSnapshot: z.tuple([id]),
   updateTournamentConfig: z.tuple([id, tournamentConfigSchema]),
   suggestEngineeringOptions: z.tuple([id, z.enum(['hosts', 'pathways'])]),

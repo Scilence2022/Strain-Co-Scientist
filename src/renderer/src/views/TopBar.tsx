@@ -11,7 +11,7 @@ import { shouldReviewLiterature } from '@shared/literature'
 
 export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): JSX.Element {
   const { t } = useI18n()
-  const { selectedId, view, snapshot, settings, setView } = useStore()
+  const { selectedId, selectedProjectId, projects, view, snapshot, settings, setView } = useStore()
   const chatOpen = useChatStore((s) => s.open)
   const toggleChat = useChatStore((s) => s.toggleOpen)
   const [busy, setBusy] = useState(false)
@@ -36,6 +36,8 @@ export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): J
   )
 
   const title = t(destinations.find((item) => item.key === view)?.label ?? 'common.settings')
+  const activeProject = projects.find((p) => p.id === selectedProjectId) ?? null
+  const showBreadcrumb = !showProjectPicker && activeProject && campaign && view !== 'campaigns' && view !== 'settings'
 
   const onStart = () => (selectedId ? window.api.startCampaign(selectedId) : undefined)
   const onPause = () => (selectedId ? window.api.pauseCampaign(selectedId) : undefined)
@@ -58,10 +60,19 @@ export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): J
 
   return (
     <header className="topbar">
-      <div className="topbar-title">{title}</div>
+      <div className="topbar-heading">
+        <div className="topbar-title">{title}</div>
+        {showBreadcrumb && (
+          <div className="topbar-breadcrumb" title={`${activeProject.title} / ${campaign.title}`}>
+            <span>{activeProject.title}</span>
+            <span className="topbar-sep" aria-hidden="true">/</span>
+            <span className="topbar-breadcrumb-study">{campaign.title}</span>
+          </div>
+        )}
+      </div>
       <div className="topbar-spacer" />
 
-      {showProjectPicker && <ProjectPicker />}
+      {showProjectPicker && <ProjectPicker compact />}
 
       {campaign && (
         <div className="row gap-sm">

@@ -63,19 +63,29 @@ export class LiteratureFullText {
 
   constructor(private readonly store: Store, private readonly extract = extractAttachmentText) {}
 
+  private resolveKey(idOrCampaignId: string): string | null {
+    try {
+      return this.store.resolveProjectId(idOrCampaignId)
+    } catch {
+      return null
+    }
+  }
+
   /** Bring a project's index up to date with its attachments; concurrent calls share one job. */
   index(projectId: string): Promise<void> {
-    const running = this.jobs.get(projectId)
+    const key = this.resolveKey(projectId) ?? projectId
+    const running = this.jobs.get(key)
     if (running) return running.done
     const job: Job = { cancelled: false, done: Promise.resolve() }
-    job.done = this.build(projectId, job).finally(() => { this.jobs.delete(projectId) })
-    this.jobs.set(projectId, job)
+    job.done = this.build(key, job).finally(() => { this.jobs.delete(key) })
+    this.jobs.set(key, job)
     return job.done
   }
 
   async search(projectId: string, query: string): Promise<LiteratureFullTextResult> {
-    await this.index(projectId)
-    const state = this.indexes.get(projectId)
+    const key = this.resolveKey(projectId) ?? projectId
+    await this.index(key)
+    const state = this.indexes.get(key)
     if (!state) return { matches: [], status: { total: 0, indexed: 0, unreadable: 0 } }
     const results = query.trim() ? state.index.search(query) : []
     const grouped = new Map<string, LiteraturePassageMatch>()
@@ -94,13 +104,18 @@ export class LiteratureFullText {
 
   /** Stop indexing a project that is being deleted and drop its in-memory index. */
   forget(projectId: string): void {
-    const job = this.jobs.get(projectId)
-    if (job) job.cancelled = true
-    this.indexes.delete(projectId)
+    const keys = new Set([projectId])
+    const resolved = this.resolveKey(projectId)
+    if (resolved) keys.add(resolved)
+    for (const key of keys) {
+      const job = this.jobs.get(key)
+      if (job) job.cancelled = true
+      this.indexes.delete(key)
+    }
   }
 
   private async build(projectId: string, job: Job): Promise<void> {
-    if (!this.store.getCampaign(projectId)) {
+    if (!this.store.getProject(projectId) && !this.store.getCampaign(projectId)) {
       this.indexes.delete(projectId)
       return
     }
