@@ -1525,6 +1525,58 @@ input, select, textarea { font-size: 14px; }
 .pathway-reaction-form fieldset { min-width: 0; }
 .pathway-reaction-form legend { padding: 0 6px; color: var(--text-muted); }
 
+/* Synthesis pathway internal tabs */
+.pathway-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+}
+.pathway-tabs::-webkit-scrollbar {
+  display: none;
+}
+.pathway-tabs .tab {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  border-bottom: none;
+  margin-bottom: 0;
+  scroll-snap-align: start;
+}
+.pathway-tabs .tab[aria-selected='true'] {
+  color: var(--accent-strong);
+}
+.pathway-tabs .tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 2px solid var(--accent);
+}
+.pathway-tabs .tab-count {
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font: 11px var(--font-mono);
+  padding: 2px 6px;
+}
+.pathway-tabs .tab[aria-selected='true'] .tab-count {
+  border-color: var(--accent-dim);
+  background: var(--accent-wash);
+  color: var(--accent-strong);
+}
+.pathway-tabs .tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.pathway-tab-panels {
+  min-width: 0;
+}
+
 /* Manual pathway studio & metabolic database selector */
 .manual-pathway-studio .card-subtitle { margin: 0; font-size: var(--fs-lg); line-height: 1.35; }
 .manual-pathway-divider { border-top: 1px solid var(--border); padding-top: 20px; }
