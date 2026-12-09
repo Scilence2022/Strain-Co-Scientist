@@ -34,6 +34,8 @@ import {
 } from './ManualPathwayBuilder'
 import { useAiContext } from '../hooks/useAiContext'
 
+type PathwayTab = 'options' | 'builder' | 'database'
+
 export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.Element {
   const { t, locale } = useI18n()
   const { snapshot, settings, setView, suggestOptions, planningSuggestions, workspaceTasks, runWorkspaceTask } = useStore()
@@ -41,25 +43,46 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
   const currentHostOpt = campaign ? selectedHost(campaign) : undefined
   const currentPathwayOpt = campaign ? selectedPathway(campaign) : undefined
   const currentHostKey = campaign ? `${campaign.id}:${hostKey(effectiveHost(campaign))}` : ''
+  const [pathwayTab, setPathwayTab] = useState<PathwayTab>('options')
   const [pathwayDraft, setPathwayDraft] = useState<PathwayBuilderDraft>(() => emptyPathwayDraft())
   const [builderNote, setBuilderNote] = useState('')
-  const builderSectionRef = useRef<HTMLDivElement>(null)
+  const tabRefs = useRef<Partial<Record<PathwayTab, HTMLButtonElement | null>>>({})
+
+  const activePathwayTab: PathwayTab =
+    campaign && effectiveHost(campaign).preset === 'agnostic' && pathwayTab === 'builder'
+      ? 'options'
+      : pathwayTab
+
+  const selectPathwayTab = (next: PathwayTab, focusTab = false) => {
+    setPathwayTab(next)
+    requestAnimationFrame(() => {
+      const el = tabRefs.current[next]
+      if (focusTab) el?.focus()
+      el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+  }
 
   useEffect(() => {
     setPathwayDraft(emptyPathwayDraft())
     setBuilderNote('')
+    setPathwayTab('options')
   }, [currentHostKey])
+
+  const draftReactions = useMemo(
+    () => pathwayDraft.reactions.map(builderRowToPathwayReaction),
+    [pathwayDraft.reactions]
+  )
 
   useAiContext(
     campaign
       ? {
-          subView: stage,
+          subView: stage === 'pathways' ? activePathwayTab : stage,
           ...(currentHostOpt ? { selectedHostOptionId: currentHostOpt.id } : {}),
           ...(currentPathwayOpt ? { selectedPathwayId: currentPathwayOpt.id } : {}),
           summary:
             stage === 'hosts'
               ? `Host selection (${formatHost(effectiveHost(campaign))})`
-              : `Pathways (${currentPathwayOpt?.title ?? 'none selected'})`
+              : `Pathways — ${activePathwayTab} (${currentPathwayOpt?.title ?? 'none selected'})`
         }
       : { subView: stage, summary: `Engineering planning (${stage})` }
   )
@@ -73,9 +96,85 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
   const startEditingPathway = (option: PathwayOption) => {
     setPathwayDraft(pathwayOptionToBuilderDraft(option))
     setBuilderNote(t('builder.loadedForEditing', { title: option.title }))
-    requestAnimationFrame(() => {
-      builderSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    selectPathwayTab('builder')
+  }
+
+  const handleLoadAsDraft = (
+    ref: Exclude<MetabolicReferenceData, { kind: 'enzyme' }>,
+    selectedReactions: ReferenceReaction[]
+  ) => {
+    setPathwayDraft(createDraftFromReference(ref, selectedReactions, t('builder.defaultImportedLimitations')))
+    setBuilderNote(t('database.replacedBuilderDraft', { count: selectedReactions.length, name: ref.name }))
+    selectPathwayTab('builder')
+  }
+
+  const handleAddReactionsToDraft = (
+    ref: Exclude<MetabolicReferenceData, { kind: 'enzyme' }>,
+    selectedReactions: ReferenceReaction[]
+  ) => {
+    const incoming = selectedReactions.map((r) => referenceReactionToPathwayReaction(r, ref.id))
+    const previewMerged = mergeUniqueReactions(draftReactions, incoming)
+
+    setPathwayDraft((current) => {
+      const existing = current.reactions.map(builderRowToPathwayReaction)
+      const prevTopology = analyzePathwayReactions(existing)
+      const merged = mergeUniqueReactions(existing, incoming)
+      const nextRows = [
+        ...current.reactions,
+        ...merged.reactions.slice(existing.length).map((r) => pathwayReactionToBuilderRow(r, false))
+      ]
+      const topology = analyzePathwayReactions(merged.reactions)
+
+      // Ensure the KEGG source citation is recorded if not already present.
+      const hasUrl = current.citations.some((c) => c.url.trim() === ref.url)
+      const nonEmptyCitations = current.citations.filter((c) => c.title.trim() || c.url.trim())
+      const nextCitations = hasUrl
+        ? current.citations
+        : [
+            ...nonEmptyCitations,
+            { id: Date.now() + Math.floor(Math.random() * 1000), title: `KEGG ${ref.id}: ${ref.name}`, url: ref.url, note: '' }
+          ]
+
+      const autoSteps = !current.stepsCount.trim() || current.stepsCount.trim() === String(existing.length)
+      const autoBasis = !current.stepBasis.trim() || (!!prevTopology.suggestedBasis && current.stepBasis.trim() === prevTopology.suggestedBasis)
+
+      return {
+        ...current,
+        title: current.title.trim() ? current.title : `${ref.name} (${ref.id})`,
+        evidence: current.title.trim() ? current.evidence : 'reported-other-host',
+        summary: current.summary.trim()
+          ? current.summary
+          : (ref.description?.trim() || `${ref.name} (${ref.id})${topology.suggestedBasis ? ` — ${topology.suggestedBasis}` : ''}`),
+        limitations: current.limitations.trim()
+          ? current.limitations
+          : t('builder.defaultImportedLimitations'),
+        stepsCount: autoSteps ? String(merged.reactions.length) : current.stepsCount,
+        stepBasis: autoBasis ? (topology.suggestedBasis || `${ref.id} (${merged.reactions.length})`) : current.stepBasis,
+        citations: nextCitations.length ? nextCitations : current.citations,
+        reactions: nextRows
+      }
     })
+
+    if (previewMerged.added > 0) {
+      setBuilderNote(
+        previewMerged.skippedDuplicates > 0
+          ? t('builder.appendedWithDuplicates', { added: previewMerged.added, skipped: previewMerged.skippedDuplicates })
+          : t('database.appendedToBuilder', { count: previewMerged.added })
+      )
+    } else if (previewMerged.skippedDuplicates > 0) {
+      setBuilderNote(t('builder.allReactionsAlreadyInDraft'))
+    }
+  }
+
+  const handleRemoveDraftReaction = (reactionId: string) => {
+    const normalized = reactionId.trim().toUpperCase()
+    setPathwayDraft((current) => ({
+      ...current,
+      reactions: current.reactions.filter((row) =>
+        row.reactionId.trim().toUpperCase() !== normalized &&
+        !row.name.trim().toUpperCase().startsWith(normalized)
+      )
+    }))
   }
 
   const host = effectiveHost(campaign)
@@ -146,6 +245,31 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
       effort: settings?.assistant?.effort
     })
   }
+
+  const saveFromBuilder = async (decision: EngineeringDecision): Promise<boolean> => {
+    const ok = await decide(decision)
+    if (ok) selectPathwayTab('options')
+    return ok
+  }
+
+  const pathwayTabs: { id: PathwayTab; label: string; count?: number; highlight?: boolean }[] =
+    host.preset === 'agnostic'
+      ? [
+          { id: 'options', label: t('planning.tabs.options') },
+          { id: 'database', label: t('planning.tabs.database') }
+        ]
+      : [
+          { id: 'options', label: t('planning.tabs.options'), count: pathways.length },
+          {
+            id: 'builder',
+            label: t('planning.tabs.builder'),
+            count: pathwayDraft.reactions.length > 0 ? pathwayDraft.reactions.length : undefined,
+            highlight: !!pathwayDraft.editingOptionId
+          },
+          { id: 'database', label: t('planning.tabs.database') }
+        ]
+
+  const hasDraftContent = pathwayDraft.reactions.length > 0 || !!pathwayDraft.title.trim() || !!pathwayDraft.summary.trim()
 
   return (
     <div className="page col gap-lg engineering-planning">
@@ -219,71 +343,180 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
           </section>
           <HostEditor key={hostOption?.id ?? 'brief'} host={host} disabled={editingDisabled} onSave={decide} />
         </>
-      ) : host.preset === 'agnostic' ? (
-        <>
-          <SuggestionFeedback stage={feedbackStage} suggestion={suggestion} />
-          <Empty title={t('planning.chooseAHostToComparePathways')}
-            action={
-              <div className="row wrap gap-sm">
-                <button className="btn btn-primary" onClick={() => setView('hosts')}>{t('planning.chooseHost')}</button>
-                <button type="button" className="btn" onClick={() => askAiRecommend('hosts')}>
-                  <IconChat size={14} />{' '}{t('planning.aiRecommendHost')}
-                </button>
-              </div>
-            } />
-        </>
       ) : (
         <>
-          <section className="card pad-lg col gap-md">
-            <div>
-              <div className="card-head row wrap gap-sm">
-                <h2 className="card-title">{t('planning.pathwayOptions')}</h2>
-                <div className="row wrap gap-sm">
-                  {pathwayId && <button className="btn" disabled={editingDisabled}
-                    onClick={() => void decide({ action: 'clear-pathway' })}>{t('planning.clearPathwaySelection')}</button>}
-                  <button type="button" className="btn" onClick={() => askAiRecommend('pathways')}>
-                    <IconChat size={14} />{' '}{t('planning.aiRecommendPathway')}
-                  </button>
-                  <button className="btn btn-primary" disabled={editingDisabled} onClick={suggest}>
-                    {suggesting ? t('planning.suggestingPathways') : t('planning.suggestPathways')}
-                  </button>
-                </div>
-              </div>
-              <SuggestionFeedback stage={feedbackStage} suggestion={suggestion} />
+          <div
+            className="tabs pathway-tabs"
+            role="tablist"
+            aria-label={t('planning.pathwaySections')}
+            onKeyDown={(event) => {
+              const index = pathwayTabs.findIndex((item) => item.id === activePathwayTab)
+              const offsets: Record<string, number> = {
+                ArrowLeft: index - 1,
+                ArrowRight: index + 1,
+                Home: 0,
+                End: pathwayTabs.length - 1
+              }
+              const nextIndex = offsets[event.key]
+              if (nextIndex === undefined) return
+              event.preventDefault()
+              const target = pathwayTabs[(nextIndex + pathwayTabs.length) % pathwayTabs.length]
+              selectPathwayTab(target.id, true)
+            }}
+          >
+            {pathwayTabs.map((item) => {
+              const isSelected = activePathwayTab === item.id
+              return (
+                <button
+                  key={item.id}
+                  ref={(el) => { tabRefs.current[item.id] = el }}
+                  type="button"
+                  id={`pathway-tab-${item.id}`}
+                  role="tab"
+                  aria-selected={isSelected}
+                  tabIndex={isSelected ? 0 : -1}
+                  className={`tab${isSelected ? ' active' : ''}`}
+                  onClick={() => selectPathwayTab(item.id)}
+                >
+                  {item.label}
+                  {item.count !== undefined && <span className="tab-count">{item.count}</span>}
+                  {item.highlight && <span className="tab-dot" aria-label={t('builder.editingBadge')} />}
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="pathway-tab-panels">
+            <div role="tabpanel" aria-labelledby="pathway-tab-options" hidden={activePathwayTab !== 'options'}>
+              {host.preset === 'agnostic' ? (
+                <section className="card pad-lg col gap-md">
+                  <SuggestionFeedback stage={feedbackStage} suggestion={suggestion} />
+                  <Empty title={t('planning.chooseAHostToComparePathways')}
+                    action={
+                      <div className="row wrap gap-sm">
+                        <button className="btn btn-primary" onClick={() => setView('hosts')}>{t('planning.chooseHost')}</button>
+                        <button type="button" className="btn" onClick={() => askAiRecommend('hosts')}>
+                          <IconChat size={14} />{' '}{t('planning.aiRecommendHost')}
+                        </button>
+                      </div>
+                    } />
+                </section>
+              ) : (
+                <section className="card pad-lg col gap-md">
+                  <div>
+                    <div className="card-head row wrap gap-sm">
+                      <h2 className="card-title">{t('planning.pathwayOptions')}</h2>
+                      <div className="row wrap gap-sm">
+                        {pathwayId && <button className="btn" disabled={editingDisabled}
+                          onClick={() => void decide({ action: 'clear-pathway' })}>{t('planning.clearPathwaySelection')}</button>}
+                        <button type="button" className="btn" onClick={() => askAiRecommend('pathways')}>
+                          <IconChat size={14} />{' '}{t('planning.aiRecommendPathway')}
+                        </button>
+                        <button className="btn btn-primary" disabled={editingDisabled} onClick={suggest}>
+                          {suggesting ? t('planning.suggestingPathways') : t('planning.suggestPathways')}
+                        </button>
+                      </div>
+                    </div>
+                    <SuggestionFeedback stage={feedbackStage} suggestion={suggestion} />
+                  </div>
+                  {pathways.length > 0 ? (
+                    <PathwayExplorer key={hostKey(host)} pathways={pathways} selectedId={pathwayId}
+                      disabled={editingDisabled} saveError={error} onDecision={decide}
+                      onEditPathway={startEditingPathway} />
+                  ) : (
+                    <Empty title={t('planning.noPathwaysListedForThisHost')} hint={t('planning.addAPathwayOrRequestModel')}
+                      action={
+                        <div className="row wrap gap-sm">
+                          <button type="button" className="btn btn-primary" onClick={() => askAiRecommend('pathways')}>
+                            <IconChat size={14} />{' '}{t('planning.aiRecommendPathway')}
+                          </button>
+                          <button type="button" className="btn" disabled={editingDisabled} onClick={suggest}>
+                            {t('planning.suggestPathways')}
+                          </button>
+                        </div>
+                      } />
+                  )}
+                </section>
+              )}
             </div>
-            {pathways.length > 0 ? (
-              <PathwayExplorer key={hostKey(host)} pathways={pathways} selectedId={pathwayId}
-                disabled={editingDisabled} saveError={error} onDecision={decide}
-                onEditPathway={startEditingPathway} />
-            ) : (
-              <Empty title={t('planning.noPathwaysListedForThisHost')} hint={t('planning.addAPathwayOrRequestModel')}
-                action={
-                  <div className="row wrap gap-sm">
-                    <button type="button" className="btn btn-primary" onClick={() => askAiRecommend('pathways')}>
-                      <IconChat size={14} />{' '}{t('planning.aiRecommendPathway')}
-                    </button>
-                    <button type="button" className="btn" disabled={editingDisabled} onClick={suggest}>
-                      {t('planning.suggestPathways')}
+
+            {host.preset !== 'agnostic' && (
+              <div role="tabpanel" aria-labelledby="pathway-tab-builder" hidden={activePathwayTab !== 'builder'}>
+                <section className="card pad-lg col gap-md manual-pathway-studio">
+                  <div className="card-head row wrap gap-sm">
+                    <div className="col gap-xs">
+                      <h2 className="card-title">{t('builder.studioHeading')}</h2>
+                      <p className="hint">{t('builder.studioSubtitle')}</p>
+                    </div>
+                    <div className="row wrap gap-xs">
+                      {pathwayDraft.editingOptionId && (
+                        <span className="badge warn">{t('builder.editingBadge')}</span>
+                      )}
+                      <span className={`badge${pathwayDraft.reactions.length ? ' accent' : ''}`}>
+                        {t('builder.draftReactionCount', { count: pathwayDraft.reactions.length })}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => selectPathwayTab('database')}
+                      >
+                        {t('builder.openDatabaseTab')}
+                      </button>
+                    </div>
+                  </div>
+                  <ManualPathwayBuilder
+                    key={`${campaign.id}:${hostKey(host)}`}
+                    draft={pathwayDraft}
+                    selectedPathwayId={pathwayId}
+                    disabled={editingDisabled}
+                    statusNote={builderNote}
+                    onChange={setPathwayDraft}
+                    onReset={() => {
+                      setPathwayDraft(emptyPathwayDraft())
+                      setBuilderNote('')
+                    }}
+                    onSave={saveFromBuilder}
+                  />
+                </section>
+              </div>
+            )}
+
+            <div role="tabpanel" aria-labelledby="pathway-tab-database" hidden={activePathwayTab !== 'database'}>
+              <section className="card pad-lg col gap-md">
+                {host.preset !== 'agnostic' && (
+                  <div className="row wrap gap-sm" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div className="row wrap gap-xs">
+                      {pathwayDraft.editingOptionId && (
+                        <span className="badge warn">{t('builder.editingBadge')}</span>
+                      )}
+                      <span className={`badge${pathwayDraft.reactions.length ? ' accent' : ''}`}>
+                        {t('builder.draftReactionCount', { count: pathwayDraft.reactions.length })}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => selectPathwayTab('builder')}
+                    >
+                      {t('builder.openBuilderTab')}
                     </button>
                   </div>
-                } />
-            )}
-          </section>
-          <ManualPathwayStudio
-            key={`${campaign.id}:${hostKey(host)}`}
-            productTarget={campaign.productTarget}
-            selectedPathwayId={pathwayId}
-            disabled={editingDisabled}
-            draft={pathwayDraft}
-            statusNote={builderNote}
-            builderRef={builderSectionRef}
-            onDraftChange={setPathwayDraft}
-            onStatusNote={setBuilderNote}
-            onSave={decide}
-          />
+                )}
+                <MetabolicReference
+                  embedded
+                  disabled={editingDisabled}
+                  productTarget={campaign.productTarget}
+                  draftReactions={host.preset !== 'agnostic' ? draftReactions : undefined}
+                  hasDraftContent={host.preset !== 'agnostic' ? hasDraftContent : false}
+                  onLoadAsDraft={host.preset !== 'agnostic' ? handleLoadAsDraft : undefined}
+                  onAddReactionsToDraft={host.preset !== 'agnostic' ? handleAddReactionsToDraft : undefined}
+                  onRemoveDraftReaction={host.preset !== 'agnostic' ? handleRemoveDraftReaction : undefined}
+                />
+              </section>
+            </div>
+          </div>
         </>
       )}
-      {stage === 'pathways' && host.preset === 'agnostic' && <MetabolicReference productTarget={campaign.productTarget} />}
     </div>
   )
 }
@@ -372,165 +605,5 @@ function HostEditor({ host, disabled, onSave }: {
         <div><button className="btn btn-primary" type="submit" disabled={disabled || draft.preset === 'agnostic'}>{t('planning.saveHostSelection')}</button></div>
       </form>
     </details>
-  )
-}
-
-function ManualPathwayStudio({
-  productTarget,
-  selectedPathwayId,
-  disabled,
-  draft,
-  statusNote,
-  builderRef,
-  onDraftChange,
-  onStatusNote,
-  onSave
-}: {
-  productTarget: string
-  selectedPathwayId?: string
-  disabled: boolean
-  draft: PathwayBuilderDraft
-  statusNote: string
-  builderRef: React.RefObject<HTMLDivElement>
-  onDraftChange: React.Dispatch<React.SetStateAction<PathwayBuilderDraft>>
-  onStatusNote: (note: string) => void
-  onSave: (decision: EngineeringDecision) => Promise<boolean>
-}): JSX.Element {
-  const { t } = useI18n()
-  const draftReactions = useMemo(
-    () => draft.reactions.map(builderRowToPathwayReaction),
-    [draft.reactions]
-  )
-
-  const handleLoadAsDraft = (
-    ref: Exclude<MetabolicReferenceData, { kind: 'enzyme' }>,
-    selectedReactions: ReferenceReaction[]
-  ) => {
-    onDraftChange(createDraftFromReference(ref, selectedReactions, t('builder.defaultImportedLimitations')))
-    onStatusNote(t('database.replacedBuilderDraft', { count: selectedReactions.length, name: ref.name }))
-    requestAnimationFrame(() => {
-      builderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
-  }
-
-  const handleAddReactionsToDraft = (
-    ref: Exclude<MetabolicReferenceData, { kind: 'enzyme' }>,
-    selectedReactions: ReferenceReaction[]
-  ) => {
-    const incoming = selectedReactions.map((r) => referenceReactionToPathwayReaction(r, ref.id))
-    const previewMerged = mergeUniqueReactions(draftReactions, incoming)
-
-    onDraftChange((current) => {
-      const existing = current.reactions.map(builderRowToPathwayReaction)
-      const prevTopology = analyzePathwayReactions(existing)
-      const merged = mergeUniqueReactions(existing, incoming)
-      const nextRows = [
-        ...current.reactions,
-        ...merged.reactions.slice(existing.length).map((r) => pathwayReactionToBuilderRow(r, false))
-      ]
-      const topology = analyzePathwayReactions(merged.reactions)
-
-      // Ensure the KEGG source citation is recorded if not already present.
-      const hasUrl = current.citations.some((c) => c.url.trim() === ref.url)
-      const nonEmptyCitations = current.citations.filter((c) => c.title.trim() || c.url.trim())
-      const nextCitations = hasUrl
-        ? current.citations
-        : [
-            ...nonEmptyCitations,
-            { id: Date.now() + Math.floor(Math.random() * 1000), title: `KEGG ${ref.id}: ${ref.name}`, url: ref.url, note: '' }
-          ]
-
-      const autoSteps = !current.stepsCount.trim() || current.stepsCount.trim() === String(existing.length)
-      const autoBasis = !current.stepBasis.trim() || (!!prevTopology.suggestedBasis && current.stepBasis.trim() === prevTopology.suggestedBasis)
-
-      return {
-        ...current,
-        title: current.title.trim() ? current.title : `${ref.name} (${ref.id})`,
-        evidence: current.title.trim() ? current.evidence : 'reported-other-host',
-        summary: current.summary.trim()
-          ? current.summary
-          : (ref.description?.trim() || `${ref.name} (${ref.id})${topology.suggestedBasis ? ` — ${topology.suggestedBasis}` : ''}`),
-        limitations: current.limitations.trim()
-          ? current.limitations
-          : t('builder.defaultImportedLimitations'),
-        stepsCount: autoSteps ? String(merged.reactions.length) : current.stepsCount,
-        stepBasis: autoBasis ? (topology.suggestedBasis || `${ref.id} (${merged.reactions.length})`) : current.stepBasis,
-        citations: nextCitations.length ? nextCitations : current.citations,
-        reactions: nextRows
-      }
-    })
-
-    if (previewMerged.added > 0) {
-      onStatusNote(
-        previewMerged.skippedDuplicates > 0
-          ? t('builder.appendedWithDuplicates', { added: previewMerged.added, skipped: previewMerged.skippedDuplicates })
-          : t('database.appendedToBuilder', { count: previewMerged.added })
-      )
-    } else if (previewMerged.skippedDuplicates > 0) {
-      onStatusNote(t('builder.allReactionsAlreadyInDraft'))
-    }
-  }
-
-  const handleRemoveDraftReaction = (reactionId: string) => {
-    const normalized = reactionId.trim().toUpperCase()
-    onDraftChange((current) => ({
-      ...current,
-      reactions: current.reactions.filter((row) =>
-        row.reactionId.trim().toUpperCase() !== normalized &&
-        !row.name.trim().toUpperCase().startsWith(normalized)
-      )
-    }))
-  }
-
-  return (
-    <section className="card pad-lg col gap-lg manual-pathway-studio" aria-labelledby="manual-pathway-studio-heading">
-      <div className="card-head row wrap gap-sm">
-        <div className="col gap-xs">
-          <h2 className="card-title" id="manual-pathway-studio-heading">{t('builder.studioHeading')}</h2>
-          <p className="hint">{t('builder.studioSubtitle')}</p>
-        </div>
-        <div className="row wrap gap-xs">
-          {draft.editingOptionId && (
-            <span className="badge warn">{t('builder.editingBadge')}</span>
-          )}
-          <span className={`badge${draft.reactions.length ? ' accent' : ''}`}>
-            {t('builder.draftReactionCount', { count: draft.reactions.length })}
-          </span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => builderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-          >
-            {t('builder.jumpToBuilder')}
-          </button>
-        </div>
-      </div>
-
-      <MetabolicReference
-        embedded
-        disabled={disabled}
-        productTarget={productTarget}
-        draftReactions={draftReactions}
-        hasDraftContent={draft.reactions.length > 0 || !!draft.title.trim() || !!draft.summary.trim()}
-        onLoadAsDraft={handleLoadAsDraft}
-        onAddReactionsToDraft={handleAddReactionsToDraft}
-        onRemoveDraftReaction={handleRemoveDraftReaction}
-      />
-
-      <div ref={builderRef} className="manual-pathway-divider">
-        <ManualPathwayBuilder
-          draft={draft}
-          selectedPathwayId={selectedPathwayId}
-          disabled={disabled}
-          statusNote={statusNote}
-          onChange={onDraftChange}
-          onReset={() => {
-            onDraftChange(emptyPathwayDraft())
-            onStatusNote('')
-          }}
-          onSave={onSave}
-        />
-      </div>
-    </section>
   )
 }
