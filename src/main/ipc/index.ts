@@ -38,6 +38,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     getSettings: () => engine.getSettings(),
     saveSettings: (settings) => engine.saveSettings(settings),
     getSystemStatus: () => engine.getSystemStatus(),
+    getMcpServerStatus: () => engine.getMcpServerStatus(),
     openDataDirectory: async () => {
       const error = await shell.openPath(engine.dataDirectory)
       if (error) throw new Error(error)

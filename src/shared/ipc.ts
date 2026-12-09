@@ -237,6 +237,15 @@ export interface SystemStatus {
   }
 }
 
+export interface McpServerStatus {
+  enabled: boolean
+  running: boolean
+  allowWrite: boolean
+  url?: string
+  toolCount: number
+  error?: string
+}
+
 export interface RebuildSearchIndexResult {
   ok: boolean
   campaignsIndexed: number
@@ -272,6 +281,7 @@ export interface IpcApi {
   getSettings(): Promise<AppSettings>
   saveSettings(settings: AppSettings): Promise<AppSettings>
   getSystemStatus(): Promise<SystemStatus>
+  getMcpServerStatus(): Promise<McpServerStatus>
   openDataDirectory(): Promise<void>
   rebuildSearchIndex(): Promise<RebuildSearchIndexResult>
   compactStorage(): Promise<CompactStorageResult>

@@ -953,6 +953,16 @@ export interface McpServerConfig {
   accessToken?: string
 }
 
+export interface McpExposureSettings {
+  enabled: boolean
+  /** Loopback TCP port for the Streamable HTTP endpoint. */
+  port: number
+  /** Bearer token required by every MCP request. Generated when first enabled. */
+  accessToken?: string
+  /** Expose tools that create or mutate research data and start model-backed work. */
+  allowWrite: boolean
+}
+
 export type McpTransportKind = 'streamable-http' | 'stdio'
 
 /**
@@ -1059,6 +1069,8 @@ export interface AppSettings {
     /** Extensible registry of additional HTTP/stdio MCP servers for agent tool-use. */
     servers?: McpRegistryServerConfig[]
   }
+  /** Expose this application's own research workspace as a local MCP server. */
+  mcpServer: McpExposureSettings
   run: {
     /** Global upper limit on simultaneous worker tasks across all steps (1..32). */
     concurrency: number
@@ -1110,6 +1122,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mcp: {
     deepResearch: { enabled: false, url: 'http://127.0.0.1:3000/api/mcp' },
     codexomics: { enabled: false, url: 'http://localhost:3002' }
+  },
+  mcpServer: {
+    enabled: false,
+    port: 3927,
+    allowWrite: false
   },
   run: {
     concurrency: 3

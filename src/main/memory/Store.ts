@@ -1485,6 +1485,7 @@ function mergeSettings(base: AppSettings, raw: Partial<AppSettings>): AppSetting
       codexomics: { ...base.mcp.codexomics, ...raw.mcp?.codexomics },
       ...(Array.isArray(raw.mcp?.servers) ? { servers: raw.mcp.servers } : {})
     },
+    mcpServer: { ...base.mcpServer, ...raw.mcpServer },
     run: migrateRun(base.run, raw.run),
     safety: { ...base.safety, ...raw.safety },
     ...(raw.simulation && typeof raw.simulation === 'object' ? { simulation: raw.simulation } : {}),

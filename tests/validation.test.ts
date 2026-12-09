@@ -65,6 +65,17 @@ describe('IPC input validation', () => {
     expect(campaignInputSchema.safeParse({ ...campaign(), goal: '  ' }).success).toBe(false)
   })
 
+  it('validates the exposed MCP server port and access token', () => {
+    const settings = structuredClone(DEFAULT_SETTINGS)
+    settings.mcpServer = { enabled: true, port: 3927, allowWrite: false, accessToken: 'a-secure-access-token' }
+    expect(settingsSchema.safeParse(settings).success).toBe(true)
+    settings.mcpServer.port = 80
+    expect(settingsSchema.safeParse(settings).success).toBe(false)
+    settings.mcpServer.port = 3927
+    settings.mcpServer.accessToken = 'short'
+    expect(settingsSchema.safeParse(settings).success).toBe(false)
+  })
+
   it('rejects all-zero scoring weights', () => {
     const config = campaign().tournamentConfig
     for (const key of Object.keys(config.weights)) config.weights[key as keyof typeof config.weights] = 0
