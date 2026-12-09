@@ -91,6 +91,12 @@ export const CHAT_BUILTIN_TOOLS = [
     description: 'Compile host-specific molecular editing rules, homology arm requirements, promoter/marker conventions, and sgRNA/primer specs when FASTA is supplied.'
   },
   {
+    name: 'summarize_project_research',
+    category: 'workspace',
+    argSpec: '{ "projectId": "optionalId" }',
+    description: 'Synthesize all studies in the current (or specified) project: goals, cycle/round progress, top designs, wet-lab results, DBTL roadmaps, open gaps, knowledge entries, literature count, and recent activity logs.'
+  },
+  {
     name: 'list_campaigns',
     category: 'workspace',
     argSpec: '{}',
@@ -99,13 +105,13 @@ export const CHAT_BUILTIN_TOOLS = [
   {
     name: 'get_experiments_and_calibration',
     category: 'workspace',
-    argSpec: '{ "designId": "optionalId" }',
+    argSpec: '{ "designId": "optionalId", "campaignId": "optionalStudyId" }',
     description: 'Read wet-lab results, constructed strain lineage nodes, and prediction calibration metrics.'
   },
   {
     name: 'get_roadmap_and_critiques',
     category: 'workspace',
-    argSpec: '{ "cycle": 1 }',
+    argSpec: '{ "cycle": "optionalNumber", "campaignId": "optionalStudyId" }',
     description: 'Read synthesized DBTL roadmap areas, open gaps, recurring critique patterns, and agent feedback.'
   }
 ] as const satisfies readonly ChatBuiltinToolMeta[]
@@ -184,7 +190,9 @@ export const CHAT_ACTION_KINDS = [
   'update-lab-context',
   'run-simulation',
   'save-strain-instance',
-  'regenerate-overview'
+  'regenerate-overview',
+  'continue-research',
+  'start-new-study'
 ] as const
 
 export type ChatActionKind = (typeof CHAT_ACTION_KINDS)[number]

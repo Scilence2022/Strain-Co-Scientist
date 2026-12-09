@@ -4,7 +4,9 @@ import type {
   Campaign,
   CampaignSnapshot,
   CampaignStatus,
+  EngineeringObjective,
   ExperimentalResult,
+  HostContext,
   LLMProvider,
   McpRegistryServerConfig,
   McpServerConfig,
@@ -14,7 +16,7 @@ import type {
   StrainDesign,
   StrainInstance
 } from '@shared/domain'
-import { DEFAULT_TOURNAMENT_CONFIG, evidenceGradeFor, type TournamentConfig } from '@shared/domain'
+import { compareDesigns, DEFAULT_COMPUTE_BUDGET, DEFAULT_TOURNAMENT_CONFIG, evidenceGradeFor, type TournamentConfig } from '@shared/domain'
 import { formatGenotypeSummary, type SaveStrainInstanceInput } from '@shared/strainLineage'
 import { hostDisplayName } from '@shared/hosts'
 import { effectiveHost, engineeringScope, engineeringScopeId, formatHost, inEngineeringScope, resultScopeLabel,
@@ -64,6 +66,68 @@ import { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
 import { ChatService } from '../chat/ChatService'
 import { importProjectArchive, serializeProjectArchive } from '../memory/ProjectArchive'
 import { literatureResearch, type LiteratureResearchStatus } from '@shared/literature'
+import { activeResearchRound, scopeCyclesCompleted } from '@shared/researchRounds'
+import { scopedMetaReviews } from '@shared/roadmap'
+import type { ResearchRound } from '@shared/domain'
+
+export const MAX_CONTINUATION_CYCLES = 20
+
+export interface ContinueResearchInput {
+  additionalCycles: number
+  focus?: string
+  source?: ResearchRound['source']
+}
+
+export interface ContinueResearchResult {
+  ok: boolean
+  started: boolean
+  roundId: string
+  fromCycle: number
+  toCycle: number
+  message: string
+}
+
+export interface StartNewStudyInput {
+  /** Optional existing study to inherit host, pathway, constraints, labContext and project from. */
+  sourceCampaignId?: string
+  /** Optional owning project ID (defaults to sourceCampaign's projectId when present). */
+  projectId?: string
+  title: string
+  goal: string
+  productTarget?: string
+  host?: HostContext
+  objective?: EngineeringObjective
+  maxCycles?: number
+  targetDesigns?: number
+  initialGeneration?: number
+  /** When true (default when host is not overridden), inherit host/pathway engineering plan from sourceCampaign. */
+  inheritEngineering?: boolean
+  /** When true (default), embed a concise synthesis of prior study/project findings into the new study's goal. */
+  includeProjectSummary?: boolean
+  /** Start the supervisor immediately after creating the study (default true). */
+  startNow?: boolean
+}
+
+/** Digest of a study's roadmap and best designs, carried into a follow-up study's goal. */
+export function followUpDigest(snapshot: CampaignSnapshot): string {
+  const c = snapshot.campaign
+  const lines: string[] = []
+  const meta = scopedMetaReviews(snapshot.metaReviews, engineeringScopeId(c)).at(-1) ?? snapshot.metaReviews.at(-1)
+  if (meta?.overview.summary) lines.push(`Prior roadmap (cycle ${meta.cycle}): ${meta.overview.summary.slice(0, 1200)}`)
+  if (meta?.overview.openGaps?.length) lines.push(`Open gaps: ${meta.overview.openGaps.slice(0, 6).join('; ')}`)
+  const top = snapshot.designs
+    .filter((d) => inEngineeringScope(c, d) && (d.status === 'active' || d.status === 'flagged'))
+    .sort(compareDesigns)
+    .slice(0, 5)
+  if (top.length) {
+    lines.push(`Best prior designs: ${top.map((d) => `"${d.title}" (Elo ${d.elo}, ${d.evidence ?? 'predicted-only'})`).join('; ')}`)
+  }
+  const recorded = snapshot.results.filter((r) => r.status === 'recorded')
+  if (recorded.length) {
+    lines.push(`Wet-lab results: ${recorded.slice(-5).map((r) => `${snapshot.designs.find((d) => d.id === r.designId)?.title ?? r.designId}: ${r.outcome}`).join('; ')}`)
+  }
+  return lines.join('\n')
+}
 
 /**
  * Top-level engine. Owns the context-memory store, settings, the MCP manager,
@@ -125,7 +189,9 @@ export class Engine {
         updateLabContext: (campaignId, context) => this.updateLabContext(campaignId, context),
         runDesignSimulation: (campaignId, designId) => this.runDesignSimulation(campaignId, designId),
         saveStrainInstance: (input) => this.saveStrainInstance(input),
-        regenerateOverview: (campaignId) => this.regenerateOverview(campaignId)
+        regenerateOverview: (campaignId) => this.regenerateOverview(campaignId),
+        continueResearch: (campaignId, input) => this.continueResearch(campaignId, input),
+        startNewStudy: (input) => this.startNewStudy(input)
       }
     })
     // Hydrate SQLite FTS5 index with shared knowledge entries asynchronously on startup.
@@ -479,10 +545,31 @@ export class Engine {
     }
     if (this.closing || this.deleting.has(id) || this.lifecycleVersions.get(id) !== version || !this.store.getCampaign(id) || this.running.has(id)) return
     this.planning.get(id)?.abort()
+    this.ensureRunnableBudget(id)
     this.setStatus(id, 'running')
     const supervisor = new Supervisor(this.ctx, id)
     const done = Promise.resolve().then(() => this.launch(id, supervisor))
     this.running.set(id, { supervisor, done })
+  }
+
+  /**
+   * "Research again" on a study whose cycle budget is already spent used to
+   * run a single unannounced cycle and stop. Make that explicit: schedule a
+   * one-cycle continuation round and say so in the Activity log.
+   */
+  private ensureRunnableBudget(id: string): void {
+    const campaign = this.store.getCampaign(id)
+    const snapshot = this.store.getSnapshot(id)
+    if (!campaign || !snapshot || activeResearchRound(campaign)) return
+    const completed = scopeCyclesCompleted(snapshot)
+    if (completed === 0 || completed < campaign.computeBudget.maxCycles) return
+    this.ctx.log(
+      id,
+      'supervisor',
+      'info',
+      `Cycle budget already used (${completed}/${campaign.computeBudget.maxCycles}); running 1 additional cycle. Ask the AI assistant to continue research for more cycles or a new focus.`
+    )
+    this.scheduleRound(campaign, { additionalCycles: 1, source: 'scientist' })
   }
 
   async resumeCampaign(id: string): Promise<void> {
@@ -959,6 +1046,176 @@ export class Engine {
     if (!campaign || campaign.status === 'running') return
     this.ctx.log(id, 'supervisor', 'info', 'Campaign re-opened to act on new experimental data')
     await this.startCampaign(id)
+  }
+
+  /**
+   * Continue an existing study for exactly `additionalCycles` more supervisor
+   * cycles, optionally steering it with a focus directive. Works for completed,
+   * stopped, paused, errored, draft and running studies: the cycle budget is
+   * re-based on the cycles already completed so a study that exhausted its
+   * budget really runs again (instead of terminating immediately).
+   */
+  async continueResearch(id: string, input: ContinueResearchInput): Promise<ContinueResearchResult> {
+    if (this.closing) throw new Error('The application is shutting down')
+    if (this.deleting.has(id)) throw new Error('Project is unavailable')
+    const campaign = this.store.getCampaign(id)
+    if (!campaign) throw new Error('campaign not found')
+    const wasRunning = campaign.status === 'running' && this.running.has(id)
+    const { round, from, to } = this.scheduleRound(campaign, input)
+    await this.store.flush()
+
+    if (!wasRunning) {
+      await this.startCampaign(id)
+    }
+    const started = this.store.getCampaign(id)?.status === 'running'
+    const n = round.requestedCycles
+    return {
+      ok: started,
+      roundId: round.id,
+      fromCycle: from,
+      toCycle: to,
+      started,
+      message: started
+        ? `${wasRunning ? 'Extended the running study with' : 'Started'} a continuation round of ${n} cycle(s) (cycles ${from}–${to}). Progress is visible in Research Monitor and the Activity log.`
+        : `Scheduled ${n} cycle(s) but research did not start; check the Activity log and provider settings.`
+    }
+  }
+
+  /** Append a continuation round and re-base the cycle budget on the cycles already completed. */
+  private scheduleRound(
+    campaign: Campaign,
+    input: ContinueResearchInput
+  ): { round: ResearchRound; from: number; to: number } {
+    const id = campaign.id
+    const additional = Math.max(1, Math.min(MAX_CONTINUATION_CYCLES, Math.floor(input.additionalCycles) || 1))
+    const snapshot = this.store.getSnapshot(id)
+    const completed = snapshot ? scopeCyclesCompleted(snapshot) : 0
+    const focus = input.focus?.trim() ? input.focus.trim().slice(0, 4000) : undefined
+
+    // Close any unfinished round: the new request supersedes it.
+    const previous = campaign.researchRounds?.at(-1)
+    if (previous && previous.completedAt === undefined) previous.completedAt = Date.now()
+
+    const round: ResearchRound = {
+      id: genId(10),
+      createdAt: Date.now(),
+      fromScopeCycle: completed,
+      requestedCycles: additional,
+      source: input.source ?? 'assistant',
+      engineeringScopeId: engineeringScopeId(campaign),
+      ...(focus ? { focus } : {})
+    }
+    const previousMax = campaign.computeBudget.maxCycles
+    campaign.researchRounds = [...(campaign.researchRounds ?? []), round].slice(-50)
+    campaign.computeBudget = { ...campaign.computeBudget, maxCycles: completed + additional }
+    const cap = campaign.computeBudget.maxTotalTokens
+    if (cap && cap > 0) {
+      const usage = this.store.getUsage(id)
+      const used = usage.inputTokens + usage.outputTokens
+      if (used >= cap) {
+        // The token cap would stop the round before its first cycle; grow it
+        // proportionally so the approved continuation can actually run.
+        const perCycle = completed > 0 ? Math.ceil(used / completed) : 100_000
+        campaign.computeBudget.maxTotalTokens = used + perCycle * additional
+      }
+    }
+    campaign.updatedAt = Date.now()
+    this.store.upsertCampaign(campaign)
+    this.emit({ kind: 'campaign-upsert', campaignId: id, campaign })
+    const from = completed + 1
+    const to = completed + additional
+    const who = round.source === 'assistant' ? 'AI assistant' : 'Scientist'
+    this.ctx.log(
+      id,
+      'supervisor',
+      'info',
+      `${who} scheduled a continuation round: ${additional} cycle(s) (cycles ${from}–${to}; cycle budget ${previousMax} → ${to})${focus ? ` — focus: ${focus.slice(0, 160)}` : ''}`,
+      { roundId: round.id, additionalCycles: additional }
+    )
+    return { round, from, to }
+  }
+
+  /**
+   * Create and optionally launch a new study in the current project (or
+   * standalone). When `sourceCampaignId` or `projectId` is provided and
+   * `includeProjectSummary !== false`, embeds a structured digest of prior
+   * project/study findings into the new study's goal so agents build on
+   * completed work rather than starting blind.
+   */
+  async startNewStudy(input: StartNewStudyInput): Promise<Campaign> {
+    if (this.closing) throw new Error('The application is shutting down')
+    const source = input.sourceCampaignId ? this.store.getCampaign(input.sourceCampaignId) : undefined
+    if (input.sourceCampaignId && !source) throw new Error('Source study not found')
+    const projectId = input.projectId ?? source?.projectId
+    const project = projectId ? this.store.getProject(projectId) : undefined
+    if (input.projectId && !project) throw new Error('Project not found')
+
+    const digestParts: string[] = []
+    if (input.includeProjectSummary !== false) {
+      const priorStudies = projectId
+        ? this.store.listCampaigns().filter((c) => (c.projectId ?? c.id) === projectId)
+        : source
+          ? [source]
+          : []
+      for (const prior of priorStudies.slice(0, 6)) {
+        const snap = this.store.getSnapshot(prior.id)
+        if (!snap) continue
+        const d = followUpDigest(snap)
+        if (d) digestParts.push(`[Prior study "${prior.title}" (${prior.id})]\n${d}`)
+      }
+    }
+    const goal = [input.goal.trim(), ...digestParts].filter(Boolean).join('\n\n')
+
+    const baseBudget = source ? { ...source.computeBudget } : { ...DEFAULT_COMPUTE_BUDGET }
+    if (input.maxCycles) baseBudget.maxCycles = Math.max(1, Math.min(120, Math.floor(input.maxCycles)))
+    if (input.targetDesigns) baseBudget.targetDesigns = Math.max(1, Math.min(120, Math.floor(input.targetDesigns)))
+    if (input.initialGeneration) baseBudget.initialGeneration = Math.max(1, Math.min(20, Math.floor(input.initialGeneration)))
+    if (baseBudget.initialGeneration > baseBudget.targetDesigns) baseBudget.initialGeneration = baseBudget.targetDesigns
+    if (baseBudget.maxTotalTokens !== undefined) delete baseBudget.maxTotalTokens
+
+    const host: HostContext = input.host
+      ? structuredClone(input.host)
+      : source
+        ? structuredClone(source.host)
+        : { preset: 'agnostic' }
+    const productTarget = input.productTarget?.trim() || source?.productTarget || project?.productTarget || input.title.trim()
+
+    const created = this.createCampaign({
+      ...(projectId ? { projectId } : {}),
+      title: input.title.trim(),
+      productTarget,
+      goal,
+      host,
+      objective: input.objective ?? source?.objective ?? 'increase-titer',
+      constraints: source
+        ? structuredClone(source.constraints)
+        : { availableTools: [], forbiddenInterventions: [], biosafety: 'BSL-1', onlyNovel: false },
+      preferences: source?.preferences ?? '',
+      ...(source?.labContext ? { labContext: structuredClone(source.labContext) } : {}),
+      tournamentConfig: source ? structuredClone(source.tournamentConfig) : structuredClone(DEFAULT_TOURNAMENT_CONFIG),
+      computeBudget: baseBudget
+    })
+
+    const shouldInheritEng = input.inheritEngineering ?? (!input.host && Boolean(source))
+    if (shouldInheritEng && source) {
+      if (source.engineering) created.engineering = structuredClone(source.engineering)
+      if (source.literatureResearchByPathway) {
+        created.literatureResearchByPathway = structuredClone(source.literatureResearchByPathway)
+      }
+      created.updatedAt = Date.now()
+      this.store.upsertCampaign(created)
+      this.emit({ kind: 'campaign-upsert', campaignId: created.id, campaign: created })
+    }
+
+    if (source) {
+      this.ctx.log(source.id, 'supervisor', 'info', `AI assistant created follow-up study: "${created.title}" (${created.id})`)
+      this.ctx.log(created.id, 'supervisor', 'info', `Study created as a follow-up of "${source.title}"`)
+    } else {
+      this.ctx.log(created.id, 'supervisor', 'info', `AI assistant created new study: "${created.title}"`)
+    }
+    await this.store.flush()
+    if (input.startNow !== false) await this.startCampaign(created.id)
+    return this.store.getCampaign(created.id) ?? created
   }
 
   /** Re-derive and cache a design's evidence grade from its results. */

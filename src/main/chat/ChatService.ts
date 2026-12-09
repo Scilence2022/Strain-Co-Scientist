@@ -160,20 +160,27 @@ function buildSystemPrompt(
     ? `\nSCIENTIST PREFERENCES:\n${assistant.customInstructions.trim()}\n`
     : ''
 
-  const actionSpec =
-    hasActiveCampaign && assistant.enableActionProposals
+  const actionSpec = assistant.enableActionProposals
+    ? hasActiveCampaign
       ? `
-MUTATION PROPOSALS (HUMAN-IN-THE-LOOP):
-- You CANNOT mutate project state directly. When the user explicitly asks to recommend/select a host organism or synthesis pathway, refine the research goal, shortlist/unshortlist a design, submit an expert review, propose a new design, record an experimental result, save a knowledge entry, update lab reference conditions, run a metabolic simulation, record a constructed strain, or regenerate the DBTL roadmap — OR when you have a concrete high-confidence state change to suggest — emit one or more fenced \`\`\`action-proposal\`\`\` JSON blocks at the end of your reply so the UI renders a confirmation card.
+MUTATION & RESEARCH ORCHESTRATION PROPOSALS (HUMAN-IN-THE-LOOP):
+- You CANNOT mutate project state or start runs silently. When the scientist asks to continue running more research cycles, start a new/follow-up study, recommend/select a host or synthesis pathway, refine the research goal, shortlist/unshortlist a design, submit an expert review, propose a new design, record an experimental result, save a knowledge entry, update lab reference conditions, run a metabolic simulation, record a constructed strain, or regenerate the DBTL roadmap — OR when you have a concrete high-confidence action to suggest — emit one or more fenced \`\`\`action-proposal\`\`\` JSON blocks at the end of your reply so the UI renders a one-click confirmation card.
+- AUTONOMOUS RESEARCH WORKFLOW:
+  - When asked to summarize the project, continue research (e.g. "run 2 more cycles"), or start a new study based on existing work:
+    1. Synthesize the current project's studies, top designs, wet-lab results, DBTL roadmaps, open gaps, and recent activity logs (using \`summarize_project_research\` and other tools).
+    2. To execute additional research cycles on an existing study (including completed/stopped studies whose cycle budget was reached), ALWAYS emit \`continue-research\` with \`additionalCycles\` and a specific \`focus\` directive. NEVER substitute \`regenerate-overview\` when the user asks to run more research cycles — \`regenerate-overview\` only refreshes the summary roadmap without running any new generation/review/ranking/evolution cycles!
+    3. To launch a new study in the current project building on prior studies' findings, emit \`start-new-study\` with \`title\`, \`goal\`, \`includeProjectSummary: true\`, and \`startNow: true\`.
 - Schema for each block:
 \`\`\`action-proposal
 {
-  "kind": "recommend-host" | "recommend-pathway" | "refine-goal" | "flag-design" | "submit-expert-review" | "submit-expert-design" | "record-result" | "save-knowledge-entry" | "update-lab-context" | "run-simulation" | "save-strain-instance" | "regenerate-overview",
+  "kind": "continue-research" | "start-new-study" | "recommend-host" | "recommend-pathway" | "refine-goal" | "flag-design" | "submit-expert-review" | "submit-expert-design" | "record-result" | "save-knowledge-entry" | "update-lab-context" | "run-simulation" | "save-strain-instance" | "regenerate-overview",
   "summary": "Short one-line description for the scientist",
   "payload": { ... }
 }
 \`\`\`
 - Supported payloads:
+  - continue-research: { "campaignId": "<optional study id in project; defaults to active study>", "additionalCycles": 2, "focus": "Specific scientific focus/gaps to target in these cycles" }
+  - start-new-study: { "title": "New study title", "goal": "Clear research goal building on prior findings", "productTarget": "optional override", "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom"|"agnostic" }, "objective": "increase-titer"|"increase-rate"|"increase-yield"|"broaden-substrate"|"improve-tolerance"|"reduce-byproduct"|"improve-stability"|"other", "maxCycles": 12, "includeProjectSummary": true, "startNow": true }
   - recommend-host (select existing): { "optionId": "<exact host option id>" }
   - recommend-host (add & select new): { "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom", "customName": "only for custom", "strainBackground": "optional", "notes": "optional" }, "rationale": "why it fits", "limitations": "tradeoffs and gaps", "citations": [{"title": "...", "url": "https://..."}], "select": true }
   - recommend-pathway (select existing for current host): { "optionId": "<exact pathway option id>" }
@@ -187,9 +194,23 @@ MUTATION PROPOSALS (HUMAN-IN-THE-LOOP):
   - update-lab-context: { "labContext": { "metric": "titer", "baselineValue": 0.4, "targetValue": 5.0, "unit": "g/L" } }
   - run-simulation: { "designId": "<exact id>" }
   - save-strain-instance: { "label": "SCS-01", "designId": "<optional exact id>", "parentStrainId": "<optional exact id>", "appliedEdits": [{ "type": "knockout", "targets": ["ldhA"], "details": "..." }], "genotypeSummary": "...", "notes": "..." }
-  - regenerate-overview: {}
+  - regenerate-overview: {} (ONLY refreshes the DBTL roadmap summary; does NOT run new research cycles)
 - Only reference exact IDs present in the context or tool outputs. Never invent IDs or DOIs.`
-      : ''
+      : `
+RESEARCH ORCHESTRATION PROPOSALS (HUMAN-IN-THE-LOOP):
+- You can propose launching a new study or continuing an existing study by emitting a fenced \`\`\`action-proposal\`\`\` JSON block at the end of your reply:
+\`\`\`action-proposal
+{
+  "kind": "continue-research" | "start-new-study",
+  "summary": "Short one-line description for the scientist",
+  "payload": { ... }
+}
+\`\`\`
+- Supported payloads:
+  - continue-research: { "campaignId": "<exact study id>", "additionalCycles": 2, "focus": "Specific scientific focus for these cycles" }
+  - start-new-study: { "projectId": "<optional project id>", "sourceCampaignId": "<optional study id to build on>", "title": "New study title", "goal": "Research goal", "productTarget": "Target product", "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom"|"agnostic" }, "maxCycles": 12, "includeProjectSummary": true, "startNow": true }
+- Only reference exact IDs present in the context or tool outputs. Never invent IDs or DOIs.`
+    : ''
 
   return `You are the Strain Co-Scientist Research Assistant — a rigorous metabolic engineering and synthetic biology co-pilot embedded in the user's workstation.
 
@@ -688,7 +709,7 @@ ${contextBlock.slice(0, 4500)}
 AVAILABLE READ-ONLY TOOLS:
 ${catalogText}
 ${observations.length ? `\nOBSERVATIONS COLLECTED SO FAR:\n${observations.join('\n')}\n` : ''}
-Decide if calling any read-only tools above is needed to answer the user accurately (e.g. reading another design, comparing two designs, Pareto/batch analysis, DoE/build-pack specs, searching full-text/external literature/knowledge, checking calibration/roadmap, or KEGG lookup). If the context already has everything needed, set "needTools": false.
+Decide if calling any read-only tools above is needed to answer the user accurately (e.g. calling summarize_project_research to review all studies in the project before summarizing, continuing research, or proposing a new study; reading/comparing designs; Pareto/batch analysis; DoE/build-pack specs; searching literature/knowledge; checking calibration/roadmap; or KEGG lookup). If the context already has everything needed, set "needTools": false.
 Return STRICT JSON ONLY:
 {
   "needTools": <boolean>,

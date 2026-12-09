@@ -5,7 +5,7 @@ import { IconCheck, IconClose } from './Icons'
 function formatPayloadPreview(payload: Record<string, unknown>): [string, string][] {
   const rows: [string, string][] = []
   for (const [k, v] of Object.entries(payload)) {
-    if (k === 'campaignId' || v === undefined || v === null) continue
+    if (k === 'campaignId' || k === 'sourceCampaignId' || k === 'projectId' || v === undefined || v === null) continue
     if (typeof v === 'object') {
       const json = JSON.stringify(v)
       rows.push([k, json.length > 140 ? `${json.slice(0, 137)}…` : json])

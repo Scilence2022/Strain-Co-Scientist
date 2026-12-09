@@ -476,4 +476,52 @@ describe('supervisor orchestration', () => {
     expect(metaCalls).toBe(1)
     expect(snap.metaReviews.map((m) => m.cycle)).toEqual([4])
   })
+
+  it('executes all cycles of a continuation round with focus directive and bypasses plateau termination', async () => {
+    const promptsSeen: string[] = []
+    let genCounter = 0
+    const complete = vi.fn(async (req: LLMRequest) => {
+      promptsSeen.push(req.prompt)
+      if (req.agent === 'generation') {
+        genCounter += 1
+        return response(`[{"title":"Round generated design ${genCounter}"}]`)
+      }
+      if (req.agent === 'reflection') return response('{"verdict":"pass","scores":{"safety":9}}')
+      if (req.agent === 'ranking') return response('{"scoresA":{"effectiveness":7},"scoresB":{"effectiveness":7}}')
+      if (req.agent === 'evolution') return response('{"title":"Round evolved design"}')
+      if (req.agent === 'meta-review') {
+        return response('{"overview":{"summary":"Post-round summary","areas":[{"title":"Next","justification":"Validate"}]}}')
+      }
+      return response('{}')
+    })
+    const { supervisor, store, campaign: c } = await setup(complete)
+    // Simulate a study that already completed 4 cycles with flat Elo and met targetDesigns.
+    store.upsertDesign({ ...design('d1'), reviewCount: 2, elo: 1250 })
+    store.upsertDesign({ ...design('d2'), reviewCount: 2, elo: 1248 })
+    for (let cyc = 1; cyc <= 4; cyc++) {
+      store.addStatistics({ campaignId: c.id, cycle: cyc, bestElo: 1250 } as never)
+    }
+    c.computeBudget.targetDesigns = 2
+    c.computeBudget.maxCycles = 6
+    c.researchRounds = [
+      {
+        id: 'round-1',
+        createdAt: Date.now(),
+        fromScopeCycle: 4,
+        requestedCycles: 2,
+        focus: 'Relieve chorismate bottleneck and test serine supply',
+        source: 'assistant'
+      }
+    ]
+    store.upsertCampaign(c)
+
+    await expect(supervisor.run()).resolves.toBe('completed')
+
+    const snap = store.getSnapshot(c.id)!
+    expect(snap.statistics.map((s) => s.cycle)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(snap.campaign.researchRounds?.[0].completedAt).toBeTypeOf('number')
+    expect(promptsSeen.some((p) => p.includes('Relieve chorismate bottleneck and test serine supply'))).toBe(true)
+    expect(snap.designs.some((d) => d.title.startsWith('Round generated design'))).toBe(true)
+    expect(snap.events.some((e) => e.message.includes('Continuation round finished: 2/2'))).toBe(true)
+  })
 })

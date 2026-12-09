@@ -258,6 +258,31 @@ export interface Campaign {
 
   /** Derived by the Supervisor at parse time (research-plan configuration). */
   researchPlan?: ResearchPlanConfig
+
+  /**
+   * Explicit continuation rounds ("run N more cycles, focusing on X"). The
+   * last entry without `completedAt` is the active round: the Supervisor runs
+   * exactly its requested cycles (no early plateau stop), injects its focus
+   * into every agent prompt, and guarantees new designs are explored.
+   */
+  researchRounds?: ResearchRound[]
+}
+
+/** One scientist-approved continuation of an existing study. */
+export interface ResearchRound {
+  id: string
+  createdAt: number
+  /** Scoped cycles already completed when the round was scheduled. */
+  fromScopeCycle: number
+  /** Cycles this round should run. */
+  requestedCycles: number
+  /** Optional research focus / directive for this round. */
+  focus?: string
+  /** Who scheduled the round. */
+  source: 'assistant' | 'scientist'
+  /** Engineering scope the round applies to. */
+  engineeringScopeId?: string
+  completedAt?: number
 }
 
 export interface LabContext {

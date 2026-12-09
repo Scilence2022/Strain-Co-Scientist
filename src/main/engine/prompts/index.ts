@@ -20,6 +20,7 @@ import { effectiveHost, engineeringScope, formatHost, hostKey, resultScopeLabel,
   METABOLIC_TARGET_CATEGORIES, METABOLIC_TARGET_LABELS, COFACTORS, PATHWAY_EVIDENCE_LABELS } from '@shared/engineering'
 import { hostDisplayName } from '@shared/hosts'
 import { labContextLines } from '@shared/workbench'
+import { activeResearchRound } from '@shared/researchRounds'
 import { formatSimulationEvidence } from '../../simulation/MetabolicVerifier'
 
 /**
@@ -94,6 +95,12 @@ function researchPlanBlock(campaign: Campaign): string {
   return lines.length ? `\n\nPARSED RESEARCH PLAN:\n${lines.join('\n')}` : ''
 }
 
+function roundFocusBlock(campaign: Campaign): string {
+  const focus = activeResearchRound(campaign)?.focus?.trim()
+  if (!focus) return ''
+  return `\n\nCURRENT CONTINUATION ROUND FOCUS (scientist-approved; prioritise this direction in this round, building on prior designs, results and roadmap rather than repeating them):\n${focus}`
+}
+
 export function goalContext(campaign: Campaign, includePlan = true): string {
   const objectiveLabels: Record<string, string> = {
     'increase-titer': 'increase product titer',
@@ -111,7 +118,7 @@ Objective: ${objectiveLabels[campaign.objective] ?? campaign.objective}
 ${hostBlock(campaign)}
 
 Full goal statement:
-${campaign.goal}${includePlan ? researchPlanBlock(campaign) : ''}
+${campaign.goal}${includePlan ? researchPlanBlock(campaign) : ''}${roundFocusBlock(campaign)}
 
 LAB REFERENCE CONTEXT (scientist supplied):
 ${labContextLines(campaign.labContext).join("\n") || "Not supplied. Identify missing reference conditions; do not invent measured baselines."}
