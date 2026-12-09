@@ -29,9 +29,11 @@ export type ViewKey =
   | 'expert'
   | 'log'
   | 'settings'
+  | 'strains-plasmids'
 
 export type ExperimentSection = 'queue' | 'record' | 'notebook' | 'lineage' | 'calibration'
 export type SettingsTabKey = 'engine' | 'assistant' | 'models' | 'providers' | 'appearance' | 'grounding' | 'storage'
+export type AssetTab = 'strains' | 'plasmids'
 
 const knowledgeSourceViews = {
   literature: 'literature', design: 'designs', result: 'experiments', roadmap: 'overview', entry: 'knowledge'
@@ -73,10 +75,15 @@ interface State {
   settingsTab: SettingsTabKey
   openSettings: (tab?: SettingsTabKey) => void
   selectedDesignId: string | null
-  pendingCreateModal: { kind: 'project' } | { kind: 'study'; projectId?: string } | null
+  /** Study creation is requested with the parent a sub-study should build on, if any. */
+  pendingCreateModal: { kind: 'project' } | { kind: 'study'; projectId?: string; parentStudyId?: string } | null
   requestCreateProject: () => void
-  requestCreateStudy: (projectId?: string) => void
+  /** Ask for a new study in `projectId`, optionally as a sub-study of `parentStudyId`. */
+  requestCreateStudy: (projectId?: string, parentStudyId?: string) => void
   clearPendingCreateModal: () => void
+  /** Active tab of the project's strain and plasmid lists; the last one used is kept. */
+  assetTab: AssetTab
+  openAssets: (tab?: AssetTab) => void
   workspaceTasks: ReadonlyMap<string, WorkspaceTaskState>
   referenceLookup: { query: string; result?: MetabolicReference }
   planningSuggestions: Record<string, Partial<Record<PlanningStage, PlanningSuggestion>> | undefined>
@@ -175,13 +182,24 @@ export function createAppStore(bridge: () => PreloadBridge) {
       view: 'dashboard',
       pendingCreateModal: null,
       requestCreateProject: () => set({ view: 'campaigns', pendingCreateModal: { kind: 'project' }, selectedDesignId: null, sourceRecordId: null }),
-      requestCreateStudy: (projectId) => set((state) => ({
+      requestCreateStudy: (projectId, parentStudyId) => set((state) => ({
         view: 'campaigns',
-        pendingCreateModal: { kind: 'study', projectId: projectId ?? state.selectedProjectId ?? undefined },
+        pendingCreateModal: {
+          kind: 'study',
+          projectId: projectId ?? state.selectedProjectId ?? undefined,
+          ...(parentStudyId ? { parentStudyId } : {})
+        },
         selectedDesignId: null,
         sourceRecordId: null
       })),
       clearPendingCreateModal: () => set({ pendingCreateModal: null }),
+      assetTab: 'strains',
+      openAssets: (tab) => set({
+        view: 'strains-plasmids',
+        sourceRecordId: null,
+        selectedDesignId: null,
+        ...(tab ? { assetTab: tab } : {})
+      }),
       experimentSection: 'queue',
       openExperiments: (experimentSection) => set({ view: 'experiments', experimentSection, sourceRecordId: null }),
       sourceRecordId: null,

@@ -278,4 +278,30 @@ describe('workspace tasks', () => {
     emit({ kind: 'usage-updated', campaignId: 'campaign1', usage })
     expect(store.getState().snapshot?.usage).toEqual(usage)
   })
+
+  it('requests a sub-study under a chosen study and opens the strain and plasmid lists on a tab', () => {
+    const { store } = setup()
+    store.getState().requestCreateStudy('proj-1', 'study-a')
+    expect(store.getState()).toMatchObject({
+      view: 'campaigns',
+      pendingCreateModal: { kind: 'study', projectId: 'proj-1', parentStudyId: 'study-a' }
+    })
+    store.getState().clearPendingCreateModal()
+
+    store.getState().requestCreateStudy('proj-1')
+    expect(store.getState().pendingCreateModal).toEqual({ kind: 'study', projectId: 'proj-1' })
+    store.getState().clearPendingCreateModal()
+
+    store.getState().openKnowledgeSource('entry', 'lesson')
+    store.getState().openAssets('plasmids')
+    expect(store.getState()).toMatchObject({
+      view: 'strains-plasmids', assetTab: 'plasmids', sourceRecordId: null, selectedDesignId: null
+    })
+    // Reopening without a tab returns to the one last used.
+    store.getState().setView('dashboard')
+    store.getState().openAssets()
+    expect(store.getState()).toMatchObject({ view: 'strains-plasmids', assetTab: 'plasmids' })
+    store.getState().openAssets('strains')
+    expect(store.getState().assetTab).toBe('strains')
+  })
 })

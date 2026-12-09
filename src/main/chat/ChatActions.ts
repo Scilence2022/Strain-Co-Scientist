@@ -14,6 +14,7 @@ import {
   type StrainInstance
 } from '@shared/domain'
 import { HOST_PRESETS } from '@shared/hosts'
+import { projectIdOf } from '@shared/studyTree'
 import {
   CHAT_ACTION_KINDS,
   type ChatActionKind,
@@ -400,6 +401,8 @@ function validateProposalPayload(
       const source = sourceCampaignId ? store.getCampaign(sourceCampaignId) : undefined
       const projectId = parsed.data.projectId ?? source?.projectId ?? active?.projectId
       if (parsed.data.projectId && !store.getProject(parsed.data.projectId)) return null
+      // A follow-up is filed under its parent in the project tree, so they share a project.
+      if (source && projectId && projectIdOf(source) !== projectId) return null
       return {
         ...(sourceCampaignId ? { sourceCampaignId } : {}),
         ...(projectId ? { projectId } : {}),
@@ -617,7 +620,8 @@ export async function executeChatActionProposal(
       const runningNote = created.status === 'running'
         ? 'Research is now running — switch to it from the sidebar to monitor progress.'
         : 'Study created in draft state.'
-      return `Created study "${created.title}" (${created.id}). ${runningNote}`
+      const treeNote = created.parentStudyId ? ' It is filed in the project tree under the study it builds on.' : ''
+      return `Created study "${created.title}" (${created.id}). ${runningNote}${treeNote}`
     }
   }
 }

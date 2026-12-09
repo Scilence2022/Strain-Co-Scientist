@@ -2,10 +2,20 @@ import { CULTURE_MODE_KEYS, cultureModeLabel, hostLabel } from '../i18n/display'
 import { useI18n, type MessageKey } from '../i18n'
 import { effectiveHost } from '@shared/engineering'
 import { useEffect, useState } from 'react'
+import {
+  buildStudyTree,
+  flattenStudyTree,
+  indentedStudyLabel,
+  studiesOfProject,
+  visibleStudyTreeRows,
+  wouldLoopStudyTree
+} from '@shared/studyTree'
 import { useStore } from '../store/useStore'
 import { CampaignStatusPill, Empty } from '../components/ui'
 import {
+  IconBranch,
   IconCampaigns,
+  IconChevron,
   IconFolder,
   IconFolderOpen,
   IconLayers,
@@ -15,6 +25,7 @@ import {
 } from '../components/Icons'
 import {
   DEFAULT_TOURNAMENT_CONFIG,
+  type Campaign,
   type ComputeBudget,
   type EngineeringObjective,
   type LabContext,
@@ -58,39 +69,60 @@ export function Campaigns(): JSX.Element {
     setView,
     pendingCreateModal,
     clearPendingCreateModal,
+    requestCreateStudy,
+    openAssets,
     reportError
   } = useStore()
 
   const [creatingProject, setCreatingProject] = useState(false)
   const [editingProject, setEditingProject] = useState<Project | null>(null)
-  const [creatingStudyFor, setCreatingStudyFor] = useState<Project | null>(null)
+  /** The open study form: the project it creates in and the study the new one builds on. */
+  const [studyForm, setStudyForm] = useState<{ project: Project; parent: Campaign | null } | null>(null)
+  const [movingStudy, setMovingStudy] = useState<Campaign | null>(null)
+  const [collapsedStudies, setCollapsedStudies] = useState<Set<string>>(() => new Set())
   const [folderSummary, setFolderSummary] = useState<ProjectFolderSummary | null>(null)
   const [defaultWorkspaceRoot, setDefaultWorkspaceRoot] = useState<string>('')
 
   const activeProject = projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null
-  const activeStudies = activeProject
-    ? campaigns.filter((c) => (c.projectId ?? c.id) === activeProject.id)
-    : []
+  const activeStudies = activeProject ? studiesOfProject(campaigns, activeProject.id) : []
+  // A study that builds on another is listed under it; folding a study hides its sub-studies.
+  const studyRows = visibleStudyTreeRows(activeStudies, collapsedStudies)
+  const studyById = new Map(activeStudies.map((study) => [study.id, study]))
+  const toggleStudy = (studyId: string) =>
+    setCollapsedStudies((prev) => {
+      const next = new Set(prev)
+      if (next.has(studyId)) next.delete(studyId)
+      else next.add(studyId)
+      return next
+    })
 
   useAiContext({
-    subView: creatingProject ? 'new-project' : creatingStudyFor ? 'new-study' : 'list',
+    subView: creatingProject ? 'new-project' : studyForm ? (studyForm.parent ? 'new-sub-study' : 'new-study') : movingStudy ? 'move-study' : 'list',
     summary: activeProject
-      ? `Active project "${activeProject.title}": ${activeStudies.length} study/studies`
+      ? `Active project "${activeProject.title}": ${activeStudies.length} study/studies; each sub-study is listed under the study it builds on`
       : '0 projects'
   })
 
-  // Consume sidebar "+ New Project" / "+ New Study" requests.
+  // Consume sidebar "+ New Project" / "+ New Study" / per-study "New sub-study" requests.
   useEffect(() => {
     if (!pendingCreateModal) return
     if (pendingCreateModal.kind === 'project') {
       setCreatingProject(true)
     } else if (pendingCreateModal.kind === 'study') {
       const target = projects.find((p) => p.id === pendingCreateModal.projectId) ?? activeProject
-      if (target) setCreatingStudyFor(target)
-      else setCreatingProject(true)
+      if (target) {
+        setStudyForm({
+          project: target,
+          parent: pendingCreateModal.parentStudyId
+            ? campaigns.find((study) => study.id === pendingCreateModal.parentStudyId) ?? null
+            : null
+        })
+      } else {
+        setCreatingProject(true)
+      }
     }
     clearPendingCreateModal()
-  }, [pendingCreateModal, projects, activeProject, clearPendingCreateModal])
+  }, [pendingCreateModal, projects, activeProject, campaigns, clearPendingCreateModal])
 
   // Load folder summary for the active project.
   useEffect(() => {
@@ -151,12 +183,21 @@ export function Campaigns(): JSX.Element {
     }
   }
 
-  const onDeleteStudy = async (id: string, title: string) => {
-    if (!confirm(t('projects.deleteStudyConfirm', { study: title }))) return
-    await window.api.deleteCampaign(id)
-    await refreshProjects()
-    const remaining = useStore.getState().campaigns.filter((c) => (c.projectId ?? c.id) === activeProject?.id)
-    await selectCampaign(remaining[0]?.id ?? null)
+  const onDeleteStudy = async (study: Campaign) => {
+    // Deleting a study splices it out of the tree: its sub-studies move up one level.
+    const childCount = campaigns.filter((c) => c.parentStudyId === study.id).length
+    const message = childCount > 0
+      ? t('projects.deleteStudyWithChildrenConfirm', { study: study.title, count: childCount })
+      : t('projects.deleteStudyConfirm', { study: study.title })
+    if (!confirm(message)) return
+    try {
+      await window.api.deleteCampaign(study.id)
+      await refreshProjects()
+      const remaining = studiesOfProject(useStore.getState().campaigns, activeProject?.id ?? '')
+      await selectCampaign(remaining.some((c) => c.id === selectedId) ? selectedId : remaining[0]?.id ?? null)
+    } catch (err) {
+      reportError(err)
+    }
   }
 
   const onImportArchive = async () => {
@@ -236,6 +277,13 @@ export function Campaigns(): JSX.Element {
                   <button
                     type="button"
                     className="btn btn-sm"
+                    onClick={() => openAssets()}
+                  >
+                    {t('navigation.strainsPlasmids')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
                     onClick={() => setEditingProject(activeProject)}
                   >
                     {t('projects.editProject')}
@@ -252,7 +300,7 @@ export function Campaigns(): JSX.Element {
                   <button
                     type="button"
                     className="btn btn-sm btn-primary"
-                    onClick={() => setCreatingStudyFor(activeProject)}
+                    onClick={() => setStudyForm({ project: activeProject, parent: null })}
                   >
                     <IconPlus size={14} />{' '}{t('projects.newStudy')}
                   </button>
@@ -316,7 +364,7 @@ export function Campaigns(): JSX.Element {
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    onClick={() => setCreatingStudyFor(activeProject)}
+                    onClick={() => setStudyForm({ project: activeProject, parent: null })}
                   >
                     <IconPlus size={14} />{' '}{t('projects.createFirstStudy')}
                   </button>
@@ -336,75 +384,123 @@ export function Campaigns(): JSX.Element {
                       </tr>
                     </thead>
                     <tbody>
-                      {activeStudies.map((c) => (
-                        <tr
-                          key={c.id}
-                          className={`clickable${c.id === selectedId ? ' is-selected-row' : ''}`}
-                          onClick={async () => {
-                            await selectCampaign(c.id)
-                            setView('dashboard')
-                          }}
-                        >
-                          <td>
-                            <div style={{ fontWeight: 600 }}>{c.title}</div>
-                            <div className="faint" style={{ fontSize: 'var(--fs-xs)' }}>
-                              {c.productTarget}
-                            </div>
-                          </td>
-                          <td className="muted">{hostLabel(t, effectiveHost(c))}</td>
-                          <td className="muted">
-                            {t(OBJECTIVES.find((o) => o.value === c.objective)?.label ?? 'projects.other')}
-                          </td>
-                          <td>
-                            {c.labContext ? (
-                              `${c.labContext.baselineValue ?? '?'} → ${c.labContext.targetValue ?? '?'} ${c.labContext.unit ?? ''}`
-                            ) : (
-                              <span className="faint">{t('common.notSpecified')}</span>
-                            )}
-                          </td>
-                          <td>
-                            <CampaignStatusPill status={c.status} />
-                          </td>
-                          <td className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
-                            {timeAgo(c.updatedAt)}
-                          </td>
-                          <td onClick={(e) => e.stopPropagation()}>
-                            <div className="row gap-sm">
-                              {c.status !== 'running' && (
+                      {studyRows.map(({ study: c, depth, parentId, hasChildren }) => {
+                        const collapsed = collapsedStudies.has(c.id)
+                        const parent = parentId ? studyById.get(parentId) : undefined
+                        const foldLabel = t(collapsed ? 'projects.expandSubStudies' : 'projects.collapseSubStudies', { study: c.title })
+                        return (
+                          <tr
+                            key={c.id}
+                            className={`clickable${c.id === selectedId ? ' is-selected-row' : ''}`}
+                            onClick={async () => {
+                              await selectCampaign(c.id)
+                              setView('dashboard')
+                            }}
+                          >
+                            <td>
+                              <div className="study-tree-cell" style={{ paddingLeft: depth * 22 }}>
+                                {hasChildren ? (
+                                  <button
+                                    type="button"
+                                    className="study-toggle"
+                                    aria-expanded={!collapsed}
+                                    aria-label={foldLabel}
+                                    title={foldLabel}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      toggleStudy(c.id)
+                                    }}
+                                  >
+                                    <IconChevron size={12} className={`nav-chevron${collapsed ? '' : ' is-open'}`} />
+                                  </button>
+                                ) : (
+                                  <span className="study-toggle-space" aria-hidden="true" />
+                                )}
+                                <div>
+                                  <div style={{ fontWeight: 600 }}>{c.title}</div>
+                                  {parent && (
+                                    <div className="faint" style={{ fontSize: 'var(--fs-xs)' }}>
+                                      {t('projects.basedOn', { study: parent.title })}
+                                    </div>
+                                  )}
+                                  <div className="faint" style={{ fontSize: 'var(--fs-xs)' }}>
+                                    {c.productTarget}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="muted">{hostLabel(t, effectiveHost(c))}</td>
+                            <td className="muted">
+                              {t(OBJECTIVES.find((o) => o.value === c.objective)?.label ?? 'projects.other')}
+                            </td>
+                            <td>
+                              {c.labContext ? (
+                                `${c.labContext.baselineValue ?? '?'} → ${c.labContext.targetValue ?? '?'} ${c.labContext.unit ?? ''}`
+                              ) : (
+                                <span className="faint">{t('common.notSpecified')}</span>
+                              )}
+                            </td>
+                            <td>
+                              <CampaignStatusPill status={c.status} />
+                            </td>
+                            <td className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
+                              {timeAgo(c.updatedAt)}
+                            </td>
+                            <td onClick={(e) => e.stopPropagation()}>
+                              <div className="row gap-sm">
                                 <button
                                   type="button"
                                   className="btn btn-icon btn-ghost"
-                                  title={t('projects.openStudy')}
-                                  aria-label={`${t('projects.openStudy')} ${c.title}`}
-                                  onClick={async () => {
-                                    await selectCampaign(c.id)
-                                    setView('dashboard')
-                                  }}
+                                  title={t('projects.newSubStudy')}
+                                  aria-label={`${t('projects.newSubStudy')} ${c.title}`}
+                                  onClick={() => requestCreateStudy(activeProject.id, c.id)}
                                 >
-                                  <IconPlay size={14} />
+                                  <IconBranch size={14} />
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-ghost"
-                                title={t('projects.exportArchive')}
-                                onClick={() => void onExportArchive(c.id)}
-                              >
-                                .scs
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-icon btn-ghost"
-                                title={t('projects.delete')}
-                                aria-label={`${t('projects.delete')} ${c.title}`}
-                                onClick={() => void onDeleteStudy(c.id, c.title)}
-                              >
-                                <IconTrash size={14} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-ghost"
+                                  title={t('projects.moveStudyHint')}
+                                  onClick={() => setMovingStudy(c)}
+                                >
+                                  {t('projects.moveStudy')}
+                                </button>
+                                {c.status !== 'running' && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-icon btn-ghost"
+                                    title={t('projects.openStudy')}
+                                    aria-label={`${t('projects.openStudy')} ${c.title}`}
+                                    onClick={async () => {
+                                      await selectCampaign(c.id)
+                                      setView('dashboard')
+                                    }}
+                                  >
+                                    <IconPlay size={14} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-ghost"
+                                  title={t('projects.exportArchive')}
+                                  onClick={() => void onExportArchive(c.id)}
+                                >
+                                  .scs
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-icon btn-ghost"
+                                  title={t('projects.delete')}
+                                  aria-label={`${t('projects.delete')} ${c.title}`}
+                                  onClick={() => void onDeleteStudy(c)}
+                                >
+                                  <IconTrash size={14} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -422,7 +518,7 @@ export function Campaigns(): JSX.Element {
             await refreshProjects()
             await selectProject(project.id)
             setCreatingProject(false)
-            if (openNewStudy) setCreatingStudyFor(project)
+            if (openNewStudy) setStudyForm({ project, parent: null })
           }}
         />
       )}
@@ -438,13 +534,102 @@ export function Campaigns(): JSX.Element {
         />
       )}
 
-      {creatingStudyFor && (
+      {studyForm && (
         <StudyForm
-          project={creatingStudyFor}
-          onClose={() => setCreatingStudyFor(null)}
+          key={studyForm.parent?.id ?? 'top-level'}
+          project={studyForm.project}
+          parent={studyForm.parent}
+          onClose={() => setStudyForm(null)}
+        />
+      )}
+
+      {movingStudy && activeProject && (
+        <MoveStudyForm
+          study={movingStudy}
+          studies={activeStudies}
+          onClose={() => setMovingStudy(null)}
+          onMoved={async () => {
+            await refreshProjects()
+            setMovingStudy(null)
+          }}
         />
       )}
     </div>
+  )
+}
+
+/**
+ * Re-hang a study in the project tree. It may move under any study of its
+ * project except itself and its own sub-studies, which would close a loop.
+ */
+function MoveStudyForm({
+  study,
+  studies,
+  onClose,
+  onMoved
+}: {
+  study: Campaign
+  studies: Campaign[]
+  onClose: () => void
+  onMoved: () => Promise<void>
+}): JSX.Element {
+  const { t } = useI18n()
+  const [parentId, setParentId] = useState(study.parentStudyId ?? '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const candidates = flattenStudyTree(buildStudyTree(studies)).filter(
+    ({ study: candidate }) => !wouldLoopStudyTree(studies, study.id, candidate.id)
+  )
+
+  const submit = async () => {
+    if (saving) return
+    setSaving(true)
+    setError(null)
+    try {
+      await window.api.updateStudyParent(study.id, parentId || null)
+      await onMoved()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Drawer
+      title={t('projects.moveStudyTitle')}
+      subtitle={t('projects.moveStudySubtitle')}
+      onClose={() => { if (!saving) onClose() }}
+    >
+      <div className="drawer-body col gap-md">
+        <div>
+          <b>{study.title}</b>
+        </div>
+        <div className="field">
+          <label htmlFor="move-study-parent">{t('projects.studyParent')}</label>
+          <select id="move-study-parent" value={parentId} onChange={(e) => setParentId(e.target.value)}>
+            <option value="">{t('projects.topLevelStudy')}</option>
+            {candidates.map(({ study: candidate, depth }) => (
+              <option key={candidate.id} value={candidate.id}>{indentedStudyLabel(candidate.title, depth)}</option>
+            ))}
+          </select>
+          <span className="hint">{t('projects.moveStudyHint')}</span>
+        </div>
+        {error && <div className="form-error" role="alert">{error}</div>}
+      </div>
+      <div className="drawer-footer">
+        <span className="spacer" />
+        <button type="button" className="btn" disabled={saving} onClick={onClose}>{t('common.cancel')}</button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={saving || parentId === (study.parentStudyId ?? '')}
+          onClick={() => void submit()}
+        >
+          {saving ? t('common.saving') : t('common.save')}
+        </button>
+      </div>
+    </Drawer>
   )
 }
 
@@ -664,27 +849,60 @@ const DEPTHS = [
   }
 ] as const
 
-function StudyForm({ project, onClose }: { project: Project; onClose: () => void }): JSX.Element {
+/** A parent study's reference value as a form string, blank when it has none. */
+const referenceValue = (value: number | undefined): string => (value === undefined ? '' : String(value))
+
+function StudyForm({
+  project,
+  parent,
+  onClose
+}: {
+  project: Project
+  /** The study a sub-study builds on; null for a top-level study. */
+  parent: Campaign | null
+  onClose: () => void
+}): JSX.Element {
   const { t } = useI18n()
   const { refreshProjects, selectCampaign, setView } = useStore()
   const [step, setStep] = useState(0)
-  const [productTarget, setProductTarget] = useState(project.productTarget)
+  // A sub-study starts from its parent's brief: target, reference conditions, constraints and budget.
+  const [productTarget, setProductTarget] = useState(parent?.productTarget ?? project.productTarget)
   const [title, setTitle] = useState('')
-  const [objective, setObjective] = useState<EngineeringObjective>('increase-titer')
+  const [objective, setObjective] = useState<EngineeringObjective>(parent?.objective ?? 'increase-titer')
   const [goal, setGoal] = useState('')
-  const [tools, setTools] = useState('')
-  const [forbidden, setForbidden] = useState('')
-  const [biosafety, setBiosafety] = useState<'BSL-1' | 'BSL-2' | 'unspecified'>('unspecified')
-  const [onlyNovel, setOnlyNovel] = useState(false)
-  const [preferences, setPreferences] = useState('')
-  const [lab, setLab] = useState<LabContext>({ metric: 'titer', unit: 'g/L' })
-  const [baseline, setBaseline] = useState('')
-  const [target, setTarget] = useState('')
-  const [depth, setDepth] = useState(1)
-  const [budget, setBudget] = useState<Pick<ComputeBudget, 'initialGeneration' | 'targetDesigns' | 'maxCycles'>>(DEPTHS[1].budget)
+  const [tools, setTools] = useState(parent?.constraints.availableTools.join(', ') ?? '')
+  const [forbidden, setForbidden] = useState(parent?.constraints.forbiddenInterventions.join(', ') ?? '')
+  const [biosafety, setBiosafety] = useState<'BSL-1' | 'BSL-2' | 'unspecified'>(parent?.constraints.biosafety ?? 'unspecified')
+  const [onlyNovel, setOnlyNovel] = useState(parent?.constraints.onlyNovel ?? false)
+  const [preferences, setPreferences] = useState(parent?.preferences ?? '')
+  const [lab, setLab] = useState<LabContext>(
+    parent?.labContext ? { ...parent.labContext } : { metric: 'titer', unit: 'g/L' }
+  )
+  const [baseline, setBaseline] = useState(referenceValue(parent?.labContext?.baselineValue))
+  const [target, setTarget] = useState(referenceValue(parent?.labContext?.targetValue))
+  const [budget, setBudget] = useState<Pick<ComputeBudget, 'initialGeneration' | 'targetDesigns' | 'maxCycles'>>(() =>
+    parent
+      ? {
+          initialGeneration: parent.computeBudget.initialGeneration,
+          targetDesigns: parent.computeBudget.targetDesigns,
+          maxCycles: parent.computeBudget.maxCycles
+        }
+      : DEPTHS[1].budget
+  )
+  const [depth, setDepth] = useState(() =>
+    parent
+      ? DEPTHS.findIndex(
+          (d) =>
+            d.budget.maxCycles === parent.computeBudget.maxCycles &&
+            d.budget.targetDesigns === parent.computeBudget.targetDesigns &&
+            d.budget.initialGeneration === parent.computeBudget.initialGeneration
+        )
+      : 1
+  )
   const [maxTotalTokensInput, setMaxTotalTokensInput] = useState('')
   const [tournamentConfig, setTournamentConfig] =
-    useState<TournamentConfig>(DEFAULT_TOURNAMENT_CONFIG)
+    useState<TournamentConfig>(parent ? parent.tournamentConfig : DEFAULT_TOURNAMENT_CONFIG)
+  const [inheritParent, setInheritParent] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const setContext = (key: keyof LabContext, value: string) =>
@@ -709,6 +927,7 @@ function StudyForm({ project, onClose }: { project: Project; onClose: () => void
     }
     const input: CreateCampaignInput = {
       projectId: project.id,
+      ...(parent ? { parentStudyId: parent.id, inheritParentContext: inheritParent } : {}),
       title: title.trim() || productTarget.trim(),
       productTarget: productTarget.trim(),
       objective,
@@ -753,8 +972,12 @@ function StudyForm({ project, onClose }: { project: Project; onClose: () => void
   }
   return (
     <Drawer
-      title={t('projects.newStudyTitle')}
-      subtitle={t('projects.newStudySubtitle', { project: project.title })}
+      title={t(parent ? 'projects.newSubStudyTitle' : 'projects.newStudyTitle')}
+      subtitle={
+        parent
+          ? t('projects.newSubStudySubtitle', { project: project.title, study: parent.title })
+          : t('projects.newStudySubtitle', { project: project.title })
+      }
       onClose={() => {
         if (!submitting) onClose()
       }}
@@ -839,6 +1062,16 @@ function StudyForm({ project, onClose }: { project: Project; onClose: () => void
                 placeholder={t('projects.whatLimitsProductionTodayWhatImprovement')}
               />
             </div>
+            {parent && (
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={inheritParent}
+                  onChange={(e) => setInheritParent(e.target.checked)}
+                />{' '}
+                {t('projects.inheritParentContext')}
+              </label>
+            )}
           </div>
         )}
         {step === 1 && (

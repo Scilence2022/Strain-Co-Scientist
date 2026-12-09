@@ -823,9 +823,14 @@ export class Store {
     return campaign
   }
 
-  async deleteCampaign(id: string): Promise<void> {
+  /**
+   * Delete a study. Its sub-studies are spliced out with it: each one is
+   * re-attached to the deleted study's parent (or becomes a top-level study),
+   * and the re-attached studies are returned so callers can announce them.
+   */
+  async deleteCampaign(id: string): Promise<{ grafted: Campaign[] }> {
     this.assertId(id)
-    await this.enqueue(async () => {
+    return this.enqueue(async () => {
       const snap = this.cache.get(id)
       const projectId = snap?.campaign.projectId ?? id
       const project = this.projects.get(projectId)
@@ -833,6 +838,15 @@ export class Store {
       const remainingSiblings = Array.from(this.cache.values()).filter(
         (s) => s.campaign.id !== id && (s.campaign.projectId ?? s.campaign.id) === projectId
       ).length
+      const grafted: Campaign[] = []
+      const grandparentId = snap?.campaign.parentStudyId
+      for (const other of this.cache.values()) {
+        if (other.campaign.parentStudyId !== id) continue
+        if (grandparentId) other.campaign.parentStudyId = grandparentId
+        else delete other.campaign.parentStudyId
+        grafted.push(structuredClone(other.campaign))
+        this.markDirty(other.campaign.id)
+      }
 
       if (isExplicit && project) {
         if (snap?.campaign.studyFolderName) {
@@ -871,10 +885,21 @@ export class Store {
         }
       }
       this.dirty.delete(id)
+      return { grafted }
     })
   }
 
-  /** Serialized access to the cross-project shared knowledge folder (chassis + lab tiers). */
+  /**
+   * Serialized access to the project folder itself (accepts Project ID or
+   * Study/Campaign ID): read a registry file there, or atomically write one.
+   */
+  withProjectFile<T>(
+    id: string,
+    operation: (directory: string, write: (name: string, value: unknown) => Promise<void>) => Promise<T>
+  ): Promise<T> {
+    return this.withProjectDirectory(id, '', operation)
+  }
+
   withSharedKnowledgeDirectory<T>(
     operation: (directory: string, write: (name: string, value: unknown) => Promise<void>) => Promise<T>
   ): Promise<T> {

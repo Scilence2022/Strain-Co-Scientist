@@ -7,6 +7,7 @@ import type { IpcApiChannel } from './ipc'
 import { MAX_COMPLETION_TIMEOUT_SECONDS, MIN_COMPLETION_TIMEOUT_SECONDS, PROVIDER_IDS } from './providers'
 import { citationReviewInputSchema } from './citationReview'
 import { knowledgeEntryInputSchema } from './knowledge'
+import { plasmidInputSchema, projectStrainInputSchema } from './projectAssets'
 import {
   MAX_LITERATURE_COLLECTION_LIMIT, literatureCandidateSchema, literatureEditSchema,
   literatureQuerySchema, literatureResearchStatusSchema
@@ -254,6 +255,9 @@ export const projectUpdateSchema = z.object({
 
 export const campaignInputSchema = z.object({
   projectId: id.optional(),
+  /** The study this one builds on; the engine requires it to be in the same project. */
+  parentStudyId: id.optional(),
+  inheritParentContext: z.boolean().optional(),
   title: text.trim(), productTarget: required, goal: required,
   host: z.object({ ...hostShape, preset: z.enum([...hostPresets, 'agnostic']) })
     .refine(namedHost, 'Custom hosts require a name'),
@@ -354,6 +358,7 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   pickProjectDirectory: z.tuple([]),
   attachProjectFolder: z.union([z.tuple([]), z.tuple([z.string().trim().max(1000).optional()])]),
   listCampaigns: z.tuple([]), createCampaign: z.tuple([campaignInputSchema]), deleteCampaign: z.tuple([id]), getSnapshot: z.tuple([id]),
+  updateStudyParent: z.tuple([id, id.nullable()]),
   updateTournamentConfig: z.tuple([id, tournamentConfigSchema]),
   suggestEngineeringOptions: z.tuple([id, z.enum(['hosts', 'pathways'])]),
   updateEngineeringPlan: z.tuple([id, engineeringDecisionSchema]),
@@ -371,6 +376,12 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   disputeResult: z.tuple([id, id, z.boolean()]),
   saveStrainInstance: z.tuple([strainInstanceInputSchema]),
   removeStrainInstance: z.tuple([id, id]),
+  listProjectStrains: z.tuple([id]),
+  saveProjectStrain: z.tuple([id, projectStrainInputSchema, id.nullable()]),
+  removeProjectStrain: z.tuple([id, id]),
+  listPlasmids: z.tuple([id]),
+  savePlasmid: z.tuple([id, plasmidInputSchema, id.nullable()]),
+  removePlasmid: z.tuple([id, id]),
   exportFile: z.tuple([z.object({ defaultName: required, contents: z.string().max(50_000_000), filters: z.array(z.object({ name: required, extensions: z.array(required).min(1) })).optional() })]),
   listChatConversations: z.union([
     z.tuple([chatListScopeIdSchema]),

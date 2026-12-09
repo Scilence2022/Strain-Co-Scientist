@@ -15,6 +15,7 @@ import { genId } from '../util/id'
 import type { Store } from '../memory/Store'
 import type { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
 import type { KnowledgeRetrieval } from '../knowledge/KnowledgeRetrieval'
+import type { ProjectAssets } from '../assets/ProjectAssets'
 import type { LiteratureLibrary } from '../reference/LiteratureLibrary'
 import type { LiteratureFullText } from '../reference/LiteratureFullText'
 import type { AgentMcpTool, McpManager } from '../mcp/McpManager'
@@ -36,6 +37,8 @@ export interface ChatToolDeps {
   literature: LiteratureLibrary
   fullText: LiteratureFullText
   mcp: McpManager
+  /** Project strain and plasmid registries; omitted when nothing lists them. */
+  assets?: Pick<ProjectAssets, 'listStrains' | 'listPlasmids'>
 }
 
 export interface RequestedChatToolCall {
@@ -352,10 +355,13 @@ export async function executeChatTool(
         }
 
         const primaryId = activeCampaign?.id ?? studies[0].id
-        const [litRecords, projectKnowledge, sharedKnowledge] = await Promise.all([
+        const projectId = resolvedProjectId ?? primaryId
+        const [litRecords, projectKnowledge, sharedKnowledge, strains, plasmids] = await Promise.all([
           deps.literature.list(primaryId).catch(() => []),
           deps.knowledge.list(primaryId).catch(() => []),
-          deps.knowledge.listShared().catch(() => [])
+          deps.knowledge.listShared().catch(() => []),
+          deps.assets?.listStrains(projectId).catch(() => []) ?? [],
+          deps.assets?.listPlasmids(projectId).catch(() => []) ?? []
         ])
 
         const lines: string[] = []
@@ -374,6 +380,22 @@ export async function executeChatTool(
               .slice(0, 5)
               .map((k) => `[${k.kind}] ${clip(k.statement, 120)}`)
               .join(' | ')}`
+          )
+        }
+        if (strains.length) {
+          lines.push(
+            `Project Strains (${strains.length}): ${strains
+              .slice(0, 8)
+              .map((s) => `[${s.id}] ${s.name}${s.genotype ? ` [${clip(s.genotype, 60)}]` : ''}`)
+              .join('; ')}`
+          )
+        }
+        if (plasmids.length) {
+          lines.push(
+            `Project Plasmids (${plasmids.length}): ${plasmids
+              .slice(0, 8)
+              .map((p) => `[${p.id}] ${p.name}${p.selectionMarker ? ` (${clip(p.selectionMarker, 40)})` : ''}`)
+              .join('; ')}`
           )
         }
 
@@ -460,7 +482,7 @@ export async function executeChatTool(
           const resultsCount = snap?.results.length ?? 0
           const prog = snap ? researchProgress(snap) : null
           const cyclesStr = prog ? ` | cycles=${prog.completedCycles}/${prog.maxCycles}` : ''
-          return `- [${c.id}] "${c.title}"${c.projectId ? ` (project=${c.projectId})` : ''} | status=${c.status}${cyclesStr} | product=${c.productTarget} | host=${formatHost(effectiveHost(c))} | designs=${designsCount} | results=${resultsCount}`
+          return `- [${c.id}] "${c.title}"${c.projectId ? ` (project=${c.projectId})` : ''}${c.parentStudyId ? ` (sub-study of ${c.parentStudyId})` : ''} | status=${c.status}${cyclesStr} | product=${c.productTarget} | host=${formatHost(effectiveHost(c))} | designs=${designsCount} | results=${resultsCount}`
         })
         return finish('ok', 'builtin', `Listed ${campaigns.length} project(s)`, lines.join('\n'))
       }

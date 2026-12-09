@@ -188,6 +188,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     listCampaigns: () => engine.listCampaigns(),
     createCampaign: (input) => engine.createCampaign(input),
     deleteCampaign: (id) => engine.deleteCampaign(id),
+    updateStudyParent: (studyId, parentStudyId) => engine.updateStudyParent(studyId, parentStudyId),
     getSnapshot: (id) => engine.getSnapshot(id),
     updateTournamentConfig: (id, config) => engine.updateTournamentConfig(id, config),
 
@@ -215,6 +216,13 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     saveStrainInstance: (input) => engine.saveStrainInstance(input),
     removeStrainInstance: (campaignId, strainId) => engine.removeStrainInstance(campaignId, strainId),
     reopenCampaign: (id) => engine.reopenCampaign(id),
+
+    listProjectStrains: (id) => engine.assets.listStrains(id),
+    saveProjectStrain: (id, input, strainId) => engine.assets.saveStrain(id, input, strainId ?? undefined),
+    removeProjectStrain: (id, strainId) => engine.assets.removeStrain(id, strainId),
+    listPlasmids: (id) => engine.assets.listPlasmids(id),
+    savePlasmid: (id, input, plasmidId) => engine.assets.savePlasmid(id, input, plasmidId ?? undefined),
+    removePlasmid: (id, plasmidId) => engine.assets.removePlasmid(id, plasmidId),
 
     listChatConversations: (scopeId, opts) =>
       opts !== undefined ? engine.chat.listConversations(scopeId, opts) : engine.chat.listConversations(scopeId),

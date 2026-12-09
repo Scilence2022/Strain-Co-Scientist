@@ -28,6 +28,7 @@ import type { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
 import type { KnowledgeRetrieval } from '../knowledge/KnowledgeRetrieval'
 import type { LiteratureLibrary } from '../reference/LiteratureLibrary'
 import type { LiteratureFullText } from '../reference/LiteratureFullText'
+import type { ProjectAssets } from '../assets/ProjectAssets'
 import { genId } from '../util/id'
 import { assembleChatContext } from './ContextAssembler'
 import { executeChatTool, listChatToolCatalog, type RequestedChatToolCall } from './ChatTools'
@@ -56,6 +57,8 @@ export interface ChatServiceDeps {
   knowledge: KnowledgeEntries
   knowledgeRetrieval: KnowledgeRetrieval
   knowledgeProposals: KnowledgeProposals
+  /** Project strain and plasmid registries; omitted when nothing lists them. */
+  assets?: ProjectAssets
   mcp: McpManager
   executors: ChatActionExecutors
 }
@@ -477,7 +480,8 @@ export class ChatService {
         store: this.deps.store,
         literature: this.deps.literature,
         knowledge: this.deps.knowledge,
-        knowledgeProposals: this.deps.knowledgeProposals
+        knowledgeProposals: this.deps.knowledgeProposals,
+        assets: this.deps.assets
       })
 
       const shouldUseTools = input.useTools ?? assistant.enableTools
@@ -680,6 +684,7 @@ export class ChatService {
       knowledgeRetrieval: this.deps.knowledgeRetrieval,
       literature: this.deps.literature,
       fullText: this.deps.fullText,
+      assets: this.deps.assets,
       mcp: this.deps.mcp
     }
     const toolOptions = {

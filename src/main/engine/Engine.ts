@@ -19,6 +19,7 @@ import type {
 } from '@shared/domain'
 import { compareDesigns, DEFAULT_COMPUTE_BUDGET, DEFAULT_TOURNAMENT_CONFIG, evidenceGradeFor, type TournamentConfig } from '@shared/domain'
 import { formatGenotypeSummary, type SaveStrainInstanceInput } from '@shared/strainLineage'
+import { projectIdOf, wouldLoopStudyTree } from '@shared/studyTree'
 import { hostDisplayName } from '@shared/hosts'
 import { effectiveHost, engineeringScope, engineeringScopeId, formatHost, inEngineeringScope, resultScopeLabel,
   type EngineeringDecision, type EngineeringPlan, type PlanningStage } from '@shared/engineering'
@@ -49,6 +50,7 @@ import type {
 import { computeCalibration } from './learn/Calibration'
 import { getProvider, getProviderProfile, resolveBaseUrl } from '@shared/providers'
 import { Store } from '../memory/Store'
+import { ProjectAssets } from '../assets/ProjectAssets'
 import { createLLMClient, listModels, type LLMClient } from '../llm'
 import { McpConnection, McpManager } from '../mcp/McpManager'
 import { DeepResearchClient } from '../mcp/DeepResearchClient'
@@ -91,7 +93,10 @@ export interface ContinueResearchResult {
 }
 
 export interface StartNewStudyInput {
-  /** Optional existing study to inherit host, pathway, constraints, labContext and project from. */
+  /**
+   * Optional existing study to inherit host, pathway, constraints, labContext
+   * and project from. The new study is filed under it in the project tree.
+   */
   sourceCampaignId?: string
   /** Optional owning project ID (defaults to sourceCampaign's projectId when present). */
   projectId?: string
@@ -142,6 +147,8 @@ export class Engine {
   readonly fullText: LiteratureFullText
   readonly knowledge: KnowledgeEntries
   readonly knowledgeProposals: KnowledgeProposals
+  /** Project-level strain and plasmid registries. */
+  readonly assets: ProjectAssets
   readonly chat: ChatService
   private knowledgeRetrieval: KnowledgeRetrieval
   private store: Store
@@ -167,6 +174,7 @@ export class Engine {
     this.knowledge = new KnowledgeEntries(this.store)
     this.knowledgeProposals = new KnowledgeProposals(this.store, this.knowledge)
     this.knowledgeRetrieval = new KnowledgeRetrieval(this.store, this.knowledge, this.fullText, this.literature)
+    this.assets = new ProjectAssets(this.store)
     const settings = this.store.getSettings()
     this.mcp = new McpManager(settings.mcp.deepResearch, settings.mcp.codexomics, settings.mcp.servers ?? [])
     this.llm = createLLMClient(settings)
@@ -181,6 +189,7 @@ export class Engine {
       knowledge: this.knowledge,
       knowledgeRetrieval: this.knowledgeRetrieval,
       knowledgeProposals: this.knowledgeProposals,
+      assets: this.assets,
       mcp: this.mcp,
       executors: {
         updateEngineeringPlan: (campaignId, decision) => this.updateEngineeringPlan(campaignId, decision),
@@ -440,23 +449,43 @@ export class Engine {
   }
 
   createCampaign(input: CreateCampaignInput): Campaign {
+    const { inheritParentContext = true, ...fields } = input
+    const parent = this.requireParentStudy(fields.parentStudyId, fields.projectId)
     const now = Date.now()
     const campaign: Campaign = {
-      ...input,
+      ...fields,
       id: genId(12),
+      // A study created under a parent joins that parent's project.
+      ...(parent && !fields.projectId ? { projectId: projectIdOf(parent) } : {}),
       createdAt: now,
       updatedAt: now,
       status: 'draft',
-      tournamentConfig: input.tournamentConfig ?? DEFAULT_TOURNAMENT_CONFIG
+      tournamentConfig: fields.tournamentConfig ?? DEFAULT_TOURNAMENT_CONFIG
     }
     if (!campaign.title.trim()) {
       campaign.title = `${campaign.productTarget} — ${hostDisplayName(campaign.host.preset, campaign.host.customName)}`
+    }
+    if (parent && inheritParentContext) {
+      // Start where the parent left off: the same host and pathway options, and
+      // the parent's roadmap, best designs and results cited in the goal.
+      if (parent.engineering) campaign.engineering = structuredClone(parent.engineering)
+      if (parent.literatureResearchByPathway) {
+        campaign.literatureResearchByPathway = structuredClone(parent.literatureResearchByPathway)
+      }
+      const parentSnapshot = this.store.getSnapshot(parent.id)
+      const digest = parentSnapshot ? followUpDigest(parentSnapshot) : ''
+      if (digest) {
+        campaign.goal = `${campaign.goal}\n\n[Findings from the parent study "${parent.title}" (${parent.id})]\n${digest}`
+      }
     }
     this.store.upsertCampaign(campaign)
     const owningProject = campaign.projectId ? this.store.getProject(campaign.projectId) : undefined
     if (owningProject) this.emit({ kind: 'project-upsert', project: owningProject })
     this.emit({ kind: 'campaign-upsert', campaignId: campaign.id, campaign })
     this.ctx.log(campaign.id, 'system', 'info', 'Campaign created')
+    if (parent) {
+      this.ctx.log(campaign.id, 'system', 'info', `Study created as a sub-study of "${parent.title}"`)
+    }
     return campaign
   }
 
@@ -472,10 +501,53 @@ export class Engine {
     }
     try {
       await this.stopCampaign(id)
-      await this.store.deleteCampaign(id)
+      const { grafted } = await this.store.deleteCampaign(id)
+      for (const child of grafted) this.emit({ kind: 'campaign-upsert', campaignId: child.id, campaign: child })
     } finally {
       this.deleting.delete(id)
     }
+  }
+
+  /** Move a study in its project's tree: under `parentStudyId`, or to the top level when null. */
+  async updateStudyParent(id: string, parentStudyId: string | null): Promise<Campaign> {
+    const campaign = this.store.getCampaign(id)
+    if (!campaign) throw new Error('campaign not found')
+    if (parentStudyId !== null) {
+      const parent = this.requireParentStudy(parentStudyId, projectIdOf(campaign))
+      if (parent && wouldLoopStudyTree(this.store.listCampaigns(), id, parent.id)) {
+        throw new Error('A study cannot be moved under itself or one of its own sub-studies')
+      }
+    }
+    const unchanged = parentStudyId !== null
+      ? campaign.parentStudyId === parentStudyId
+      : campaign.parentStudyId === undefined
+    if (unchanged) return campaign
+    if (parentStudyId === null) delete campaign.parentStudyId
+    else campaign.parentStudyId = parentStudyId
+    campaign.updatedAt = Date.now()
+    this.store.upsertCampaign(campaign)
+    this.ctx.log(
+      id,
+      'expert',
+      'info',
+      parentStudyId === null
+        ? 'Scientist moved this study to the top of the project tree'
+        : `Scientist moved this study under "${this.store.getCampaign(parentStudyId)?.title ?? parentStudyId}"`
+    )
+    await this.store.flush()
+    this.emit({ kind: 'campaign-upsert', campaignId: id, campaign })
+    return campaign
+  }
+
+  /** The study a new or moved study hangs under: it must exist and be in the same project. */
+  private requireParentStudy(parentStudyId: string | undefined, projectId: string | undefined): Campaign | undefined {
+    if (!parentStudyId) return undefined
+    const parent = this.store.getCampaign(parentStudyId)
+    if (!parent) throw new Error('Parent study not found')
+    if (projectId && projectIdOf(parent) !== projectId) {
+      throw new Error('A study and the study it builds on must be in the same project')
+    }
+    return parent
   }
 
   async suggestEngineeringOptions(id: string, stage: PlanningStage): Promise<Campaign> {
@@ -1153,10 +1225,11 @@ export class Engine {
 
   /**
    * Create and optionally launch a new study in the current project (or
-   * standalone). When `sourceCampaignId` or `projectId` is provided and
-   * `includeProjectSummary !== false`, embeds a structured digest of prior
-   * project/study findings into the new study's goal so agents build on
-   * completed work rather than starting blind.
+   * standalone). The new study is filed in the project tree under the study it
+   * builds on (`sourceCampaignId`). When `includeProjectSummary !== false`, it
+   * embeds a structured digest of prior project/study findings — the parent's
+   * first — into the new study's goal so agents build on completed work rather
+   * than starting blind.
    */
   async startNewStudy(input: StartNewStudyInput): Promise<Campaign> {
     if (this.closing) throw new Error('The application is shutting down')
@@ -1165,19 +1238,24 @@ export class Engine {
     const projectId = input.projectId ?? source?.projectId
     const project = projectId ? this.store.getProject(projectId) : undefined
     if (input.projectId && !project) throw new Error('Project not found')
+    if (source && projectId && projectIdOf(source) !== projectId) {
+      throw new Error('A study and the study it builds on must be in the same project')
+    }
 
     const digestParts: string[] = []
     if (input.includeProjectSummary !== false) {
       const priorStudies = projectId
-        ? this.store.listCampaigns().filter((c) => (c.projectId ?? c.id) === projectId)
+        ? this.store.listCampaigns().filter((c) => projectIdOf(c) === projectId)
         : source
           ? [source]
           : []
-      for (const prior of priorStudies.slice(0, 6)) {
+      // The study this one builds on leads, ahead of the project's other studies.
+      const ordered = source ? [source, ...priorStudies.filter((c) => c.id !== source.id)] : priorStudies
+      for (const prior of ordered.slice(0, 6)) {
         const snap = this.store.getSnapshot(prior.id)
         if (!snap) continue
         const d = followUpDigest(snap)
-        if (d) digestParts.push(`[Prior study "${prior.title}" (${prior.id})]\n${d}`)
+        if (d) digestParts.push(`[${prior.id === source?.id ? 'Parent' : 'Prior'} study "${prior.title}" (${prior.id})]\n${d}`)
       }
     }
     const goal = [input.goal.trim(), ...digestParts].filter(Boolean).join('\n\n')
@@ -1198,6 +1276,9 @@ export class Engine {
 
     const created = this.createCampaign({
       ...(projectId ? { projectId } : {}),
+      ...(source ? { parentStudyId: source.id } : {}),
+      // This path carries over the parent's context itself, above.
+      inheritParentContext: false,
       title: input.title.trim(),
       productTarget,
       goal,
@@ -1224,8 +1305,7 @@ export class Engine {
     }
 
     if (source) {
-      this.ctx.log(source.id, 'supervisor', 'info', `AI assistant created follow-up study: "${created.title}" (${created.id})`)
-      this.ctx.log(created.id, 'supervisor', 'info', `Study created as a follow-up of "${source.title}"`)
+      this.ctx.log(source.id, 'supervisor', 'info', `AI assistant created a follow-up study: "${created.title}" (${created.id})`)
     } else {
       this.ctx.log(created.id, 'supervisor', 'info', `AI assistant created new study: "${created.title}"`)
     }

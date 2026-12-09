@@ -134,7 +134,8 @@ export const CHAT_VIEW_KEYS = [
   'experiments',
   'expert',
   'log',
-  'settings'
+  'settings',
+  'strains-plasmids'
 ] as const
 
 export type ChatViewKey = (typeof CHAT_VIEW_KEYS)[number]
