@@ -74,7 +74,9 @@ export function Campaigns(): JSX.Element {
 
   useAiContext({
     subView: creatingProject ? 'new-project' : creatingStudyFor ? 'new-study' : 'list',
-    summary: `${projects.length} project(s), ${campaigns.length} study/studies`
+    summary: activeProject
+      ? `Active project "${activeProject.title}": ${activeStudies.length} study/studies`
+      : '0 projects'
   })
 
   // Consume sidebar "+ New Project" / "+ New Study" requests.
@@ -240,6 +242,15 @@ export function Campaigns(): JSX.Element {
                   </button>
                   <button
                     type="button"
+                    className="btn btn-sm btn-ghost"
+                    title={t('projects.deleteProject')}
+                    aria-label={`${t('projects.deleteProject')} ${activeProject.title}`}
+                    onClick={() => void onDeleteProject(activeProject)}
+                  >
+                    <IconTrash size={14} />
+                  </button>
+                  <button
+                    type="button"
                     className="btn btn-sm btn-primary"
                     onClick={() => setCreatingStudyFor(activeProject)}
                   >
@@ -277,191 +288,129 @@ export function Campaigns(): JSX.Element {
                   </div>
                 )}
               </div>
-
-              {/* Studies belonging to the active project */}
-              <div className="col gap-sm">
-                <div className="row gap-sm" style={{ alignItems: 'center' }}>
-                  <IconLayers size={15} className="muted" />
-                  <h3 style={{ fontSize: 'var(--fs-md)' }}>
-                    {t('projects.studiesInProject', { count: activeStudies.length })}
-                  </h3>
-                  <span className="faint" style={{ fontSize: 'var(--fs-xs)' }}>
-                    {t('projects.sharedAssetsHint')}
-                  </span>
-                </div>
-
-                {activeStudies.length === 0 ? (
-                  <div className="study-empty-box row gap-md wrap">
-                    <div className="col gap-xs">
-                      <strong>{t('projects.noStudiesYetTitle')}</strong>
-                      <span className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
-                        {t('projects.noStudiesYetHint')}
-                      </span>
-                    </div>
-                    <span className="spacer" />
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => setCreatingStudyFor(activeProject)}
-                    >
-                      <IconPlus size={14} />{' '}{t('projects.createFirstStudy')}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="study-table-wrap">
-                    <table className="table">
-                      <thead>
-                        <tr>
-                          <th scope="col">{t('projects.studyColumn')}</th>
-                          <th scope="col">{t('common.host')}</th>
-                          <th scope="col">{t('projects.objective')}</th>
-                          <th scope="col">{t('projects.referenceTarget')}</th>
-                          <th scope="col">{t('projects.status')}</th>
-                          <th scope="col">{t('projects.updated')}</th>
-                          <th scope="col"><span className="visually-hidden">{t('projects.actions')}</span></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {activeStudies.map((c) => (
-                          <tr
-                            key={c.id}
-                            className={`clickable${c.id === selectedId ? ' is-selected-row' : ''}`}
-                            onClick={async () => {
-                              await selectCampaign(c.id)
-                              setView('dashboard')
-                            }}
-                          >
-                            <td>
-                              <div style={{ fontWeight: 600 }}>{c.title}</div>
-                              <div className="faint" style={{ fontSize: 'var(--fs-xs)' }}>
-                                {c.productTarget}
-                              </div>
-                            </td>
-                            <td className="muted">{hostLabel(t, effectiveHost(c))}</td>
-                            <td className="muted">
-                              {t(OBJECTIVES.find((o) => o.value === c.objective)?.label ?? 'projects.other')}
-                            </td>
-                            <td>
-                              {c.labContext ? (
-                                `${c.labContext.baselineValue ?? '?'} → ${c.labContext.targetValue ?? '?'} ${c.labContext.unit ?? ''}`
-                              ) : (
-                                <span className="faint">{t('common.notSpecified')}</span>
-                              )}
-                            </td>
-                            <td>
-                              <CampaignStatusPill status={c.status} />
-                            </td>
-                            <td className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
-                              {timeAgo(c.updatedAt)}
-                            </td>
-                            <td onClick={(e) => e.stopPropagation()}>
-                              <div className="row gap-sm">
-                                {c.status !== 'running' && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-icon btn-ghost"
-                                    title={t('projects.openStudy')}
-                                    aria-label={`${t('projects.openStudy')} ${c.title}`}
-                                    onClick={async () => {
-                                      await selectCampaign(c.id)
-                                      setView('dashboard')
-                                    }}
-                                  >
-                                    <IconPlay size={14} />
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-ghost"
-                                  title={t('projects.exportArchive')}
-                                  onClick={() => void onExportArchive(c.id)}
-                                >
-                                  .scs
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-icon btn-ghost"
-                                  title={t('projects.delete')}
-                                  aria-label={`${t('projects.delete')} ${c.title}`}
-                                  onClick={() => void onDeleteStudy(c.id, c.title)}
-                                >
-                                  <IconTrash size={14} />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
             </section>
           )}
 
-          {/* All Projects Directory */}
-          <section className="col gap-sm">
-            <h2 style={{ fontSize: 'var(--fs-md)' }}>
-              {t('projects.allProjectsCount', { count: projects.length })}
-            </h2>
-            <div className="projects-grid">
-              {projects.map((proj) => {
-                const projStudies = campaigns.filter((c) => (c.projectId ?? c.id) === proj.id)
-                const runningStudies = projStudies.filter((c) => c.status === 'running').length
-                const isSelected = proj.id === activeProject?.id
-                return (
-                  <div
-                    key={proj.id}
-                    className={`card project-card${isSelected ? ' is-active' : ''}`}
-                    onClick={() => void selectProject(proj.id)}
-                  >
-                    <div className="row gap-sm" style={{ alignItems: 'flex-start' }}>
-                      <div className="col gap-xs" style={{ flex: 1, minWidth: 0 }}>
-                        <div className="row gap-xs" style={{ alignItems: 'center' }}>
-                          <strong className="project-card-title">{proj.title}</strong>
-                          {runningStudies > 0 && (
-                            <span className="pill pill-info">{t('projects.runningBadge', { count: runningStudies })}</span>
-                          )}
-                        </div>
-                        <span className="muted" style={{ fontSize: 'var(--fs-xs)' }}>
-                          {proj.productTarget}
-                        </span>
-                      </div>
-                      <div className="row gap-xs" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          className="btn btn-icon btn-ghost"
-                          title={t('projects.openProjectFolder')}
-                          aria-label={`${t('projects.openProjectFolder')} ${proj.title}`}
-                          onClick={() => void onOpenProjectFolder(proj.id)}
-                        >
-                          <IconFolderOpen size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-icon btn-ghost"
-                          title={t('projects.deleteProject')}
-                          aria-label={`${t('projects.deleteProject')} ${proj.title}`}
-                          onClick={() => void onDeleteProject(proj)}
-                        >
-                          <IconTrash size={14} />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="project-card-folder faint" title={proj.folderPath}>
-                      <IconFolder size={12} />
-                      <span>{proj.folderPath}</span>
-                    </div>
-                    <div className="row gap-sm" style={{ fontSize: 'var(--fs-xs)', marginTop: 'auto' }}>
-                      <span className="muted">{t('projects.studyCountLabel', { count: projStudies.length })}</span>
-                      <span className="spacer" />
-                      <span className="faint">{timeAgo(proj.updatedAt)}</span>
-                    </div>
+          {/* Studies belonging to the active project */}
+          {activeProject && (
+            <section className="col gap-sm">
+              <div className="row gap-sm" style={{ alignItems: 'center' }}>
+                <IconLayers size={15} className="muted" />
+                <h2 style={{ fontSize: 'var(--fs-md)' }}>
+                  {t('projects.studiesInProject', { count: activeStudies.length })}
+                </h2>
+                <span className="faint" style={{ fontSize: 'var(--fs-xs)' }}>
+                  {t('projects.sharedAssetsHint')}
+                </span>
+              </div>
+
+              {activeStudies.length === 0 ? (
+                <div className="study-empty-box row gap-md wrap">
+                  <div className="col gap-xs">
+                    <strong>{t('projects.noStudiesYetTitle')}</strong>
+                    <span className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
+                      {t('projects.noStudiesYetHint')}
+                    </span>
                   </div>
-                )
-              })}
-            </div>
-          </section>
+                  <span className="spacer" />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setCreatingStudyFor(activeProject)}
+                  >
+                    <IconPlus size={14} />{' '}{t('projects.createFirstStudy')}
+                  </button>
+                </div>
+              ) : (
+                <div className="study-table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th scope="col">{t('projects.studyColumn')}</th>
+                        <th scope="col">{t('common.host')}</th>
+                        <th scope="col">{t('projects.objective')}</th>
+                        <th scope="col">{t('projects.referenceTarget')}</th>
+                        <th scope="col">{t('projects.status')}</th>
+                        <th scope="col">{t('projects.updated')}</th>
+                        <th scope="col"><span className="visually-hidden">{t('projects.actions')}</span></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeStudies.map((c) => (
+                        <tr
+                          key={c.id}
+                          className={`clickable${c.id === selectedId ? ' is-selected-row' : ''}`}
+                          onClick={async () => {
+                            await selectCampaign(c.id)
+                            setView('dashboard')
+                          }}
+                        >
+                          <td>
+                            <div style={{ fontWeight: 600 }}>{c.title}</div>
+                            <div className="faint" style={{ fontSize: 'var(--fs-xs)' }}>
+                              {c.productTarget}
+                            </div>
+                          </td>
+                          <td className="muted">{hostLabel(t, effectiveHost(c))}</td>
+                          <td className="muted">
+                            {t(OBJECTIVES.find((o) => o.value === c.objective)?.label ?? 'projects.other')}
+                          </td>
+                          <td>
+                            {c.labContext ? (
+                              `${c.labContext.baselineValue ?? '?'} → ${c.labContext.targetValue ?? '?'} ${c.labContext.unit ?? ''}`
+                            ) : (
+                              <span className="faint">{t('common.notSpecified')}</span>
+                            )}
+                          </td>
+                          <td>
+                            <CampaignStatusPill status={c.status} />
+                          </td>
+                          <td className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
+                            {timeAgo(c.updatedAt)}
+                          </td>
+                          <td onClick={(e) => e.stopPropagation()}>
+                            <div className="row gap-sm">
+                              {c.status !== 'running' && (
+                                <button
+                                  type="button"
+                                  className="btn btn-icon btn-ghost"
+                                  title={t('projects.openStudy')}
+                                  aria-label={`${t('projects.openStudy')} ${c.title}`}
+                                  onClick={async () => {
+                                    await selectCampaign(c.id)
+                                    setView('dashboard')
+                                  }}
+                                >
+                                  <IconPlay size={14} />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-ghost"
+                                title={t('projects.exportArchive')}
+                                onClick={() => void onExportArchive(c.id)}
+                              >
+                                .scs
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-icon btn-ghost"
+                                title={t('projects.delete')}
+                                aria-label={`${t('projects.delete')} ${c.title}`}
+                                onClick={() => void onDeleteStudy(c.id, c.title)}
+                              >
+                                <IconTrash size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
         </>
       )}
 
