@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { ENGINE_EVENT_CHANNEL, type EngineEvent } from '@shared/ipc'
 import { Engine } from './engine/Engine'
 import { registerIpc } from './ipc'
+import { createBeforeQuitHandler } from './util/quit'
 
 let mainWindow: BrowserWindow | null = null
 let engine: Engine | null = null
@@ -91,17 +92,13 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('before-quit', async (e) => {
-  if (engine) {
-    e.preventDefault()
-    const toClose = engine
+app.on('before-quit', createBeforeQuitHandler(
+  () => engine?.shutdown(),
+  () => {
     engine = null
-    try {
-      await toClose.shutdown()
-      app.quit()
-    } catch (err) {
-      engine = toClose
-      dialog.showErrorBox('Could not save application data', `The application remains open so you can retry quitting.\n\n${String(err)}`)
-    }
+    app.quit()
+  },
+  (err) => {
+    dialog.showErrorBox('Could not save application data', `The application remains open so you can retry quitting.\n\n${String(err)}`)
   }
-})
+))

@@ -96,7 +96,9 @@ describe('IPC input validation', () => {
     const reaction = { name: 'Conversion', reactants: [' A ', 'A'], products: ['B'], reversible: true }
     const args = ipcArguments.updateEngineeringPlan
     const decision = { action: 'set-pathway-reactions', optionId: 'route1', reactions: [reaction] }
-    expect(args.parse(['campaign1', decision])[1].reactions[0].reactants).toEqual(['A'])
+    const [, parsed] = args.parse(['campaign1', decision])
+    if (parsed.action !== 'set-pathway-reactions') throw new Error('Unexpected decision')
+    expect(parsed.reactions[0].reactants).toEqual(['A'])
     expect(args.safeParse(['campaign1', { ...decision, reactions: [{ ...reaction, products: [' '] }] }]).success).toBe(false)
     expect(args.safeParse(['campaign1', { ...decision, reactions: [] }]).success).toBe(true)
   })

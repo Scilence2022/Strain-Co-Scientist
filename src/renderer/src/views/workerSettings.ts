@@ -22,7 +22,7 @@ const legacyWorkerDraftSchema = z.object({
   }),
   weight: z.string().optional()
 })
-const legacyWorkerDraftsSchema = z.record(z.enum(RESEARCH_STEPS), z.array(legacyWorkerDraftSchema))
+const legacyWorkerDraftsSchema = z.partialRecord(z.enum(RESEARCH_STEPS), z.array(legacyWorkerDraftSchema))
 
 export function effectiveGlobalConcurrency(concurrency: number): number {
   return Number.isFinite(concurrency)

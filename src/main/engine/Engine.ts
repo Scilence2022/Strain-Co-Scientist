@@ -302,7 +302,7 @@ export class Engine {
 
   async saveSettings(settings: AppSettings): Promise<AppSettings> {
     const next = structuredClone(settings)
-    if (next.mcpServer.enabled && !next.mcpServer.accessToken) {
+    if (next.mcpServer.enabled && !next.mcpServer.accessToken && !this.store.hasLockedMcpExposureToken) {
       next.mcpServer.accessToken = randomBytes(32).toString('base64url')
     }
     const saved = await this.store.saveSettings(next)

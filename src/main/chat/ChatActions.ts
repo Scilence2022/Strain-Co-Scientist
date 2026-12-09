@@ -186,7 +186,7 @@ const recommendPathwayPayloadSchema = z.union([
 const proposalBlockSchema = z.object({
   kind: z.enum(CHAT_ACTION_KINDS),
   summary: z.string().trim().min(1).max(400),
-  payload: z.record(z.unknown())
+  payload: z.record(z.string(), z.unknown())
 })
 
 export interface ChatActionExecutors {

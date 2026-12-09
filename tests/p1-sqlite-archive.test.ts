@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -148,4 +148,61 @@ describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', ()
     await expect(importProjectArchive(store, knowledge, literature, '{"bad":true}'))
       .rejects.toThrow('Strain Co-Scientist archive format')
   })
+
+  it('imports into a separate project without rewriting the source study or its archive references', async () => {
+    const root = await makeRoot()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const knowledge = new KnowledgeEntries(store)
+    const literature = new LiteratureLibrary(store)
+    const project = await store.createProject({ title: 'Source project', productTarget: 'Demo' })
+    const source = store.upsertCampaign({
+      ...campaign('archive-source'), title: 'Source study', projectId: project.id, parentStudyId: 'source-parent'
+    })
+    await store.flush()
+    const sourcePath = join(project.folderPath, 'studies', source.studyFolderName!, 'study.json')
+    const before = await readFile(sourcePath, 'utf8')
+    await literature.save(source.id, { title: 'Source reference' })
+
+    const { contents } = await serializeProjectArchive(store, knowledge, literature, source.id)
+    const { campaign: copy } = await importProjectArchive(store, knowledge, literature, contents)
+    expect(copy).toMatchObject({ projectId: copy.id, title: source.title })
+    expect(copy.studyFolderName).toBeUndefined()
+    expect(copy.parentStudyId).toBeUndefined()
+    expect(store.projectDirectory(copy.id)).not.toBe(project.folderPath)
+    expect(await readFile(sourcePath, 'utf8')).toBe(before)
+    expect(await literature.list(copy.id)).toHaveLength(1)
+    await literature.save(copy.id, { title: 'Copy-only reference' })
+    expect(await literature.list(source.id)).toHaveLength(1)
+
+    await store.close()
+    const reopened = new Store(root)
+    cleanup.stores.push(reopened)
+    expect(reopened.getCampaign(copy.id)?.projectId).toBe(copy.id)
+    expect(reopened.getCampaign(source.id)?.projectId).toBe(project.id)
+  })
+
+  it('rejects malformed collections without leaving a project and rolls back a failed restore', async () => {
+    const root = await makeRoot()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const knowledge = new KnowledgeEntries(store)
+    const literature = new LiteratureLibrary(store)
+    store.upsertCampaign(campaign('original'))
+    await store.flush()
+    await literature.save('original', { title: 'Synthetic reference' })
+    const { contents } = await serializeProjectArchive(store, knowledge, literature, 'original')
+    const malformed = JSON.parse(contents)
+    malformed.snapshot.events = {}
+    await expect(importProjectArchive(store, knowledge, literature, JSON.stringify(malformed)))
+      .rejects.toThrow('archive format')
+    expect(store.listProjects().map((p) => p.id)).toEqual(['original'])
+
+    vi.spyOn(store, 'withLiteratureDirectory').mockRejectedValueOnce(new Error('Disk is full'))
+    await expect(importProjectArchive(store, knowledge, literature, contents)).rejects.toThrow('Disk is full')
+    expect(store.listProjects().map((p) => p.id)).toEqual(['original'])
+    expect(store.listCampaigns().map((c) => c.id)).toEqual(['original'])
+    expect(await readdir(join(root, 'campaigns'))).toEqual(['original'])
+  })
+
 })
