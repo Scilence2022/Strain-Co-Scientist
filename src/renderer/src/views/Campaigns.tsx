@@ -35,6 +35,7 @@ import {
 import type { CreateCampaignInput, ProjectFolderSummary } from '@shared/ipc'
 import { TournamentConfigEditor } from '../components/TournamentConfigEditor'
 import { Drawer } from '../components/Drawer'
+import { StudyConfigurationComparison } from '../components/StudyConfigurationComparison'
 import { METRIC_LABELS, METRIC_UNITS } from '@shared/workbench'
 import { campaignInputSchema, projectInputSchema } from '@shared/validation'
 import { useAiContext } from '../hooks/useAiContext'
@@ -337,6 +338,10 @@ export function Campaigns(): JSX.Element {
                 )}
               </div>
             </section>
+          )}
+
+          {activeProject && activeStudies.length > 0 && (
+            <StudyConfigurationComparison key={activeProject.id} campaigns={campaigns} projectId={activeProject.id} />
           )}
 
           {/* Studies belonging to the active project */}

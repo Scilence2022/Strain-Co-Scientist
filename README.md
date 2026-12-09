@@ -443,6 +443,11 @@ and leaves the project's saved records available for manual editing.
 
 ### Study tree
 
+In **Project info → Compare saved configurations**, select a reference study
+to compare host and pathway labels already saved on studies in the same project.
+Unspecified values are not marked as different. The view does not edit records
+or show earlier versions.
+
 The studies of a project form a tree. A follow-up — another round, a new host
 for the same route, a scale-up — is filed as a **sub-study** of the study it
 builds on, and the sidebar and the **Project info** table list it under that

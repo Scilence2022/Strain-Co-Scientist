@@ -503,6 +503,31 @@ a {
 .study-table-wrap .table td:nth-child(n + 3) {
   white-space: nowrap;
 }
+.study-comparison > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.study-comparison-content {
+  margin-block-start: 12px;
+}
+.study-comparison-reference select {
+  max-inline-size: min(320px, 100%);
+}
+.study-table-wrap .study-comparison-table :is(th[scope="row"], td) {
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.study-comparison-title {
+  display: inline-block;
+}
+.study-comparison-difference {
+  display: inline-block;
+  margin-inline-start: 0.55em;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
 .study-empty-box {
   padding: 14px 16px;
   border: 1px dashed var(--border-strong);
