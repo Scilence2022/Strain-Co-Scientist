@@ -248,6 +248,7 @@ export const en = {
   'common.pathway': 'Pathway',
   'common.providers': 'Providers',
   'common.researchProjects': 'Research projects',
+  'common.projectInfo': 'Project info',
   'common.researchWorkbench': 'Research workbench',
   'common.resultScope': 'Result scope',
   'common.retry': 'Retry',
@@ -1556,7 +1557,7 @@ export const en = {
   'settings.workerValidationError': 'Each configured worker needs a model and a positive weight.',
 
   'sidebar.purpose.dashboard': 'Review the current project, its latest evidence, and the suggested next step.',
-  'sidebar.purpose.campaigns': 'Create and manage research projects, their goals, and constraints.',
+  'sidebar.purpose.campaigns': 'View and manage the active project workspace, independent folder, studies, and all projects.',
   'sidebar.purpose.literature-research': 'Research the confirmed host and synthesis pathway and record progress for that pathway.',
   'sidebar.purpose.literature': 'Search, import, and organize literature and full text for the selected project.',
   'sidebar.purpose.knowledge': 'Search the selected project’s literature, designs, experimental results, research syntheses, and knowledge entries, and maintain the entries.',

@@ -13,7 +13,7 @@ export interface Destination {
 
 /** Project-level shared modules (shared across all studies inside the active Project). */
 export const projectNavigation: Destination[] = [
-  { key: 'campaigns', label: 'common.researchProjects', icon: IconCampaigns },
+  { key: 'campaigns', label: 'common.projectInfo', icon: IconCampaigns },
   { key: 'literature', label: 'literature.title', icon: IconOverview },
   { key: 'knowledge', label: 'knowledge.title', icon: IconLog }
 ]
