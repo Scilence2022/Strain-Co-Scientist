@@ -61,8 +61,15 @@ import {
   encryptSettingsSecrets,
   type SecretCipher
 } from './SecretStore'
-import { SqliteStorage } from './SqliteStorage'
-import { CHAT_WORKSPACE_SCOPE, type ChatMessage } from '@shared/chat'
+import { SqliteStorage, legacyConversationId } from './SqliteStorage'
+import {
+  CHAT_ALL_SCOPES,
+  CHAT_WORKSPACE_SCOPE,
+  deriveConversationTitle,
+  type ChatConversation,
+  type ChatMessage,
+  type ListChatConversationsOptions
+} from '@shared/chat'
 import type { GlobalSearchHit } from '@shared/ipc'
 import type { KnowledgeEntry } from '@shared/knowledge'
 
@@ -135,6 +142,7 @@ export class Store {
   private settingsPath: string
   private cache = new Map<string, CampaignSnapshot>()
   private chatFallbackCache = new Map<string, ChatMessage[]>()
+  private chatConvFallbackCache: Map<string, ChatConversation> | null = null
   private dirty = new Set<string>()
   private flushTimer: NodeJS.Timeout | null = null
   private settings: AppSettings = structuredClone(DEFAULT_SETTINGS)
@@ -388,6 +396,20 @@ export class Store {
       this.sqlite?.deleteCampaign(id)
       this.cache.delete(id)
       this.chatFallbackCache.delete(id)
+      if (!this.sqlite) {
+        const convs = this.readConversationsFallback()
+        let changed = false
+        for (const [convId, conv] of convs.entries()) {
+          if (conv.scopeId === id) {
+            convs.delete(convId)
+            changed = true
+          }
+        }
+        if (changed) {
+          await fs.mkdir(this.chatDir, { recursive: true, mode: 0o700 })
+          await this.atomicWrite(join(this.chatDir, 'conversations.json'), Array.from(convs.values()))
+        }
+      }
       this.dirty.delete(id)
     })
   }
@@ -668,19 +690,104 @@ export class Store {
 
   // -- Chat persistence (SQLite primary, atomic JSON fallback) -------------
 
-  listChatMessages(scopeId: string, limit = 200): ChatMessage[] {
-    this.assertChatScopeId(scopeId)
+  listChatConversations(scopeId: string, opts: ListChatConversationsOptions = {}): ChatConversation[] {
+    if (scopeId !== CHAT_ALL_SCOPES) {
+      this.assertChatScopeId(scopeId)
+    }
     if (this.sqlite) {
-      return this.sqlite.listChatMessages(scopeId, limit)
+      return this.sqlite.listChatConversations(scopeId, opts)
+    }
+    const all = Array.from(this.readConversationsFallback().values())
+    const query = opts.query?.trim().toLowerCase()
+    const filtered = all.filter((c) => {
+      if (scopeId !== CHAT_ALL_SCOPES && c.scopeId !== scopeId) return false
+      if (!opts.includeArchived && c.archived) return false
+      if (query) {
+        const inTitle = c.title.toLowerCase().includes(query)
+        const inPreview = (c.lastMessagePreview ?? '').toLowerCase().includes(query)
+        if (inTitle || inPreview) return true
+        const msgs = this.readChatFallback(c.scopeId).filter(
+          (m) => (m.conversationId || legacyConversationId(m.scopeId)) === c.id
+        )
+        return msgs.some((m) => m.content.toLowerCase().includes(query))
+      }
+      return true
+    })
+    filtered.sort((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+      if (pinDiff !== 0) return pinDiff
+      if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt
+      return b.createdAt - a.createdAt
+    })
+    return filtered.map((c) => structuredClone(c))
+  }
+
+  getChatConversation(conversationId: string): ChatConversation | null {
+    this.assertId(conversationId)
+    if (this.sqlite) {
+      return this.sqlite.getChatConversation(conversationId)
+    }
+    const found = this.readConversationsFallback().get(conversationId)
+    return found ? structuredClone(found) : null
+  }
+
+  async upsertChatConversation(conversation: ChatConversation): Promise<void> {
+    this.assertId(conversation.id)
+    this.assertChatScopeId(conversation.scopeId)
+    const copy = structuredClone(conversation)
+    if (this.sqlite) {
+      this.sqlite.upsertChatConversation(copy)
+      return
+    }
+    await this.enqueue(async () => {
+      const map = this.readConversationsFallback()
+      map.set(copy.id, copy)
+      await fs.mkdir(this.chatDir, { recursive: true, mode: 0o700 })
+      await this.atomicWrite(join(this.chatDir, 'conversations.json'), Array.from(map.values()))
+    })
+  }
+
+  async deleteChatConversation(conversationId: string): Promise<void> {
+    this.assertId(conversationId)
+    if (this.sqlite) {
+      this.sqlite.deleteChatConversation(conversationId)
+      return
+    }
+    await this.enqueue(async () => {
+      const map = this.readConversationsFallback()
+      const conv = map.get(conversationId)
+      map.delete(conversationId)
+      await fs.mkdir(this.chatDir, { recursive: true, mode: 0o700 })
+      await this.atomicWrite(join(this.chatDir, 'conversations.json'), Array.from(map.values()))
+      if (conv) {
+        const list = this.readChatFallback(conv.scopeId).filter(
+          (m) => (m.conversationId || legacyConversationId(m.scopeId)) !== conversationId
+        )
+        this.chatFallbackCache.set(conv.scopeId, list)
+        await this.atomicWrite(join(this.chatDir, `${conv.scopeId}.json`), list)
+      }
+    })
+  }
+
+  listChatMessages(scopeId: string, limit = 200, conversationId?: string): ChatMessage[] {
+    this.assertChatScopeId(scopeId)
+    if (conversationId) this.assertId(conversationId)
+    if (this.sqlite) {
+      return this.sqlite.listChatMessages(scopeId, limit, conversationId)
     }
     const existing = this.readChatFallback(scopeId)
+    const filtered = conversationId
+      ? existing.filter((m) => (m.conversationId || legacyConversationId(m.scopeId)) === conversationId)
+      : existing
     const bounded = Math.max(1, Math.min(500, Math.floor(limit)))
-    return existing.slice(-bounded).map((m) => structuredClone(m))
+    return filtered.slice(-bounded).map((m) => structuredClone(m))
   }
 
   async upsertChatMessage(message: ChatMessage): Promise<void> {
     this.assertChatScopeId(message.scopeId)
-    const copy = structuredClone(message)
+    if (message.conversationId) this.assertId(message.conversationId)
+    const convId = message.conversationId || legacyConversationId(message.scopeId)
+    const copy: ChatMessage = structuredClone({ ...message, conversationId: convId })
     if (this.sqlite) {
       this.sqlite.upsertChatMessage(copy)
       return
@@ -697,16 +804,100 @@ export class Store {
     })
   }
 
-  async clearChatMessages(scopeId: string): Promise<void> {
+  async clearChatMessages(scopeId: string, conversationId?: string): Promise<void> {
     this.assertChatScopeId(scopeId)
+    if (conversationId) this.assertId(conversationId)
     if (this.sqlite) {
-      this.sqlite.clearChatMessages(scopeId)
+      this.sqlite.clearChatMessages(scopeId, conversationId)
       return
     }
     await this.enqueue(async () => {
+      if (conversationId) {
+        const list = this.readChatFallback(scopeId).filter(
+          (m) => (m.conversationId || legacyConversationId(m.scopeId)) !== conversationId
+        )
+        this.chatFallbackCache.set(scopeId, list)
+        await fs.mkdir(this.chatDir, { recursive: true, mode: 0o700 })
+        await this.atomicWrite(join(this.chatDir, `${scopeId}.json`), list)
+        const map = this.readConversationsFallback()
+        const conv = map.get(conversationId)
+        if (conv) {
+          map.set(conversationId, {
+            ...conv,
+            messageCount: 0,
+            lastMessagePreview: undefined,
+            lastModel: undefined,
+            updatedAt: Date.now()
+          })
+          await this.atomicWrite(join(this.chatDir, 'conversations.json'), Array.from(map.values()))
+        }
+        return
+      }
       this.chatFallbackCache.set(scopeId, [])
       await fs.rm(join(this.chatDir, `${scopeId}.json`), { force: true })
+      const map = this.readConversationsFallback()
+      let changed = false
+      for (const [convId, conv] of map.entries()) {
+        if (conv.scopeId === scopeId) {
+          map.delete(convId)
+          changed = true
+        }
+      }
+      if (changed) {
+        await fs.mkdir(this.chatDir, { recursive: true, mode: 0o700 })
+        await this.atomicWrite(join(this.chatDir, 'conversations.json'), Array.from(map.values()))
+      }
     })
+  }
+
+  private readConversationsFallback(): Map<string, ChatConversation> {
+    if (this.chatConvFallbackCache) return this.chatConvFallbackCache
+    const map = new Map<string, ChatConversation>()
+    const file = join(this.chatDir, 'conversations.json')
+    if (existsSync(file)) {
+      try {
+        const raw = JSON.parse(readFileSync(file, 'utf8'))
+        if (Array.isArray(raw)) {
+          for (const item of raw as ChatConversation[]) {
+            if (item && typeof item.id === 'string') map.set(item.id, item)
+          }
+        }
+      } catch {
+        // ignore corrupt fallback file
+      }
+    }
+    // Migrate any legacy scope files that don't yet have a conversation entry
+    if (existsSync(this.chatDir)) {
+      try {
+        for (const entry of readdirSync(this.chatDir)) {
+          if (!entry.endsWith('.json') || entry === 'conversations.json') continue
+          const scopeId = entry.slice(0, -5)
+          const legacyId = legacyConversationId(scopeId)
+          if (map.has(legacyId)) continue
+          const msgs = this.readChatFallback(scopeId)
+          if (!msgs.length) continue
+          const firstUser = msgs.find((m) => m.role === 'user' && m.content.trim())
+          const lastMsg = msgs[msgs.length - 1]
+          const lastWithModel = [...msgs].reverse().find((m) => m.model)
+          map.set(legacyId, {
+            id: legacyId,
+            scopeId,
+            title: firstUser ? deriveConversationTitle(firstUser.content) || 'Conversation' : 'Conversation',
+            createdAt: msgs[0].createdAt,
+            updatedAt: lastMsg.createdAt,
+            pinned: false,
+            archived: false,
+            messageCount: msgs.length,
+            ...(lastMsg.content ? { lastMessagePreview: lastMsg.content.replace(/\s+/g, ' ').trim().slice(0, 120) } : {}),
+            ...(lastWithModel?.model ? { lastModel: lastWithModel.model } : {})
+          })
+        }
+      } catch {
+        // ignore scan errors
+      }
+    }
+    this.chatConvFallbackCache = map
+    return map
   }
 
   private readChatFallback(scopeId: string): ChatMessage[] {

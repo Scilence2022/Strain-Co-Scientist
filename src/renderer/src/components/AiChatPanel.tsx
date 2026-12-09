@@ -1,22 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { chatScopeForCampaign, type ChatMessage, type ChatViewContext, type ChatViewKey } from '@shared/chat'
+import {
+  CHAT_WORKSPACE_SCOPE,
+  chatScopeForCampaign,
+  type ChatConversation,
+  type ChatMessage,
+  type ChatViewContext,
+  type ChatViewKey
+} from '@shared/chat'
 import { DEFAULT_ASSISTANT_SETTINGS, type AppSettings, type AssistantEffort, type ModelRef } from '@shared/domain'
 import { getProvider, getProviderProfile } from '@shared/providers'
 import { useI18n, type MessageKey } from '../i18n'
 import { modelProviderLabel } from '../i18n/display'
 import { destinations } from '../navigation'
 import { useStore } from '../store/useStore'
-import { useChatStore } from '../store/useChatStore'
+import { isConversationStreaming, useChatStore } from '../store/useChatStore'
 import { useEffectiveAiContext } from '../hooks/useAiContext'
 import { ChatActionCard } from './ChatActionCard'
+import { ChatConversationList } from './ChatConversationList'
 import { ChatMarkdown } from './ChatMarkdown'
 import {
+  IconBranch,
   IconChat,
   IconCheck,
   IconClose,
   IconCopy,
   IconDownload,
+  IconEdit,
+  IconHistory,
   IconLock,
+  IconPin,
+  IconPlus,
   IconRefresh,
   IconSend,
   IconSettings,
@@ -77,8 +90,15 @@ function contextSignature(ctx?: ChatViewContext): string {
   return `${ctx.view}|${ctx.subView ?? ''}|${ctx.selectedDesignId ?? ''}`
 }
 
-function formatTranscriptMarkdown(scopeTitle: string, messages: ChatMessage[]): string {
-  const lines = [`# ${scopeTitle} — AI Research Assistant Transcript`, '']
+function formatTranscriptMarkdown(
+  scopeTitle: string,
+  conversationTitle: string | undefined,
+  messages: ChatMessage[]
+): string {
+  const heading = conversationTitle?.trim()
+    ? `# ${scopeTitle} — ${conversationTitle.trim()}`
+    : `# ${scopeTitle} — AI Research Assistant Transcript`
+  const lines = [heading, '']
   for (const msg of messages) {
     lines.push(`## ${msg.role === 'user' ? 'Scientist' : 'AI Research Assistant'}`)
     if (msg.model) lines.push(`*Model: ${msg.model}*`, '')
@@ -103,7 +123,7 @@ function formatTranscriptMarkdown(scopeTitle: string, messages: ChatMessage[]): 
 
 export function AiChatPanel(): JSX.Element {
   const { t, locale, number } = useI18n()
-  const { snapshot, settings, setSettings, view, settingsTab, openSettings } = useStore()
+  const { snapshot, settings, setSettings, view, settingsTab, openSettings, selectCampaign } = useStore()
   const onAssistantSettings = view === 'settings' && settingsTab === 'assistant'
   const goToAssistantSettings = () => {
     openSettings('assistant')
@@ -114,15 +134,26 @@ export function AiChatPanel(): JSX.Element {
   }
   const {
     open,
-    messagesByScope,
-    loadedScopes,
-    streamStatusByScope,
+    conversationsById,
+    activeConversationIdByScope,
+    messagesByConversation,
+    loadedConversations,
+    streamStatusByConversation,
+    unreadConversations,
+    draftByKey,
     busyActions,
     error,
     clearError,
     setOpen,
     lockContext,
     unlockContext,
+    setDraft,
+    markConversationRead,
+    loadConversations,
+    createConversation,
+    selectConversation,
+    updateConversation,
+    duplicateConversation,
     loadMessages,
     sendMessage,
     cancelStream,
@@ -131,8 +162,11 @@ export function AiChatPanel(): JSX.Element {
     dismissAction
   } = useChatStore()
   const { live, effective, isLocked } = useEffectiveAiContext()
-  const [draft, setDraft] = useState('')
+
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
+  const [renamingActive, setRenamingActive] = useState(false)
+  const [renameDraft, setRenameDraft] = useState('')
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const [toolsEnabled, setToolsEnabled] = useState<boolean>(() => settings?.assistant?.enableTools ?? true)
   const [effortOverride, setEffortOverride] = useState<AssistantEffort>(
@@ -169,10 +203,37 @@ export function AiChatPanel(): JSX.Element {
   }, [modelMenuOpen])
 
   const scopeId = chatScopeForCampaign(effective.campaignId)
-  const messages = messagesByScope[scopeId] ?? []
-  const streamStatus = streamStatusByScope[scopeId] ?? { phase: 'idle' }
-  const isStreaming =
-    streamStatus.phase !== 'idle' || messages.some((m) => m.status === 'streaming')
+  const activeConversationId = activeConversationIdByScope[scopeId] ?? null
+  const activeConversation = activeConversationId ? conversationsById[activeConversationId] : undefined
+  const messages = activeConversationId ? (messagesByConversation[activeConversationId] ?? []) : []
+  const streamStatus = activeConversationId
+    ? (streamStatusByConversation[activeConversationId] ?? { phase: 'idle' as const })
+    : { phase: 'idle' as const }
+  const isStreaming = isConversationStreaming(
+    activeConversationId,
+    streamStatusByConversation,
+    messagesByConversation
+  )
+
+  const draftKey = activeConversationId ?? `draft:${scopeId}`
+  const draft = draftByKey[draftKey] ?? ''
+
+  // Track all running conversations across scopes for the parallel strip & badge
+  const runningConversations = useMemo(() => {
+    const runningIds = new Set<string>()
+    for (const [id, st] of Object.entries(streamStatusByConversation)) {
+      if (st.phase !== 'idle') runningIds.add(id)
+    }
+    for (const [id, msgs] of Object.entries(messagesByConversation)) {
+      if (msgs.some((m) => m.status === 'streaming')) runningIds.add(id)
+    }
+    return Array.from(runningIds)
+      .map((id) => conversationsById[id])
+      .filter((c): c is ChatConversation => Boolean(c))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  }, [streamStatusByConversation, messagesByConversation, conversationsById])
+
+  const unreadCount = Object.keys(unreadConversations).length
 
   const llm = settings?.llm
   const configuredAssistantModel = settings?.assistant?.model ?? llm?.chatModel
@@ -192,20 +253,33 @@ export function AiChatPanel(): JSX.Element {
   }, [llm, activeChatRef])
 
   useEffect(() => {
-    if (open && !loadedScopes[scopeId]) {
-      void loadMessages(scopeId)
+    if (open) {
+      void loadConversations(scopeId)
     }
-  }, [open, scopeId, loadedScopes, loadMessages])
+  }, [open, scopeId, loadConversations])
+
+  useEffect(() => {
+    if (open && activeConversationId && !loadedConversations[activeConversationId]) {
+      void loadMessages(scopeId, activeConversationId)
+    }
+  }, [open, scopeId, activeConversationId, loadedConversations, loadMessages])
+
+  useEffect(() => {
+    if (open && activeConversationId && !historyOpen) {
+      markConversationRead(activeConversationId)
+    }
+  }, [open, activeConversationId, historyOpen, markConversationRead])
 
   useEffect(() => {
     setConfirmClear(false)
-  }, [scopeId])
+    setRenamingActive(false)
+  }, [scopeId, activeConversationId])
 
   useEffect(() => {
     const el = listRef.current
     if (!el || !stickToBottomRef.current) return
     el.scrollTop = el.scrollHeight
-  }, [messages.length, messages.at(-1)?.content, streamStatus.phase])
+  }, [activeConversationId, messages.length, messages.at(-1)?.content, streamStatus.phase])
 
   const formatContextLabel = (ctx: ChatViewContext): string => {
     const base = t(viewTitleKey(ctx.view))
@@ -223,12 +297,34 @@ export function AiChatPanel(): JSX.Element {
     ? snapshot.designs.find((d) => d.id === effective.selectedDesignId)
     : undefined
 
+  const handleNewConversation = async () => {
+    const created = await createConversation(scopeId)
+    if (created) {
+      setHistoryOpen(false)
+    }
+  }
+
+  const handleSelectConversation = (conv: ChatConversation) => {
+    if (conv.scopeId !== scopeId) {
+      unlockContext()
+      if (conv.scopeId === CHAT_WORKSPACE_SCOPE) {
+        void selectCampaign(null)
+      } else {
+        void selectCampaign(conv.scopeId)
+      }
+    }
+    selectConversation(conv.scopeId, conv.id)
+    setHistoryOpen(false)
+    void loadMessages(conv.scopeId, conv.id)
+  }
+
   const submit = async (textOverride?: string, contextOverride?: ChatViewContext) => {
     const content = (textOverride ?? draft).trim()
     if (!content || isStreaming || !hasApiKey) return
-    if (!textOverride) setDraft('')
+    if (!textOverride) setDraft(draftKey, '')
     stickToBottomRef.current = true
     await sendMessage(content, contextOverride ?? effective, {
+      conversationId: activeConversationId ?? undefined,
       locale,
       useTools: toolsEnabled,
       effort: effortOverride
@@ -262,11 +358,27 @@ export function AiChatPanel(): JSX.Element {
   const exportMarkdown = async () => {
     if (!messages.length) return
     const scopeTitle = snapshot?.campaign.title ?? t('chat.workspaceScope')
+    const fileId = activeConversationId ?? scopeId
     await window.api.exportFile({
-      defaultName: `assistant-${scopeId}.md`,
-      contents: formatTranscriptMarkdown(scopeTitle, messages),
+      defaultName: `assistant-${fileId}.md`,
+      contents: formatTranscriptMarkdown(scopeTitle, activeConversation?.title, messages),
       filters: [{ name: 'Markdown', extensions: ['md'] }]
     })
+  }
+
+  const startActiveRename = () => {
+    if (!activeConversation) return
+    setRenameDraft(activeConversation.title || '')
+    setRenamingActive(true)
+  }
+
+  const commitActiveRename = async () => {
+    setRenamingActive(false)
+    if (!activeConversation) return
+    const trimmed = renameDraft.trim()
+    if (trimmed && trimmed !== activeConversation.title) {
+      await updateConversation(activeConversation.id, { title: trimmed })
+    }
   }
 
   const quickSwitchPresets = (() => {
@@ -283,6 +395,7 @@ export function AiChatPanel(): JSX.Element {
 
   const promptKeys = quickPromptKeys(effective)
   const lastAssistantIdx = messages.reduce((acc, m, idx) => (m.role === 'assistant' ? idx : acc), -1)
+  const activeTitle = activeConversation?.title.trim() || t('chat.newConversation')
 
   return (
     <aside className="chat-panel" aria-label={t('chat.title')}>
@@ -358,50 +471,30 @@ export function AiChatPanel(): JSX.Element {
           )}
         </div>
         <div className="row gap-xs">
-          {messages.length > 0 && !isStreaming && (
-            <button
-              type="button"
-              className="btn btn-icon btn-ghost"
-              aria-label={t('chat.exportMarkdown')}
-              title={t('chat.exportMarkdown')}
-              onClick={() => void exportMarkdown()}
-            >
-              <IconDownload size={14} />
-            </button>
-          )}
-          {messages.length > 0 && !isStreaming && (
-            confirmClear ? (
-              <div className="row gap-xs">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-danger"
-                  onClick={() => {
-                    void clearMessages(scopeId)
-                    setConfirmClear(false)
-                  }}
-                >
-                  {t('chat.clearConfirm')}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => setConfirmClear(false)}
-                >
-                  {t('chat.clearCancel')}
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-icon btn-ghost"
-                aria-label={t('chat.clear')}
-                title={t('chat.clear')}
-                onClick={() => setConfirmClear(true)}
-              >
-                <IconTrash size={14} />
-              </button>
-            )
-          )}
+          <button
+            type="button"
+            className={`btn btn-icon btn-ghost chat-history-toggle${historyOpen ? ' is-active' : ''}`}
+            aria-label={t('chat.history.toggle')}
+            aria-pressed={historyOpen}
+            title={t('chat.history.toggle')}
+            onClick={() => setHistoryOpen((v) => !v)}
+          >
+            <IconHistory size={15} />
+            {runningConversations.length > 0 ? (
+              <span className="chat-icon-count">{runningConversations.length}</span>
+            ) : unreadCount > 0 ? (
+              <span className="chat-icon-unread" />
+            ) : null}
+          </button>
+          <button
+            type="button"
+            className="btn btn-icon btn-ghost"
+            aria-label={t('chat.newConversation')}
+            title={t('chat.newConversation')}
+            onClick={() => void handleNewConversation()}
+          >
+            <IconPlus size={15} />
+          </button>
           <button
             type="button"
             className={`btn btn-icon btn-ghost${onAssistantSettings ? ' is-active' : ''}`}
@@ -424,205 +517,401 @@ export function AiChatPanel(): JSX.Element {
         </div>
       </header>
 
-      <div className={`chat-context-bar${isLocked ? ' is-locked' : ''}`}>
-        <div className="chat-context-info">
-          <span className="chat-context-badge">
-            {isLocked
-              ? t('chat.contextLocked', { view: t(viewTitleKey(effective.view)) })
-              : `${t('chat.contextLabel')}: ${t(viewTitleKey(effective.view))}`}
-          </span>
-          {snapshot ? (
-            <span className="chat-scope-name" title={snapshot.campaign.title}>
-              {snapshot.campaign.title}
-            </span>
-          ) : (
-            <span className="chat-scope-name">{t('chat.workspaceScope')}</span>
-          )}
-          {focusedDesign && (
-            <span className="chat-design-chip" title={focusedDesign.title}>
-              {t('chat.focusedDesign', { title: focusedDesign.title })}
-            </span>
-          )}
-        </div>
-        <button
-          type="button"
-          className={`btn btn-sm ${isLocked ? 'btn-primary' : 'btn-ghost'}`}
-          onClick={() => (isLocked ? unlockContext() : lockContext(live))}
-          title={isLocked ? t('chat.unlockContext') : t('chat.lockContext')}
-        >
-          {isLocked ? <IconLock size={13} /> : <IconUnlock size={13} />}
-          <span>{isLocked ? t('chat.followLiveView') : ''}</span>
-        </button>
-      </div>
-
-      {error && (
-        <div className="chat-error-banner" role="alert">
-          <span>{error}</span>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={clearError}>
-            {t('common.dismiss')}
-          </button>
-        </div>
-      )}
-
-      <div
-        ref={listRef}
-        className="chat-messages"
-        onScroll={() => {
-          const el = listRef.current
-          if (!el) return
-          const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-          stickToBottomRef.current = distanceFromBottom < 48
-        }}
-      >
-        {messages.length === 0 ? (
-          <div className="chat-empty">
-            <IconChat size={28} />
-            <h3>{t('chat.emptyTitle')}</h3>
-            <p className="muted">{t('chat.emptyHint')}</p>
-            {hasApiKey && (
-              <div className="chat-prompts col gap-xs">
-                {promptKeys.map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className="chat-prompt-btn"
-                    onClick={() => void submit(t(key))}
-                  >
-                    {t(key)}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : (
-          messages.map((msg, idx) => {
-            const prev = idx > 0 ? messages[idx - 1] : undefined
-            const showDivider =
-              msg.role === 'user' &&
-              msg.context &&
-              (!prev?.context || contextSignature(prev.context) !== contextSignature(msg.context))
-
-            const priorUser = idx === lastAssistantIdx
-              ? [...messages.slice(0, idx)].reverse().find((m) => m.role === 'user')
-              : undefined
-
-            return (
-              <div key={msg.id} className="col gap-xs">
-                {showDivider && msg.context && (
-                  <div className="chat-context-divider">
-                    <span>{t('chat.contextSwitched', { context: formatContextLabel(msg.context) })}</span>
-                  </div>
-                )}
-                <MessageBubble
-                  message={msg}
-                  liveStatus={streamStatus.messageId === msg.id ? streamStatus : undefined}
-                  busyActions={busyActions}
-                  onConfirmAction={(proposalId) => void executeAction(scopeId, msg.id, proposalId)}
-                  onDismissAction={(proposalId) => void dismissAction(scopeId, msg.id, proposalId)}
-                  onRetry={
-                    priorUser && !isStreaming
-                      ? () => void submit(priorUser.content, priorUser.context)
-                      : undefined
-                  }
-                  formatNumber={number}
-                />
-              </div>
-            )
-          })
-        )}
-      </div>
-
-      {messages.length > 0 && hasApiKey && !isStreaming && (
-        <div className="chat-quick-strip">
-          {promptKeys.slice(0, 2).map((key) => (
-            <button
-              key={key}
-              type="button"
-              className="chat-prompt-chip"
-              onClick={() => void submit(t(key))}
-            >
-              {t(key)}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <footer className="chat-composer">
-        {!hasApiKey ? (
-          <div className="chat-setup-notice">
-            <span>{t('chat.setupNeeded')}</span>
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => openSettings('providers')}>
-              {t('chat.openSettings')}
-            </button>
-          </div>
-        ) : (
-          <form
-            className="chat-composer-form"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void submit()
-            }}
-          >
-            <textarea
-              rows={2}
-              value={draft}
-              disabled={isStreaming}
-              placeholder={t('chat.placeholder', { context: effectiveLabel })}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
+      {historyOpen ? (
+        <ChatConversationList
+          scopeId={scopeId}
+          activeConversationId={activeConversationId}
+          onSelectConversation={handleSelectConversation}
+          onNewConversation={() => void handleNewConversation()}
+          onClose={() => setHistoryOpen(false)}
+        />
+      ) : (
+        <>
+          <div className="chat-thread-bar">
+            {renamingActive ? (
+              <form
+                className="chat-history-rename-form"
+                onSubmit={(e) => {
                   e.preventDefault()
-                  void submit()
-                }
-              }}
-            />
-            <div className="row gap-xs chat-composer-toolbar">
-              <button
-                type="button"
-                className={`chat-toggle-chip${toolsEnabled ? ' is-active' : ''}`}
-                aria-pressed={toolsEnabled}
-                disabled={isStreaming}
-                onClick={() => setToolsEnabled((v) => !v)}
+                  void commitActiveRename()
+                }}
               >
-                <IconTool size={12} /> {toolsEnabled ? t('chat.toolsOn') : t('chat.toolsOff')}
-              </button>
-              <label className="chat-effort-chip">
-                <span className="visually-hidden">{t('chat.effortLabel')}</span>
-                <select
-                  aria-label={t('chat.effortLabel')}
-                  value={effortOverride}
-                  disabled={isStreaming}
-                  onChange={(e) => setEffortOverride(e.target.value as AssistantEffort)}
-                >
-                  {EFFORT_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {t('chat.effortLabel')}: {t(`chat.effort.${opt}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <span className="spacer" />
-              {isStreaming ? (
+                <input
+                  type="text"
+                  value={renameDraft}
+                  autoFocus
+                  maxLength={160}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setRenamingActive(false)
+                  }}
+                />
+                <button type="submit" className="btn btn-icon btn-primary" aria-label={t('chat.history.saveRename')}>
+                  <IconCheck size={12} />
+                </button>
                 <button
                   type="button"
-                  className="btn btn-sm btn-danger"
-                  onClick={() => void cancelStream(scopeId)}
+                  className="btn btn-icon btn-ghost"
+                  aria-label={t('common.cancel')}
+                  onClick={() => setRenamingActive(false)}
                 >
-                  <IconStop size={13} /> {t('chat.stop')}
+                  <IconClose size={12} />
                 </button>
-              ) : (
+              </form>
+            ) : (
+              <>
                 <button
-                  type="submit"
-                  className="btn btn-sm btn-primary"
-                  disabled={!draft.trim()}
+                  type="button"
+                  className="chat-thread-title-btn"
+                  onClick={() => setHistoryOpen(true)}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation()
+                    startActiveRename()
+                  }}
+                  title={t('chat.history.switchHint')}
                 >
-                  <IconSend size={13} /> {t('chat.send')}
+                  {activeConversation?.pinned && <IconPin size={11} className="chat-pin-icon" />}
+                  <span className="chat-thread-title-text">{activeTitle}</span>
                 </button>
+                <div className="row gap-xs chat-thread-actions">
+                  {activeConversation && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-icon btn-ghost chat-micro-icon-btn"
+                        aria-label={t('chat.history.rename')}
+                        title={t('chat.history.rename')}
+                        onClick={startActiveRename}
+                      >
+                        <IconEdit size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-icon btn-ghost chat-micro-icon-btn${activeConversation.pinned ? ' is-active' : ''}`}
+                        aria-label={activeConversation.pinned ? t('chat.history.unpin') : t('chat.history.pin')}
+                        title={activeConversation.pinned ? t('chat.history.unpin') : t('chat.history.pin')}
+                        onClick={() =>
+                          void updateConversation(activeConversation.id, {
+                            pinned: !activeConversation.pinned
+                          })
+                        }
+                      >
+                        <IconPin size={12} />
+                      </button>
+                    </>
+                  )}
+                  {messages.length > 0 && activeConversationId && !isStreaming && (
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-ghost chat-micro-icon-btn"
+                      aria-label={t('chat.history.duplicate')}
+                      title={t('chat.history.duplicate')}
+                      onClick={() => void duplicateConversation(activeConversationId)}
+                    >
+                      <IconBranch size={12} />
+                    </button>
+                  )}
+                  {messages.length > 0 && !isStreaming && (
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-ghost chat-micro-icon-btn"
+                      aria-label={t('chat.exportMarkdown')}
+                      title={t('chat.exportMarkdown')}
+                      onClick={() => void exportMarkdown()}
+                    >
+                      <IconDownload size={12} />
+                    </button>
+                  )}
+                  {messages.length > 0 && activeConversationId && !isStreaming && (
+                    confirmClear ? (
+                      <div className="row gap-xs">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          onClick={() => {
+                            void clearMessages(scopeId, activeConversationId)
+                            setConfirmClear(false)
+                          }}
+                        >
+                          {t('chat.clearConfirm')}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => setConfirmClear(false)}
+                        >
+                          {t('chat.clearCancel')}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-icon btn-ghost chat-micro-icon-btn"
+                        aria-label={t('chat.clear')}
+                        title={t('chat.clear')}
+                        onClick={() => setConfirmClear(true)}
+                      >
+                        <IconTrash size={12} />
+                      </button>
+                    )
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+
+          {runningConversations.length > 0 && (
+            <div className="chat-parallel-strip" role="region" aria-label={t('chat.parallelStripLabel')}>
+              {runningConversations.map((conv) => {
+                const isCurrent = conv.id === activeConversationId
+                const label = conv.title.trim() || t('chat.untitledConversation')
+                return (
+                  <div
+                    key={conv.id}
+                    className={`chat-parallel-pill${isCurrent ? ' is-current' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className="chat-parallel-pill-select"
+                      onClick={() => handleSelectConversation(conv)}
+                      title={label}
+                    >
+                      <span className="chat-pulse-dot" />
+                      <span>{label}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="chat-parallel-pill-stop"
+                      aria-label={t('chat.stop')}
+                      title={t('chat.stop')}
+                      onClick={() => void cancelStream(conv.scopeId, conv.id)}
+                    >
+                      <IconClose size={10} />
+                    </button>
+                  </div>
+                )
+              })}
+              <button
+                type="button"
+                className="chat-parallel-new-btn"
+                onClick={() => void handleNewConversation()}
+                title={t('chat.newParallelConversation')}
+              >
+                <IconPlus size={11} /> {t('chat.newParallelShort')}
+              </button>
+            </div>
+          )}
+
+          <div className={`chat-context-bar${isLocked ? ' is-locked' : ''}`}>
+            <div className="chat-context-info">
+              <span className="chat-context-badge">
+                {isLocked
+                  ? t('chat.contextLocked', { view: t(viewTitleKey(effective.view)) })
+                  : `${t('chat.contextLabel')}: ${t(viewTitleKey(effective.view))}`}
+              </span>
+              {snapshot ? (
+                <span className="chat-scope-name" title={snapshot.campaign.title}>
+                  {snapshot.campaign.title}
+                </span>
+              ) : (
+                <span className="chat-scope-name">{t('chat.workspaceScope')}</span>
+              )}
+              {focusedDesign && (
+                <span className="chat-design-chip" title={focusedDesign.title}>
+                  {t('chat.focusedDesign', { title: focusedDesign.title })}
+                </span>
               )}
             </div>
-          </form>
-        )}
-      </footer>
+            <button
+              type="button"
+              className={`btn btn-sm ${isLocked ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={() => (isLocked ? unlockContext() : lockContext(live))}
+              title={isLocked ? t('chat.unlockContext') : t('chat.lockContext')}
+            >
+              {isLocked ? <IconLock size={13} /> : <IconUnlock size={13} />}
+              <span>{isLocked ? t('chat.followLiveView') : ''}</span>
+            </button>
+          </div>
+
+          {error && (
+            <div className="chat-error-banner" role="alert">
+              <span>{error}</span>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={clearError}>
+                {t('common.dismiss')}
+              </button>
+            </div>
+          )}
+
+          <div
+            ref={listRef}
+            className="chat-messages"
+            onScroll={() => {
+              const el = listRef.current
+              if (!el) return
+              const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+              stickToBottomRef.current = distanceFromBottom < 48
+            }}
+          >
+            {messages.length === 0 ? (
+              <div className="chat-empty">
+                <IconChat size={28} />
+                <h3>{t('chat.emptyTitle')}</h3>
+                <p className="muted">{t('chat.emptyHint')}</p>
+                {hasApiKey && (
+                  <div className="chat-prompts col gap-xs">
+                    {promptKeys.map((key) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className="chat-prompt-btn"
+                        onClick={() => void submit(t(key))}
+                      >
+                        {t(key)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              messages.map((msg, idx) => {
+                const prev = idx > 0 ? messages[idx - 1] : undefined
+                const showDivider =
+                  msg.role === 'user' &&
+                  msg.context &&
+                  (!prev?.context || contextSignature(prev.context) !== contextSignature(msg.context))
+
+                const priorUser = idx === lastAssistantIdx
+                  ? [...messages.slice(0, idx)].reverse().find((m) => m.role === 'user')
+                  : undefined
+
+                return (
+                  <div key={msg.id} className="col gap-xs">
+                    {showDivider && msg.context && (
+                      <div className="chat-context-divider">
+                        <span>{t('chat.contextSwitched', { context: formatContextLabel(msg.context) })}</span>
+                      </div>
+                    )}
+                    <MessageBubble
+                      message={msg}
+                      liveStatus={streamStatus.messageId === msg.id ? streamStatus : undefined}
+                      busyActions={busyActions}
+                      onConfirmAction={(proposalId) =>
+                        void executeAction(scopeId, msg.id, proposalId, activeConversationId ?? undefined)
+                      }
+                      onDismissAction={(proposalId) =>
+                        void dismissAction(scopeId, msg.id, proposalId, activeConversationId ?? undefined)
+                      }
+                      onRetry={
+                        priorUser && !isStreaming
+                          ? () => void submit(priorUser.content, priorUser.context)
+                          : undefined
+                      }
+                      onBranch={
+                        activeConversationId && msg.status !== 'streaming'
+                          ? () => void duplicateConversation(activeConversationId, msg.id)
+                          : undefined
+                      }
+                      formatNumber={number}
+                    />
+                  </div>
+                )
+              })
+            )}
+          </div>
+
+          {messages.length > 0 && hasApiKey && !isStreaming && (
+            <div className="chat-quick-strip">
+              {promptKeys.slice(0, 2).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  className="chat-prompt-chip"
+                  onClick={() => void submit(t(key))}
+                >
+                  {t(key)}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <footer className="chat-composer">
+            {!hasApiKey ? (
+              <div className="chat-setup-notice">
+                <span>{t('chat.setupNeeded')}</span>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => openSettings('providers')}>
+                  {t('chat.openSettings')}
+                </button>
+              </div>
+            ) : (
+              <form
+                className="chat-composer-form"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void submit()
+                }}
+              >
+                <textarea
+                  rows={2}
+                  value={draft}
+                  disabled={isStreaming}
+                  placeholder={t('chat.placeholder', { context: effectiveLabel })}
+                  onChange={(e) => setDraft(draftKey, e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      void submit()
+                    }
+                  }}
+                />
+                <div className="row gap-xs chat-composer-toolbar">
+                  <button
+                    type="button"
+                    className={`chat-toggle-chip${toolsEnabled ? ' is-active' : ''}`}
+                    aria-pressed={toolsEnabled}
+                    disabled={isStreaming}
+                    onClick={() => setToolsEnabled((v) => !v)}
+                  >
+                    <IconTool size={12} /> {toolsEnabled ? t('chat.toolsOn') : t('chat.toolsOff')}
+                  </button>
+                  <label className="chat-effort-chip">
+                    <span className="visually-hidden">{t('chat.effortLabel')}</span>
+                    <select
+                      aria-label={t('chat.effortLabel')}
+                      value={effortOverride}
+                      disabled={isStreaming}
+                      onChange={(e) => setEffortOverride(e.target.value as AssistantEffort)}
+                    >
+                      {EFFORT_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {t('chat.effortLabel')}: {t(`chat.effort.${opt}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <span className="spacer" />
+                  {isStreaming ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      onClick={() => void cancelStream(scopeId, activeConversationId ?? undefined)}
+                    >
+                      <IconStop size={13} /> {t('chat.stop')}
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      className="btn btn-sm btn-primary"
+                      disabled={!draft.trim()}
+                    >
+                      <IconSend size={13} /> {t('chat.send')}
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
+          </footer>
+        </>
+      )}
     </aside>
   )
 }
@@ -634,6 +923,7 @@ function MessageBubble({
   onConfirmAction,
   onDismissAction,
   onRetry,
+  onBranch,
   formatNumber
 }: {
   message: ChatMessage
@@ -642,6 +932,7 @@ function MessageBubble({
   onConfirmAction: (proposalId: string) => void
   onDismissAction: (proposalId: string) => void
   onRetry?: () => void
+  onBranch?: () => void
   formatNumber: (n: number) => string
 }): JSX.Element {
   const { t } = useI18n()
@@ -747,7 +1038,7 @@ function MessageBubble({
         </div>
       )}
 
-      {!isUser && !streaming && (message.model || message.usage || message.content || onRetry) && (
+      {!isUser && !streaming && (message.model || message.usage || message.content || onRetry || onBranch) && (
         <div className="chat-meta">
           <div className="row gap-xs">
             {message.model && <span>{message.model}</span>}
@@ -767,6 +1058,17 @@ function MessageBubble({
               >
                 {copied ? <IconCheck size={11} /> : <IconCopy size={11} />}
                 <span>{copied ? t('chat.copied') : t('chat.copy')}</span>
+              </button>
+            )}
+            {onBranch && (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost chat-micro-btn"
+                onClick={onBranch}
+                title={t('chat.branchFromHere')}
+              >
+                <IconBranch size={11} />
+                <span>{t('chat.branchShort')}</span>
               </button>
             )}
             {onRetry && (

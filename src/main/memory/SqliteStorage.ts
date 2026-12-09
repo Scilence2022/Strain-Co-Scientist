@@ -1,7 +1,13 @@
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import type { CampaignSnapshot } from '@shared/domain'
-import type { ChatMessage } from '@shared/chat'
+import {
+  CHAT_ALL_SCOPES,
+  deriveConversationTitle,
+  type ChatConversation,
+  type ChatMessage,
+  type ListChatConversationsOptions
+} from '@shared/chat'
 import type { GlobalSearchHit } from '@shared/ipc'
 import type { KnowledgeEntry, KnowledgeEntryTier } from '@shared/knowledge'
 
@@ -108,9 +114,26 @@ export class SqliteStorage {
         tokenize = 'unicode61'
       );
 
+      CREATE TABLE IF NOT EXISTS chat_conversations (
+        id TEXT PRIMARY KEY,
+        scope_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        archived INTEGER NOT NULL DEFAULT 0,
+        message_count INTEGER NOT NULL DEFAULT 0,
+        last_message_preview TEXT,
+        last_model TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_chat_conversations_scope_updated
+        ON chat_conversations(scope_id, updated_at DESC);
+
       CREATE TABLE IF NOT EXISTS chat_messages (
         id TEXT PRIMARY KEY,
         scope_id TEXT NOT NULL,
+        conversation_id TEXT,
         role TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         message_json TEXT NOT NULL
@@ -119,6 +142,78 @@ export class SqliteStorage {
       CREATE INDEX IF NOT EXISTS idx_chat_messages_scope_created
         ON chat_messages(scope_id, created_at);
     `)
+
+    const cols = this.db.prepare('PRAGMA table_info(chat_messages)').all() as Array<{ name?: string }>
+    if (!cols.some((c) => c.name === 'conversation_id')) {
+      this.db.exec('ALTER TABLE chat_messages ADD COLUMN conversation_id TEXT')
+    }
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_chat_messages_conv_created
+        ON chat_messages(conversation_id, created_at);
+    `)
+    this.migrateLegacyChatMessages()
+  }
+
+  private migrateLegacyChatMessages(): void {
+    const scopeRows = this.db.prepare(`
+      SELECT DISTINCT scope_id FROM chat_messages
+      WHERE conversation_id IS NULL OR conversation_id = ''
+    `).all()
+    if (!scopeRows.length) return
+
+    this.runTransaction(() => {
+      for (const row of scopeRows) {
+        const scopeId = String(row.scope_id)
+        const convId = legacyConversationId(scopeId)
+        const msgRows = this.db.prepare(`
+          SELECT id, created_at, message_json FROM chat_messages
+          WHERE scope_id = ? AND (conversation_id IS NULL OR conversation_id = '')
+          ORDER BY created_at ASC, rowid ASC
+        `).all(scopeId)
+        if (!msgRows.length) continue
+
+        const parsed: ChatMessage[] = []
+        for (const mRow of msgRows) {
+          try {
+            const msg = JSON.parse(String(mRow.message_json)) as ChatMessage
+            parsed.push({ ...msg, conversationId: convId })
+          } catch {
+            // Skip malformed legacy rows
+          }
+        }
+        if (!parsed.length) continue
+
+        const firstUser = parsed.find((m) => m.role === 'user' && m.content.trim())
+        const lastMsg = parsed[parsed.length - 1]
+        const lastWithModel = [...parsed].reverse().find((m) => m.model)
+        const title = firstUser ? deriveConversationTitle(firstUser.content) || 'Conversation' : 'Conversation'
+        const preview = lastMsg?.content ? lastMsg.content.replace(/\s+/g, ' ').trim().slice(0, 120) : undefined
+
+        this.db.prepare(`
+          INSERT OR IGNORE INTO chat_conversations
+            (id, scope_id, title, created_at, updated_at, pinned, archived, message_count, last_message_preview, last_model)
+          VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
+        `).run(
+          convId,
+          scopeId,
+          title,
+          parsed[0].createdAt,
+          lastMsg.createdAt,
+          parsed.length,
+          preview ?? null,
+          lastWithModel?.model ?? null
+        )
+
+        const updateMsg = this.db.prepare(`
+          UPDATE chat_messages
+          SET conversation_id = ?, message_json = ?
+          WHERE id = ?
+        `)
+        for (const msg of parsed) {
+          updateMsg.run(convId, JSON.stringify(msg), msg.id)
+        }
+      }
+    })
   }
 
   listCampaignSnapshots(): CampaignSnapshot[] {
@@ -214,6 +309,7 @@ export class SqliteStorage {
       this.db.prepare('DELETE FROM knowledge_entries WHERE campaign_id = ?').run(id)
       this.db.prepare('DELETE FROM search_fts WHERE campaign_id = ?').run(id)
       this.db.prepare('DELETE FROM chat_messages WHERE scope_id = ?').run(id)
+      this.db.prepare('DELETE FROM chat_conversations WHERE scope_id = ?').run(id)
     })
   }
 
@@ -313,15 +409,102 @@ export class SqliteStorage {
     }))
   }
 
-  listChatMessages(scopeId: string, limit = 200): ChatMessage[] {
+  listChatConversations(scopeId: string, opts: ListChatConversationsOptions = {}): ChatConversation[] {
+    if (this.closed) return []
+    const clauses: string[] = []
+    const params: unknown[] = []
+
+    if (scopeId !== CHAT_ALL_SCOPES) {
+      clauses.push('c.scope_id = ?')
+      params.push(scopeId)
+    }
+    if (!opts.includeArchived) {
+      clauses.push('c.archived = 0')
+    }
+    const query = opts.query?.trim().toLowerCase()
+    if (query) {
+      const like = `%${query}%`
+      clauses.push(
+        '(LOWER(c.title) LIKE ? OR LOWER(COALESCE(c.last_message_preview, \'\')) LIKE ? OR EXISTS (SELECT 1 FROM chat_messages m WHERE m.conversation_id = c.id AND LOWER(m.message_json) LIKE ?))'
+      )
+      params.push(like, like, like)
+    }
+
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
+    const rows = this.db.prepare(`
+      SELECT id, scope_id, title, created_at, updated_at, pinned, archived, message_count, last_message_preview, last_model
+      FROM chat_conversations c
+      ${where}
+      ORDER BY c.pinned DESC, c.updated_at DESC, c.created_at DESC
+    `).all(...params)
+
+    return rows.map(rowToConversation)
+  }
+
+  getChatConversation(conversationId: string): ChatConversation | null {
+    if (this.closed) return null
+    const row = this.db.prepare(`
+      SELECT id, scope_id, title, created_at, updated_at, pinned, archived, message_count, last_message_preview, last_model
+      FROM chat_conversations
+      WHERE id = ?
+    `).get(conversationId)
+    return row ? rowToConversation(row) : null
+  }
+
+  upsertChatConversation(conversation: ChatConversation): void {
+    if (this.closed) return
+    this.db.prepare(`
+      INSERT INTO chat_conversations
+        (id, scope_id, title, created_at, updated_at, pinned, archived, message_count, last_message_preview, last_model)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        scope_id = excluded.scope_id,
+        title = excluded.title,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        pinned = excluded.pinned,
+        archived = excluded.archived,
+        message_count = excluded.message_count,
+        last_message_preview = excluded.last_message_preview,
+        last_model = excluded.last_model
+    `).run(
+      conversation.id,
+      conversation.scopeId,
+      conversation.title,
+      conversation.createdAt,
+      conversation.updatedAt,
+      conversation.pinned ? 1 : 0,
+      conversation.archived ? 1 : 0,
+      conversation.messageCount,
+      conversation.lastMessagePreview ?? null,
+      conversation.lastModel ?? null
+    )
+  }
+
+  deleteChatConversation(conversationId: string): void {
+    if (this.closed) return
+    this.runTransaction(() => {
+      this.db.prepare('DELETE FROM chat_messages WHERE conversation_id = ?').run(conversationId)
+      this.db.prepare('DELETE FROM chat_conversations WHERE id = ?').run(conversationId)
+    })
+  }
+
+  listChatMessages(scopeId: string, limit = 200, conversationId?: string): ChatMessage[] {
     if (this.closed) return []
     const bounded = Math.max(1, Math.min(500, Math.floor(limit)))
-    const rows = this.db.prepare(`
-      SELECT message_json FROM chat_messages
-      WHERE scope_id = ?
-      ORDER BY created_at DESC, rowid DESC
-      LIMIT ?
-    `).all(scopeId, bounded)
+    const rows = conversationId
+      ? this.db.prepare(`
+          SELECT message_json FROM chat_messages
+          WHERE conversation_id = ?
+          ORDER BY created_at DESC, rowid DESC
+          LIMIT ?
+        `).all(conversationId, bounded)
+      : this.db.prepare(`
+          SELECT message_json FROM chat_messages
+          WHERE scope_id = ?
+          ORDER BY created_at DESC, rowid DESC
+          LIMIT ?
+        `).all(scopeId, bounded)
     const messages: ChatMessage[] = []
     for (let i = rows.length - 1; i >= 0; i--) {
       try {
@@ -335,20 +518,37 @@ export class SqliteStorage {
 
   upsertChatMessage(message: ChatMessage): void {
     if (this.closed) return
+    const convId = message.conversationId || legacyConversationId(message.scopeId)
+    const payload = message.conversationId ? message : { ...message, conversationId: convId }
     this.db.prepare(`
-      INSERT INTO chat_messages (id, scope_id, role, created_at, message_json)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO chat_messages (id, scope_id, conversation_id, role, created_at, message_json)
+      VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         scope_id = excluded.scope_id,
+        conversation_id = excluded.conversation_id,
         role = excluded.role,
         created_at = excluded.created_at,
         message_json = excluded.message_json
-    `).run(message.id, message.scopeId, message.role, message.createdAt, JSON.stringify(message))
+    `).run(payload.id, payload.scopeId, convId, payload.role, payload.createdAt, JSON.stringify(payload))
   }
 
-  clearChatMessages(scopeId: string): void {
+  clearChatMessages(scopeId: string, conversationId?: string): void {
     if (this.closed) return
-    this.db.prepare('DELETE FROM chat_messages WHERE scope_id = ?').run(scopeId)
+    if (conversationId) {
+      this.runTransaction(() => {
+        this.db.prepare('DELETE FROM chat_messages WHERE conversation_id = ?').run(conversationId)
+        this.db.prepare(`
+          UPDATE chat_conversations
+          SET message_count = 0, last_message_preview = NULL, last_model = NULL, updated_at = ?
+          WHERE id = ?
+        `).run(Date.now(), conversationId)
+      })
+      return
+    }
+    this.runTransaction(() => {
+      this.db.prepare('DELETE FROM chat_messages WHERE scope_id = ?').run(scopeId)
+      this.db.prepare('DELETE FROM chat_conversations WHERE scope_id = ?').run(scopeId)
+    })
   }
 
   ftsRowCount(): number {
@@ -389,5 +589,24 @@ export class SqliteStorage {
     } catch {
       // ignore close errors on shutdown
     }
+  }
+}
+
+export function legacyConversationId(scopeId: string): string {
+  return `legacy_${scopeId}`
+}
+
+function rowToConversation(row: Record<string, unknown>): ChatConversation {
+  return {
+    id: String(row.id),
+    scopeId: String(row.scope_id),
+    title: String(row.title),
+    createdAt: Number(row.created_at) || 0,
+    updatedAt: Number(row.updated_at) || 0,
+    pinned: Boolean(Number(row.pinned)),
+    archived: Boolean(Number(row.archived)),
+    messageCount: Number(row.message_count) || 0,
+    ...(row.last_message_preview ? { lastMessagePreview: String(row.last_message_preview) } : {}),
+    ...(row.last_model ? { lastModel: String(row.last_model) } : {})
   }
 }

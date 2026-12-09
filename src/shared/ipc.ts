@@ -40,10 +40,13 @@ import type {
 } from './domain'
 import type { SaveStrainInstanceInput } from './strainLineage'
 import type {
+  ChatConversation,
   ChatMessage,
   ChatStreamPhase,
   ChatToolTrace,
-  SendChatMessageInput
+  ListChatConversationsOptions,
+  SendChatMessageInput,
+  UpdateChatConversationInput
 } from './chat'
 export type { SaveStrainInstanceInput }
 
@@ -323,13 +326,18 @@ export interface IpcApi {
   /** Re-open a terminated campaign to act on newly-arrived experimental data. */
   reopenCampaign(campaignId: string): Promise<void>
 
-  // Context-aware AI chat assistant
-  listChatMessages(scopeId: string): Promise<ChatMessage[]>
+  // Context-aware AI chat assistant & conversation management
+  listChatConversations(scopeId: string, opts?: ListChatConversationsOptions): Promise<ChatConversation[]>
+  createChatConversation(scopeId: string, title?: string): Promise<ChatConversation>
+  updateChatConversation(conversationId: string, patch: UpdateChatConversationInput): Promise<ChatConversation>
+  deleteChatConversation(conversationId: string): Promise<void>
+  duplicateChatConversation(conversationId: string, upToMessageId?: string): Promise<ChatConversation>
+  listChatMessages(scopeId: string, conversationId?: string): Promise<ChatMessage[]>
   sendChatMessage(input: SendChatMessageInput): Promise<ChatMessage>
-  cancelChatStream(scopeId: string): Promise<void>
-  clearChatMessages(scopeId: string): Promise<void>
-  executeChatAction(scopeId: string, messageId: string, proposalId: string): Promise<ChatMessage>
-  dismissChatAction(scopeId: string, messageId: string, proposalId: string): Promise<ChatMessage>
+  cancelChatStream(scopeId: string, conversationId?: string): Promise<void>
+  clearChatMessages(scopeId: string, conversationId?: string): Promise<void>
+  executeChatAction(scopeId: string, messageId: string, proposalId: string, conversationId?: string): Promise<ChatMessage>
+  dismissChatAction(scopeId: string, messageId: string, proposalId: string, conversationId?: string): Promise<ChatMessage>
 }
 
 export type IpcApiChannel = keyof IpcApi
@@ -350,18 +358,21 @@ export type EngineEvent =
   | { kind: 'strain-removed'; campaignId: string; strainId: string }
   | { kind: 'calibration-updated'; campaignId: string; calibration: CalibrationProfile }
   | { kind: 'usage-updated'; campaignId: string; usage: UsageTotals }
-  | { kind: 'chat-message-upsert'; campaignId: string; scopeId: string; message: ChatMessage }
-  | { kind: 'chat-delta'; campaignId: string; scopeId: string; messageId: string; delta: string }
+  | { kind: 'chat-conversation-upsert'; campaignId: string; scopeId: string; conversation: ChatConversation }
+  | { kind: 'chat-conversation-deleted'; campaignId: string; scopeId: string; conversationId: string }
+  | { kind: 'chat-message-upsert'; campaignId: string; scopeId: string; conversationId: string; message: ChatMessage }
+  | { kind: 'chat-delta'; campaignId: string; scopeId: string; conversationId: string; messageId: string; delta: string }
   | {
       kind: 'chat-status'
       campaignId: string
       scopeId: string
+      conversationId: string
       messageId?: string
       phase: ChatStreamPhase
       detail?: string
       toolTraces?: ChatToolTrace[]
     }
-  | { kind: 'chat-cleared'; campaignId: string; scopeId: string }
+  | { kind: 'chat-cleared'; campaignId: string; scopeId: string; conversationId?: string }
 
 export const ENGINE_EVENT_CHANNEL = 'engine:event'
 
