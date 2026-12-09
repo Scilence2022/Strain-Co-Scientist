@@ -2,14 +2,18 @@ import { z } from 'zod'
 import {
   CRITERIA_KEYS,
   INTERVENTION_LABELS,
+  OBJECTIVE_LABELS,
   RESULT_OUTCOME_LABELS,
   type Campaign,
+  type EngineeringObjective,
+  type HostContext,
   type LabContext,
   type Review,
   type SimulationEvidence,
   type StrainDesign,
   type StrainInstance
 } from '@shared/domain'
+import { HOST_PRESETS } from '@shared/hosts'
 import {
   CHAT_ACTION_KINDS,
   type ChatActionKind,
@@ -32,6 +36,7 @@ import { hostOptionSchema, labContextSchema, pathwayDraftSchema, pathwayReaction
 import { parseJsonLoose } from '../llm'
 import { verifyCitation, type CitationVerifierDeps } from '../reference/citationVerifier'
 import type { Store } from '../memory/Store'
+import type { ContinueResearchInput, ContinueResearchResult, StartNewStudyInput } from '../engine/Engine'
 import { genId } from '../util/id'
 
 const ACTION_FENCE_RE = /```action-proposal\s*([\s\S]*?)```/gi
@@ -124,6 +129,35 @@ const regenerateOverviewPayloadSchema = z.object({
   campaignId: idSchema.optional()
 })
 
+const continueResearchPayloadSchema = z.object({
+  campaignId: idSchema.optional(),
+  additionalCycles: z.coerce.number().int().min(1).max(20).default(2),
+  focus: z.string().trim().max(4000).optional()
+})
+
+const studyHostSchema = z.object({
+  preset: z.enum(['agnostic', 'custom', ...Object.keys(HOST_PRESETS)] as [string, ...string[]]),
+  customName: z.string().trim().max(200).optional(),
+  strainBackground: z.string().trim().max(400).optional(),
+  notes: z.string().trim().max(1000).optional()
+})
+
+const startNewStudyPayloadSchema = z.object({
+  sourceCampaignId: idSchema.optional(),
+  projectId: idSchema.optional(),
+  title: z.string().trim().min(1).max(240),
+  goal: requiredText,
+  productTarget: z.string().trim().min(1).max(200).optional(),
+  host: studyHostSchema.optional(),
+  objective: z.enum(Object.keys(OBJECTIVE_LABELS) as [string, ...string[]]).optional(),
+  maxCycles: z.coerce.number().int().min(1).max(120).optional(),
+  targetDesigns: z.coerce.number().int().min(1).max(120).optional(),
+  initialGeneration: z.coerce.number().int().min(1).max(20).optional(),
+  inheritEngineering: z.boolean().optional(),
+  includeProjectSummary: z.boolean().optional(),
+  startNow: z.boolean().optional()
+})
+
 const recommendHostPayloadSchema = z.union([
   z.object({
     campaignId: idSchema.optional(),
@@ -166,6 +200,8 @@ export interface ChatActionExecutors {
   runDesignSimulation: (campaignId: string, designId: string) => Promise<SimulationEvidence>
   saveStrainInstance: (input: SaveStrainInstanceInput) => Promise<StrainInstance>
   regenerateOverview: (campaignId: string) => Promise<{ ok: boolean; message: string }>
+  continueResearch: (campaignId: string, input: ContinueResearchInput) => Promise<ContinueResearchResult>
+  startNewStudy: (input: StartNewStudyInput) => Promise<Campaign>
 }
 
 function validateProposalPayload(
@@ -338,6 +374,48 @@ function validateProposalPayload(
       if (!cid) return null
       return { campaignId: cid }
     }
+    case 'continue-research': {
+      const parsed = continueResearchPayloadSchema.safeParse(rawPayload)
+      if (!parsed.success) return null
+      const targetId = parsed.data.campaignId ?? activeCampaignId
+      if (!targetId) return null
+      const target = store.getCampaign(targetId)
+      if (!target) return null
+      if (activeCampaignId && targetId !== activeCampaignId) {
+        const active = store.getCampaign(activeCampaignId)
+        if (!active?.projectId || target.projectId !== active.projectId) return null
+      }
+      return {
+        campaignId: targetId,
+        additionalCycles: parsed.data.additionalCycles,
+        ...(parsed.data.focus ? { focus: parsed.data.focus } : {})
+      }
+    }
+    case 'start-new-study': {
+      const parsed = startNewStudyPayloadSchema.safeParse(rawPayload)
+      if (!parsed.success) return null
+      const active = activeCampaignId ? store.getCampaign(activeCampaignId) : undefined
+      const sourceCampaignId = parsed.data.sourceCampaignId ?? activeCampaignId ?? undefined
+      if (sourceCampaignId && !store.getCampaign(sourceCampaignId)) return null
+      const source = sourceCampaignId ? store.getCampaign(sourceCampaignId) : undefined
+      const projectId = parsed.data.projectId ?? source?.projectId ?? active?.projectId
+      if (parsed.data.projectId && !store.getProject(parsed.data.projectId)) return null
+      return {
+        ...(sourceCampaignId ? { sourceCampaignId } : {}),
+        ...(projectId ? { projectId } : {}),
+        title: parsed.data.title,
+        goal: parsed.data.goal,
+        ...(parsed.data.productTarget ? { productTarget: parsed.data.productTarget } : {}),
+        ...(parsed.data.host ? { host: parsed.data.host } : {}),
+        ...(parsed.data.objective ? { objective: parsed.data.objective } : {}),
+        ...(parsed.data.maxCycles !== undefined ? { maxCycles: parsed.data.maxCycles } : {}),
+        ...(parsed.data.targetDesigns !== undefined ? { targetDesigns: parsed.data.targetDesigns } : {}),
+        ...(parsed.data.initialGeneration !== undefined ? { initialGeneration: parsed.data.initialGeneration } : {}),
+        ...(parsed.data.inheritEngineering !== undefined ? { inheritEngineering: parsed.data.inheritEngineering } : {}),
+        includeProjectSummary: parsed.data.includeProjectSummary ?? true,
+        startNow: parsed.data.startNow ?? true
+      }
+    }
   }
 }
 
@@ -508,6 +586,38 @@ export async function executeChatActionProposal(
       const res = await executors.regenerateOverview(parsed.campaignId)
       if (!res.ok) throw new Error(res.message)
       return res.message || 'Regenerated DBTL roadmap.'
+    }
+    case 'continue-research': {
+      const parsed = continueResearchPayloadSchema.extend({ campaignId: idSchema }).parse(p)
+      const res = await executors.continueResearch(parsed.campaignId, {
+        additionalCycles: parsed.additionalCycles,
+        focus: parsed.focus,
+        source: 'assistant'
+      })
+      if (!res.ok) throw new Error(res.message)
+      return res.message
+    }
+    case 'start-new-study': {
+      const parsed = startNewStudyPayloadSchema.parse(p)
+      const created = await executors.startNewStudy({
+        sourceCampaignId: parsed.sourceCampaignId,
+        projectId: parsed.projectId,
+        title: parsed.title,
+        goal: parsed.goal,
+        productTarget: parsed.productTarget,
+        host: parsed.host as HostContext | undefined,
+        objective: parsed.objective as EngineeringObjective | undefined,
+        maxCycles: parsed.maxCycles,
+        targetDesigns: parsed.targetDesigns,
+        initialGeneration: parsed.initialGeneration,
+        inheritEngineering: parsed.inheritEngineering,
+        includeProjectSummary: parsed.includeProjectSummary,
+        startNow: parsed.startNow
+      })
+      const runningNote = created.status === 'running'
+        ? 'Research is now running — switch to it from the sidebar to monitor progress.'
+        : 'Study created in draft state.'
+      return `Created study "${created.title}" (${created.id}). ${runningNote}`
     }
   }
 }

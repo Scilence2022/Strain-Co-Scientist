@@ -477,7 +477,16 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
           genotypeSummary: '',
           createdAt: 1
         })),
-        regenerateOverview: vi.fn(async () => ({ ok: true, message: 'ok' }))
+        regenerateOverview: vi.fn(async () => ({ ok: true, message: 'ok' })),
+        continueResearch: vi.fn(async () => ({
+          ok: true,
+          started: true,
+          roundId: 'r-mock',
+          fromCycle: 1,
+          toCycle: 2,
+          message: 'Started 2 cycles'
+        })),
+        startNewStudy: vi.fn(async () => c)
       }
     })
 
@@ -975,9 +984,9 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
 
     const deps = { store, knowledge, knowledgeRetrieval: retrieval, literature, fullText, mcp }
 
-    // Catalog includes all 15 tools + deepResearch MCP tool when enabled
+    // Catalog includes all 16 tools + deepResearch MCP tool when enabled
     const fullCatalog = await listChatToolCatalog(deps)
-    expect(CHAT_BUILTIN_TOOLS).toHaveLength(15)
+    expect(CHAT_BUILTIN_TOOLS).toHaveLength(16)
     for (const tool of CHAT_BUILTIN_TOOLS) {
       expect(fullCatalog.catalogText).toContain(tool.name)
     }
@@ -1473,5 +1482,169 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
 
     await electronMock.handlers.get('deleteChatConversation')!({}, 'conv1')
     expect(chat.deleteConversation).toHaveBeenCalledWith('conv1')
+  })
+
+  it('summarizes all studies in a project, resolves mismatched roadmap cycles, and executes continue-research & start-new-study proposals', async () => {
+    const root = await makeRoot()
+    const events: EngineEvent[] = []
+    const engine = new Engine((e) => events.push(e), root)
+    cleanup.engines.push(engine)
+
+    const proj = await engine.createProject({
+      title: 'Tryptophan Platform',
+      productTarget: 'L-tryptophan',
+      description: 'Multi-study optimization of L-tryptophan production'
+    })
+    const studyA = engine.createCampaign({
+      projectId: proj.id,
+      title: 'Study A — Primary Pathway',
+      productTarget: 'L-tryptophan',
+      goal: 'Maximize L-tryptophan titer in E. coli',
+      host: { preset: 'ecoli' },
+      objective: 'increase-titer',
+      constraints: { availableTools: ['CRISPR'], forbiddenInterventions: [], biosafety: 'BSL-1', onlyNovel: false },
+      preferences: '',
+      tournamentConfig: structuredClone(DEFAULT_TOURNAMENT_CONFIG),
+      computeBudget: { initialGeneration: 2, targetDesigns: 2, maxCycles: 2 }
+    })
+    const studyB = engine.createCampaign({
+      projectId: proj.id,
+      title: 'Study B — Transporter Engineering',
+      productTarget: 'L-tryptophan',
+      goal: 'Improve tryptophan export and reduce feedback inhibition',
+      host: { preset: 'ecoli' },
+      objective: 'increase-rate',
+      constraints: { availableTools: ['CRISPR'], forbiddenInterventions: [], biosafety: 'BSL-1', onlyNovel: false },
+      preferences: '',
+      tournamentConfig: structuredClone(DEFAULT_TOURNAMENT_CONFIG),
+      computeBudget: { initialGeneration: 2, targetDesigns: 4, maxCycles: 4 }
+    })
+
+    // Seed Study A as a completed 2/2 study with a cycle-2 roadmap and 2 active designs.
+    const store = (engine as any).store as Store
+    const d1 = engine.submitExpertDesign({
+      campaignId: studyA.id,
+      title: 'trpE Feedback-Resistant',
+      summary: 'S40F mutation in trpE',
+      chassis: 'Escherichia coli',
+      interventions: [{ type: 'enzyme-engineering', targets: ['trpE'], details: 'S40F' }],
+      mechanism: 'Relieves anthranilate synthase feedback inhibition',
+      predictedEffect: '+40% titer'
+    })
+    const d2 = engine.submitExpertDesign({
+      campaignId: studyA.id,
+      title: 'tnaA Deletion',
+      summary: 'Block tryptophan degradation',
+      chassis: 'Escherichia coli',
+      interventions: [{ type: 'knockout', targets: ['tnaA'], details: 'Complete deletion' }],
+      mechanism: 'Prevents indole formation',
+      predictedEffect: '+25% titer'
+    })
+    d1.reviewCount = 2
+    d2.reviewCount = 2
+    store.upsertDesign(d1)
+    store.upsertDesign(d2)
+    store.addStatistics({ campaignId: studyA.id, cycle: 1, bestElo: 1220, designsTotal: 2, reviewsTotal: 2, matchesTotal: 1, topEloAvg10: 1210, queueDepth: 0, agentWeights: {}, generationWinRate: 0.5, evolutionWinRate: 0.5, terminalProgress: 0.5, at: Date.now(), designsByStatus: { draft: 0, reviewing: 0, active: 2, rejected: 0, flagged: 0 } })
+    store.addStatistics({ campaignId: studyA.id, cycle: 2, bestElo: 1250, designsTotal: 2, reviewsTotal: 4, matchesTotal: 2, topEloAvg10: 1225, queueDepth: 0, agentWeights: {}, generationWinRate: 0.5, evolutionWinRate: 0.5, terminalProgress: 1, at: Date.now(), designsByStatus: { draft: 0, reviewing: 0, active: 2, rejected: 0, flagged: 0 } })
+    store.addMetaReview({
+      id: 'meta-c2',
+      campaignId: studyA.id,
+      cycle: 2,
+      createdAt: Date.now(),
+      critiquePatterns: ['Verify serine supply'],
+      agentFeedback: {},
+      suggestedExperts: [],
+      overview: {
+        summary: 'Primary pathway designs stabilized at cycle 2; next focus is serine precursor flux.',
+        areas: [{ title: 'Serine supply', justification: 'Limiting cosubstrate for TrpB', exampleExperiments: [], relatedDesignIds: [] }],
+        openGaps: ['No wet-lab titer measurements yet']
+      }
+    })
+    studyA.status = 'completed'
+    studyA.researchPlan = { restatedGoal: studyA.goal, focusAreas: [], derivedConstraints: [], evaluationRubric: '', parsedAt: 1 }
+    store.upsertCampaign(studyA)
+
+    // 1) summarize_project_research covers BOTH studies in the project
+    const toolDeps = {
+      store,
+      knowledge: engine.knowledge,
+      knowledgeRetrieval: (engine as any).knowledgeRetrieval,
+      literature: engine.literature,
+      fullText: engine.fullText,
+      mcp: (engine as any).mcp
+    }
+    const summaryRes = await executeChatTool({ tool: 'summarize_project_research', args: {} }, studyA.id, toolDeps, [])
+    expect(summaryRes.trace.status).toBe('ok')
+    expect(summaryRes.observation).toContain('Tryptophan Platform')
+    expect(summaryRes.observation).toContain('Study A — Primary Pathway')
+    expect(summaryRes.observation).toContain('Study B — Transporter Engineering')
+    expect(summaryRes.observation).toContain('cycles completed=2/2')
+    expect(summaryRes.observation).toContain('Primary pathway designs stabilized at cycle 2')
+
+    // 2) get_roadmap_and_critiques falls back to cycle 2 when caller asks for cycle 1
+    const roadmapRes = await executeChatTool({ tool: 'get_roadmap_and_critiques', args: { cycle: 1 } }, studyA.id, toolDeps, [])
+    expect(roadmapRes.trace.status).toBe('ok')
+    expect(roadmapRes.trace.summary).toContain('cycle 2')
+    expect(roadmapRes.observation).toContain('Primary pathway designs stabilized at cycle 2')
+
+    // 3) Assistant proposes continue-research (2 cycles) & start-new-study; confirming executes both
+    const llmMock = vi.spyOn((engine as any).llm, 'complete').mockImplementation(async (req: any) => {
+      if (req.agent === 'generation') return { text: '[{"title":"Serine-boosted Trp strain"}]', model: 'm', usage: { inputTokens: 10, outputTokens: 10 } }
+      if (req.agent === 'reflection') return { text: '{"verdict":"pass","scores":{"safety":9}}', model: 'm', usage: { inputTokens: 10, outputTokens: 10 } }
+      if (req.agent === 'ranking') return { text: '{"scoresA":{"effectiveness":8},"scoresB":{"effectiveness":7}}', model: 'm', usage: { inputTokens: 10, outputTokens: 10 } }
+      if (req.agent === 'evolution') return { text: '{"title":"Evolved Trp strain"}', model: 'm', usage: { inputTokens: 10, outputTokens: 10 } }
+      return {
+        text: '{"overview":{"summary":"Cycle 4 roadmap","areas":[{"title":"Validate","justification":"Run flask assay"}]}}',
+        model: 'm',
+        usage: { inputTokens: 10, outputTokens: 10 }
+      }
+    })
+    vi.spyOn((engine as any).llm, 'completeWithModel').mockResolvedValueOnce({
+      text: `Project synthesized. Ready to advance:
+
+\`\`\`action-proposal
+{"kind":"continue-research","summary":"Continue Study A for 2 more cycles focusing on serine supply","payload":{"additionalCycles":2,"focus":"Optimize serA/serB/serC flux"}}
+\`\`\`
+
+\`\`\`action-proposal
+{"kind":"start-new-study","summary":"Start a follow-up study on cofactor balancing","payload":{"title":"Study C — Cofactor Balancing","goal":"Balance NADPH and PRPP supply for L-tryptophan","maxCycles":2,"startNow":false}}
+\`\`\``,
+      model: 'test-model',
+      usage: { inputTokens: 20, outputTokens: 40 }
+    })
+
+    const reply = await engine.chat.sendMessage({
+      content: 'Summarize the project and run 2 more cycles',
+      context: { view: 'monitor', campaignId: studyA.id },
+      useTools: false
+    })
+    expect(reply.proposals).toHaveLength(2)
+    const [pContinue, pNewStudy] = reply.proposals!
+    expect(pContinue.kind).toBe('continue-research')
+    expect(pNewStudy.kind).toBe('start-new-study')
+
+    // Confirm continue-research -> immediately schedules cycles 3–4 and starts Supervisor
+    const afterContinue = await engine.chat.executeAction(studyA.id, reply.id, pContinue.id)
+    expect(afterContinue.proposals?.[0].status).toBe('applied')
+    expect(afterContinue.proposals?.[0].resultSummary).toContain('cycles 3–4')
+    expect(engine.getSnapshot(studyA.id)?.campaign.computeBudget.maxCycles).toBe(4)
+
+    // Wait for the running supervisor to finish cycles 3 and 4
+    const runningEntry = (engine as any).running.get(studyA.id)
+    if (runningEntry) await runningEntry.done
+    const finalSnapA = engine.getSnapshot(studyA.id)!
+    expect(finalSnapA.statistics.map((s) => s.cycle)).toEqual([1, 2, 3, 4])
+    expect(finalSnapA.campaign.researchRounds?.[0].completedAt).toBeTypeOf('number')
+    expect(finalSnapA.events.some((e) => e.message.includes('scheduled a continuation round: 2 cycle(s)'))).toBe(true)
+
+    // Confirm start-new-study -> creates Study C in the same project with prior studies' digest
+    const afterNewStudy = await engine.chat.executeAction(studyA.id, reply.id, pNewStudy.id)
+    expect(afterNewStudy.proposals?.[1].status).toBe('applied')
+    const studyC = engine.listCampaigns().find((c) => c.title === 'Study C — Cofactor Balancing')
+    expect(studyC).toBeDefined()
+    expect(studyC?.projectId).toBe(proj.id)
+    expect(studyC?.goal).toContain('Balance NADPH and PRPP supply')
+    expect(studyC?.goal).toContain('Study A — Primary Pathway')
+    expect(llmMock).toHaveBeenCalled()
   })
 })

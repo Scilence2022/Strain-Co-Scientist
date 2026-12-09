@@ -1,6 +1,8 @@
 import { compareDesigns } from '@shared/domain'
 import { CHAT_BUILTIN_TOOLS, type ChatToolTrace } from '@shared/chat'
-import { availablePathways, effectiveHost, formatHost, inEngineeringScope, selectedPathway } from '@shared/engineering'
+import { availablePathways, effectiveHost, engineeringScopeId, formatHost, inEngineeringScope, selectedPathway } from '@shared/engineering'
+import { hasUsableOverview, scopedMetaReviews } from '@shared/roadmap'
+import { formatResearchProgress, researchProgress } from '@shared/researchRounds'
 import { computeParetoFrontier, recommendLabBatch } from '@shared/pareto'
 import {
   generatePlackettBurmanMatrix,
@@ -20,6 +22,7 @@ import { lookupMetabolicReference, searchMetabolicDatabase } from '../reference/
 import { searchLiterature as searchExternalPapers } from '../reference/literatureSearch'
 
 const MAX_TOOL_OUTPUT_CHARS = 3_200
+const MAX_PROJECT_SUMMARY_CHARS = 8_000
 
 export interface ChatToolOptions {
   disabledTools?: readonly string[]
@@ -97,6 +100,13 @@ export async function executeChatTool(
   const args = call.args && typeof call.args === 'object' ? call.args : {}
   const traceId = genId(10)
 
+  const maxOutputChars = call.tool === 'summarize_project_research' ? MAX_PROJECT_SUMMARY_CHARS : MAX_TOOL_OUTPUT_CHARS
+  const resolveTargetCampaignId = (): string | null => {
+    const requested = typeof args.campaignId === 'string' && args.campaignId.trim() ? args.campaignId.trim() : null
+    if (!requested) return campaignId
+    return deps.store.getCampaign(requested) ? requested : null
+  }
+
   const finish = (
     status: 'ok' | 'error',
     source: 'builtin' | 'mcp',
@@ -112,7 +122,7 @@ export async function executeChatTool(
       status,
       durationMs: Date.now() - startedAt
     },
-    observation: `[tool:${call.tool}] ${observation.slice(0, MAX_TOOL_OUTPUT_CHARS)}`
+    observation: `[tool:${call.tool}] ${observation.slice(0, maxOutputChars)}`
   })
 
   if (call.tool !== 'call_mcp_tool' && options?.disabledTools?.includes(call.tool)) {
@@ -125,10 +135,11 @@ export async function executeChatTool(
   try {
     switch (call.tool) {
       case 'get_design_details': {
-        if (!campaignId) return finish('error', 'builtin', 'No active project', 'No active project selected.')
+        const targetCid = resolveTargetCampaignId()
+        if (!targetCid) return finish('error', 'builtin', 'No active project', 'No active project selected.')
         const designId = String(args.designId ?? '').trim()
         if (!designId) return finish('error', 'builtin', 'Missing designId', 'Missing required designId.')
-        const snap = deps.store.getSnapshot(campaignId)
+        const snap = deps.store.getSnapshot(targetCid)
         const d = snap?.designs.find((item) => item.id === designId)
         if (!snap || !d) return finish('error', 'builtin', `Design ${designId} not found`, `Design "${designId}" not found.`)
         const reviews = snap.reviews.filter((r) => r.designId === d.id)
@@ -150,8 +161,9 @@ export async function executeChatTool(
       }
 
       case 'list_designs': {
-        if (!campaignId) return finish('error', 'builtin', 'No active project', 'No active project selected.')
-        const snap = deps.store.getSnapshot(campaignId)
+        const targetCid = resolveTargetCampaignId()
+        if (!targetCid) return finish('error', 'builtin', 'No active project', 'No active project selected.')
+        const snap = deps.store.getSnapshot(targetCid)
         if (!snap) return finish('error', 'builtin', 'Project not found', 'Project snapshot not found.')
         const filter = String(args.filter ?? 'active')
         const limit = Math.max(1, Math.min(25, Number(args.limit) || 12))
@@ -250,8 +262,9 @@ export async function executeChatTool(
       }
 
       case 'get_experiments_and_calibration': {
-        if (!campaignId) return finish('error', 'builtin', 'No active project', 'No active project selected.')
-        const snap = deps.store.getSnapshot(campaignId)
+        const targetCid = resolveTargetCampaignId()
+        if (!targetCid) return finish('error', 'builtin', 'No active project', 'No active project selected.')
+        const snap = deps.store.getSnapshot(targetCid)
         if (!snap) return finish('error', 'builtin', 'Project not found', 'Project snapshot not found.')
         const designId = typeof args.designId === 'string' && args.designId.trim() ? args.designId.trim() : undefined
         const results = designId ? snap.results.filter((r) => r.designId === designId) : snap.results
@@ -269,15 +282,22 @@ export async function executeChatTool(
       }
 
       case 'get_roadmap_and_critiques': {
-        if (!campaignId) return finish('error', 'builtin', 'No active project', 'No active project selected.')
-        const snap = deps.store.getSnapshot(campaignId)
+        const targetCid = resolveTargetCampaignId()
+        if (!targetCid) return finish('error', 'builtin', 'No active project', 'No active project selected.')
+        const snap = deps.store.getSnapshot(targetCid)
         if (!snap) return finish('error', 'builtin', 'Project not found', 'Project snapshot not found.')
-        const cycle = typeof args.cycle === 'number' ? args.cycle : undefined
-        const meta = cycle !== undefined
-          ? snap.metaReviews.find((m) => m.cycle === cycle)
-          : snap.metaReviews.at(-1)
+        const scoped = scopedMetaReviews(snap.metaReviews, engineeringScopeId(snap.campaign))
+        const usable = scoped.length ? scoped : snap.metaReviews.filter(hasUsableOverview)
+        const cycle = typeof args.cycle === 'number' && Number.isFinite(args.cycle) ? args.cycle : undefined
+        const exact = cycle !== undefined ? usable.find((m) => m.cycle === cycle) : undefined
+        const meta = exact ?? usable.at(-1)
         if (!meta) return finish('ok', 'builtin', 'No roadmap meta-review yet', 'No roadmap meta-review generated yet.')
+        const availableCycles = usable.map((m) => m.cycle)
+        const note = cycle !== undefined && !exact
+          ? `Note: no roadmap recorded specifically for cycle ${cycle}; showing latest available cycle ${meta.cycle} (available cycles: ${availableCycles.join(', ')}).`
+          : ''
         const lines = [
+          note,
           `Roadmap Cycle ${meta.cycle} (${meta.id}):`,
           `Summary: ${clip(meta.overview.summary, 600)}`,
           ...meta.overview.areas.slice(0, 6).map((a) => `- ${a.phaseLabel ? `${a.phaseLabel}: ` : ''}${a.title}: ${clip(a.justification, 180)}`),
@@ -316,6 +336,119 @@ export async function executeChatTool(
         return finish('ok', 'mcp', `Called ${serverId}/${toolName}`, wrapUntrusted('untrusted_tool_output', raw))
       }
 
+      case 'summarize_project_research': {
+        const requestedProjectId = typeof args.projectId === 'string' && args.projectId.trim() ? args.projectId.trim() : undefined
+        const activeCampaign = campaignId ? deps.store.getCampaign(campaignId) : undefined
+        const resolvedProjectId = requestedProjectId ?? activeCampaign?.projectId
+        const project = resolvedProjectId ? deps.store.getProject(resolvedProjectId) : undefined
+        const allCampaigns = deps.store.listCampaigns()
+        const studies = resolvedProjectId
+          ? allCampaigns.filter((c) => (c.projectId ?? c.id) === resolvedProjectId)
+          : activeCampaign
+            ? [activeCampaign]
+            : allCampaigns
+        if (!studies.length) {
+          return finish('ok', 'builtin', 'No studies found', 'No studies found in this project or workspace yet.')
+        }
+
+        const primaryId = activeCampaign?.id ?? studies[0].id
+        const [litRecords, projectKnowledge, sharedKnowledge] = await Promise.all([
+          deps.literature.list(primaryId).catch(() => []),
+          deps.knowledge.list(primaryId).catch(() => []),
+          deps.knowledge.listShared().catch(() => [])
+        ])
+
+        const lines: string[] = []
+        if (project) {
+          lines.push(`# Project: "${project.title}" (id: ${project.id}) | Product: ${project.productTarget}`)
+          if (project.description?.trim()) lines.push(`Description: ${clip(project.description, 260)}`)
+        } else {
+          lines.push(`# Project Research Summary (${studies.length} study/studies)`)
+        }
+        lines.push(
+          `Shared Assets: ${litRecords.length} literature record(s), ${projectKnowledge.length} project knowledge entry/entries, ${sharedKnowledge.length} shared chassis/lab entry/entries.`
+        )
+        if (projectKnowledge.length) {
+          lines.push(
+            `Key Project Knowledge: ${projectKnowledge
+              .slice(0, 5)
+              .map((k) => `[${k.kind}] ${clip(k.statement, 120)}`)
+              .join(' | ')}`
+          )
+        }
+
+        for (const study of studies.slice(0, 10)) {
+          const snap = deps.store.getSnapshot(study.id)
+          if (!snap) continue
+          const prog = researchProgress(snap)
+          const scoped = snap.designs.filter((d) => inEngineeringScope(study, d))
+          const activeDesigns = scoped.filter((d) => d.status === 'active' || d.status === 'flagged').sort(compareDesigns)
+          const pw = selectedPathway(study)
+          const usableMetas = scopedMetaReviews(snap.metaReviews, engineeringScopeId(study))
+          const meta = usableMetas.at(-1) ?? snap.metaReviews.filter(hasUsableOverview).at(-1)
+          const recordedResults = snap.results.filter((r) => r.status === 'recorded')
+          const recentEvents = snap.events.slice(-3)
+          const activeTag = study.id === campaignId ? ' [ACTIVE]' : ''
+
+          lines.push('')
+          lines.push(`## Study [${study.id}]${activeTag} "${study.title}"`)
+          lines.push(`- Progress: ${formatResearchProgress(prog)}`)
+          lines.push(
+            `- Scope: product=${study.productTarget} | host=${formatHost(effectiveHost(study))}${pw ? ` | pathway="${pw.title}"` : ''}`
+          )
+          lines.push(`- Goal: ${clip(study.goal, 280)}`)
+          lines.push(
+            `- Metrics: ${activeDesigns.length} active/flagged (${scoped.length} scoped, ${snap.designs.length} total), ${snap.reviews.length} reviews, ${snap.matches.length} matches, ${recordedResults.length} recorded results, ${(snap.strains ?? []).length} strains`
+          )
+          if (activeDesigns.length) {
+            lines.push(
+              `- Top Designs: ${activeDesigns
+                .slice(0, 3)
+                .map((d) => `[${d.id}] "${clip(d.title, 60)}" (Elo ${d.elo}, ${d.evidence ?? 'predicted-only'}${d.simulation ? `, sim:${d.simulation.verdict}` : ''})`)
+                .join(' ; ')}`
+            )
+          }
+          if (meta) {
+            lines.push(`- Latest Roadmap (Cycle ${meta.cycle}): ${clip(meta.overview.summary, 320)}`)
+            if (meta.overview.areas.length) {
+              lines.push(
+                `- Roadmap Areas: ${meta.overview.areas
+                  .slice(0, 4)
+                  .map((a) => `${a.phaseLabel ? `${a.phaseLabel}: ` : ''}${a.title}`)
+                  .join(' | ')}`
+              )
+            }
+            if (meta.overview.openGaps?.length) {
+              lines.push(`- Open Gaps: ${meta.overview.openGaps.slice(0, 4).join('; ')}`)
+            }
+          } else {
+            lines.push('- Latest Roadmap: none generated yet')
+          }
+          if (recordedResults.length) {
+            lines.push(
+              `- Recent Results: ${recordedResults
+                .slice(-3)
+                .map((r) => `${r.outcome} (${clip(r.observations, 100)})`)
+                .join(' | ')}`
+            )
+          }
+          if (recentEvents.length) {
+            lines.push(
+              `- Recent Activity: ${recentEvents
+                .map((e) => `[${e.severity}/${e.agent}] ${clip(e.message, 100)}`)
+                .join(' | ')}`
+            )
+          }
+        }
+
+        return finish(
+          'ok',
+          'builtin',
+          `Summarized ${studies.length} study/studies${project ? ` in "${project.title}"` : ''}`,
+          lines.join('\n')
+        )
+      }
+
       case 'list_campaigns': {
         const campaigns = deps.store.listCampaigns()
         if (!campaigns.length) {
@@ -325,14 +458,17 @@ export async function executeChatTool(
           const snap = deps.store.getSnapshot(c.id)
           const designsCount = snap?.designs.length ?? 0
           const resultsCount = snap?.results.length ?? 0
-          return `- [${c.id}] "${c.title}" | status=${c.status} | product=${c.productTarget} | host=${formatHost(effectiveHost(c))} | designs=${designsCount} | results=${resultsCount}`
+          const prog = snap ? researchProgress(snap) : null
+          const cyclesStr = prog ? ` | cycles=${prog.completedCycles}/${prog.maxCycles}` : ''
+          return `- [${c.id}] "${c.title}"${c.projectId ? ` (project=${c.projectId})` : ''} | status=${c.status}${cyclesStr} | product=${c.productTarget} | host=${formatHost(effectiveHost(c))} | designs=${designsCount} | results=${resultsCount}`
         })
         return finish('ok', 'builtin', `Listed ${campaigns.length} project(s)`, lines.join('\n'))
       }
 
       case 'get_engineering_plan': {
-        if (!campaignId) return finish('error', 'builtin', 'No active project', 'No active project selected.')
-        const snap = deps.store.getSnapshot(campaignId)
+        const targetCid = resolveTargetCampaignId()
+        if (!targetCid) return finish('error', 'builtin', 'No active project', 'No active project selected.')
+        const snap = deps.store.getSnapshot(targetCid)
         if (!snap) return finish('error', 'builtin', 'Project not found', 'Project snapshot not found.')
         const host = effectiveHost(snap.campaign)
         const hostOpts = snap.campaign.engineering?.hosts ?? []

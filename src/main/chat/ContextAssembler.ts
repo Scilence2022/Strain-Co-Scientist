@@ -20,6 +20,7 @@ import {
 import { literatureResearch, type LiteratureRecord } from '@shared/literature'
 import { currentBatch } from '@shared/resultNotebook'
 import { scopedMetaReviews } from '@shared/roadmap'
+import { formatResearchProgress, researchProgress } from '@shared/researchRounds'
 import { getProvider } from '@shared/providers'
 import type { Store } from '../memory/Store'
 import type { LiteratureLibrary } from '../reference/LiteratureLibrary'
@@ -125,14 +126,28 @@ function formatFocusedDesign(snap: CampaignSnapshot, design: StrainDesign): stri
   return lines.join('\n')
 }
 
-function formatCampaignHeader(snap: CampaignSnapshot): string {
+function formatCampaignHeader(snap: CampaignSnapshot, store: Store): string {
   const c = snap.campaign
   const host = formatHost(effectiveHost(c))
   const pathway = selectedPathway(snap.campaign)
   const scopedDesigns = snap.designs.filter((d) => inEngineeringScope(c, d))
+  const prog = researchProgress(snap)
+  const project = c.projectId ? store.getProject(c.projectId) : undefined
+  const siblings = c.projectId
+    ? store.listCampaigns().filter((item) => (item.projectId ?? item.id) === c.projectId)
+    : []
   const lines: string[] = [
-    `## Active Research Project: "${c.title}" (id: ${c.id})`,
-    `- Status: ${c.status} | Target Product: ${c.productTarget} | Objective: ${OBJECTIVE_LABELS[c.objective] ?? c.objective}`,
+    `## Active Research Study: "${c.title}" (id: ${c.id})`,
+    ...(project
+      ? [
+          `- Owning Project: "${project.title}" (id: ${project.id}) | Studies in project (${siblings.length}): ${siblings
+            .slice(0, 6)
+            .map((s) => `[${s.id}] "${s.title}" (${s.status})`)
+            .join(', ')}`
+        ]
+      : []),
+    `- Research Progress: ${formatResearchProgress(prog)}`,
+    `- Target Product: ${c.productTarget} | Objective: ${OBJECTIVE_LABELS[c.objective] ?? c.objective}`,
     `- Effective Host: ${host}${pathway ? ` | Selected Pathway: "${pathway.title}" (id: ${pathway.id})` : ' | Selected Pathway: none'}`,
     `- Goal: ${clip(c.goal, 900)}`,
     `- Constraints: biosafety=${c.constraints.biosafety}, onlyNovel=${c.constraints.onlyNovel}${c.constraints.availableTools.length ? `, tools=[${c.constraints.availableTools.join(', ')}]` : ''}${c.constraints.forbiddenInterventions.length ? `, forbidden=[${c.constraints.forbiddenInterventions.join(', ')}]` : ''}`
@@ -184,7 +199,7 @@ export async function assembleChatContext(
   )
 
   if (snap) {
-    sections.push(formatCampaignHeader(snap))
+    sections.push(formatCampaignHeader(snap, deps.store))
   } else {
     sections.push('## Active Research Project\nNo project is currently selected (workspace-level context).')
   }
@@ -453,7 +468,11 @@ async function buildModuleSection(
       if (!snap) return '## Module: Research Monitor\nNo active campaign.'
       const latestStats = snap.statistics.at(-1)
       const runningTasks = snap.tasks.filter((t) => t.state === 'running' || t.state === 'queued')
-      const lines = ['## Module: Research Monitor']
+      const prog = researchProgress(snap)
+      const lines = [
+        '## Module: Research Monitor',
+        `Progress: ${formatResearchProgress(prog)}`
+      ]
       if (latestStats) {
         lines.push(
           `Latest Stats (Cycle ${latestStats.cycle}): designs=${latestStats.designsTotal}, reviews=${latestStats.reviewsTotal}, matches=${latestStats.matchesTotal}, topEloAvg10=${latestStats.topEloAvg10.toFixed(1)}, bestElo=${latestStats.bestElo.toFixed(1)}, queueDepth=${latestStats.queueDepth}`
@@ -464,6 +483,15 @@ async function buildModuleSection(
       }
       if (snap.usage) {
         lines.push(`Campaign Token Usage: in=${snap.usage.inputTokens}, out=${snap.usage.outputTokens}, calls=${snap.usage.calls}`)
+      }
+      if (snap.events.length) {
+        lines.push(
+          `Recent Monitor Activity: ${snap.events
+            .slice(-5)
+            .reverse()
+            .map((e) => `[${e.severity}/${e.agent}] ${clip(e.message, 120)}`)
+            .join(' | ')}`
+        )
       }
       return lines.join('\n')
     }

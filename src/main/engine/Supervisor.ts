@@ -25,6 +25,7 @@ import { parseJsonLoose } from '../llm'
 import { uniqueTargets } from './agents/util'
 import { computeCoverageGrid, underexploredPromptHint } from './CoverageGrid'
 import { selectInformationGainPairs } from './tournament/Rating'
+import { activeResearchRound } from '@shared/researchRounds'
 
 const GEN_STRATEGIES: GenerationStrategy[] = ['literature', 'debate', 'assumptions', 'expansion']
 const DEEP_REVIEW_TYPES: ReviewType[] = ['deep-verification', 'simulation', 'observation', 'tournament']
@@ -339,6 +340,50 @@ export class Supervisor {
       })
     }
 
+    // 6b) Continuation round: the scientist explicitly asked to push the study
+    //     further, so new designs must be explored even when the design budget
+    //     is already met, and the top designs keep evolving every cycle.
+    const round = activeResearchRound(campaign)
+    const roundCycle = round ? scopeCycle - round.fromScopeCycle : 0
+    if (round && roundCycle >= 1 && roundCycle <= round.requestedCycles) {
+      const hasGeneration = tasks.some((t) => t.agent === 'generation')
+      if (!hasGeneration && roundCycle % 2 === 1) {
+        const strat = GEN_STRATEGIES[(scopeCycle + 1) % GEN_STRATEGIES.length]
+        tasks.push({
+          agent: 'generation',
+          label: `Round-directed generation (${strat})`,
+          cycle,
+          run: async () => {
+            const created = await this.generation.generate(
+              campaign,
+              strat,
+              3,
+              cycle,
+              feedback?.generation,
+              priors,
+              underexploredHint
+            )
+            return created.map((d) => d.id)
+          }
+        })
+      }
+      const hasEvolution = tasks.some((t) => t.agent === 'evolution')
+      if (!hasEvolution && active.length >= 1) {
+        const top = [...active].sort(compareDesigns)
+        const strat = EVO_STRATEGIES[(scopeCycle + 3) % EVO_STRATEGIES.length]
+        const parents = strat === 'combination' && top.length >= 2 ? [top[0], top[1]] : [top[0]]
+        tasks.push({
+          agent: 'evolution',
+          label: `Round-directed evolution (${strat})`,
+          cycle,
+          run: async () => {
+            const child = await this.evolution.evolve(campaign, parents, strat, cycle, feedback?.evolution, priors)
+            return child ? [child.id] : []
+          }
+        })
+      }
+    }
+
     // 7) Construct augmentation for top designs lacking suggestions (only when CodeXomics is connected).
     if (this.ctx.codexomics.available) {
       const needConstructs = active
@@ -559,7 +604,12 @@ export class Supervisor {
       this.ctx.log(campaign.id, 'supervisor', 'info', 'Token budget reached; finalising campaign')
       return true
     }
-    if (cycle + this.scopeCycleOffset >= campaign.computeBudget.maxCycles) return true
+    const scopeCycle = cycle + this.scopeCycleOffset
+    if (scopeCycle >= campaign.computeBudget.maxCycles) return true
+    // An explicitly requested continuation round runs all of its cycles; the
+    // scientist asked for them, so Elo plateau must not end it early.
+    const round = activeResearchRound(campaign)
+    if (round) return scopeCycle >= round.fromScopeCycle + round.requestedCycles
     // Never terminate while there is wet-lab data the agents haven't learned from
     // yet — a result that just arrived must drive at least one calibration cycle.
     if (this.designsNeedingCalibration(campaign).length > 0) return false
@@ -615,6 +665,20 @@ export class Supervisor {
       if (lastErr !== undefined) {
         this.ctx.log(campaign.id, 'meta-review', 'warning', `Final meta-review failed: ${String(lastErr)}`)
       }
+    }
+    const round = activeResearchRound(campaign)
+    if (round) {
+      round.completedAt = Date.now()
+      campaign.updatedAt = Date.now()
+      this.ctx.store.upsertCampaign(campaign)
+      this.ctx.emit({ kind: 'campaign-upsert', campaignId: campaign.id, campaign })
+      const done = Math.max(0, cycle + this.scopeCycleOffset - round.fromScopeCycle)
+      this.ctx.log(
+        campaign.id,
+        'supervisor',
+        'success',
+        `Continuation round finished: ${done}/${round.requestedCycles} cycle(s)${round.focus ? ` — focus: ${truncate(round.focus, 120)}` : ''}`
+      )
     }
     this.ctx.log(campaign.id, 'supervisor', 'success', `Campaign reached terminal state after ${cycle} cycles`)
   }

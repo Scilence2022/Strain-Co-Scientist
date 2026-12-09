@@ -1,5 +1,6 @@
 import { useI18n } from '../i18n'
 import { engineeringScopeId } from '@shared/engineering'
+import { researchProgress } from '@shared/researchRounds'
 import { useStore } from '../store/useStore'
 import { EloChart, ChartLegend, StackBar, BiasTrend } from '../components/Charts'
 import { Empty } from '../components/ui'
@@ -48,7 +49,13 @@ export function Dashboard(): JSX.Element {
   const top10avg = top10.length ? Math.round(top10.reduce((s, d) => s + d.elo, 0) / top10.length) : 1200
   const scopeHistory = statistics.filter((stats) => stats.engineeringScopeId === engineeringScopeId(snapshot.campaign))
   const latest: SystemStatistics | undefined = scopeHistory.at(-1)
-  const progress = latest?.terminalProgress ?? 0
+  const rProgress = researchProgress(snapshot)
+  const cycleRatio = rProgress.maxCycles > 0 ? Math.min(1, rProgress.completedCycles / rProgress.maxCycles) : 0
+  const progress = rProgress.activeRound
+    ? cycleRatio
+    : latest && rProgress.completedCycles >= rProgress.maxCycles
+      ? latest.terminalProgress
+      : Math.min(1, Math.max(cycleRatio, latest ? Math.min(latest.terminalProgress, cycleRatio) : 0))
 
   const statusSegments = [
     { label: t('monitor.inTournament'), value: designs.filter((d) => d.status === 'active').length, color: 'var(--accent)' },
@@ -93,10 +100,22 @@ export function Dashboard(): JSX.Element {
               <span style={{ width: `${Math.round(progress * 100)}%` }} />
             </div>
             <div className="row">
-              <span className="faint" style={{ fontSize: 'var(--fs-sm)' }}>{t('monitor.cycle', { cycle: latest?.cycle ?? 0, maxCycles: snapshot.campaign.computeBudget.maxCycles })}</span>
+              <span className="faint" style={{ fontSize: 'var(--fs-sm)' }}>{t('monitor.cycle', { cycle: rProgress.completedCycles, maxCycles: rProgress.maxCycles })}</span>
               <span className="spacer" />
               <span className="mono">{Math.round(progress * 100)}%</span>
             </div>
+            {rProgress.activeRound && (
+              <div className="col" style={{ gap: 2, marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+                <div className="row gap-xs" style={{ fontSize: 'var(--fs-xs)' }}>
+                  <span className="badge">{t('monitor.continuationRound', { done: rProgress.activeRound.cyclesDone, total: rProgress.activeRound.requestedCycles })}</span>
+                </div>
+                {rProgress.activeRound.focus && (
+                  <span className="faint" style={{ fontSize: 'var(--fs-xs)' }} title={rProgress.activeRound.focus}>
+                    {rProgress.activeRound.focus.length > 110 ? `${rProgress.activeRound.focus.slice(0, 109)}…` : rProgress.activeRound.focus}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="card">
