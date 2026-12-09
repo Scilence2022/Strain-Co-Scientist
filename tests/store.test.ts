@@ -26,7 +26,7 @@ const stores: Store[] = []
 async function create() {
   const root = await mkdtemp(join(tmpdir(), 'strain-store-'))
   roots.push(root)
-  const store = new Store(root)
+  const store = new Store(root, testCipher)
   stores.push(store)
   return { store, root }
 }
@@ -174,7 +174,7 @@ describe('persistent memory', () => {
     expect(settingsSchema.safeParse(settings).success).toBe(true)
     await store.saveSettings(settings)
 
-    const reopened = new Store(root)
+    const reopened = new Store(root, testCipher)
     stores.push(reopened)
     expect(reopened.getSettings()).toEqual(settings)
   })
@@ -260,11 +260,47 @@ describe('persistent memory', () => {
     expect(reopened.getSettings().mcp.deepResearch.accessToken).toBe('mcp-secret-token')
     expect(reopened.getSettings().mcpServer).toEqual(settings.mcpServer)
 
-    // Gracefully drops undecryptable credentials when keychain encryption is unavailable.
+    // Do not expose or erase locked credentials when saving an unrelated setting.
     const unavailableCipher: SecretCipher = { available: false, encrypt: () => '', decrypt: () => '' }
     const locked = new Store(root, unavailableCipher)
     stores.push(locked)
     expect(locked.getSettings().llm.providers.anthropic?.apiKey).toBe('')
+    const lockedSettings = locked.getSettings()
+    lockedSettings.ui.locale = 'zh-CN'
+    await locked.saveSettings(lockedSettings)
+    const unlocked = new Store(root, testCipher)
+    stores.push(unlocked)
+    expect(unlocked.getSettings().llm.providers.anthropic).toEqual(settings.llm.providers.anthropic)
+    expect(unlocked.getSettings().mcpServer).toEqual(settings.mcpServer)
+    expect(unlocked.getSettings().ui.locale).toBe('zh-CN')
+  })
+
+  it('keeps new credentials session-only when secure storage is unavailable', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'strain-store-'))
+    roots.push(root)
+    const unavailableCipher: SecretCipher = { available: false, encrypt: vi.fn(), decrypt: vi.fn() }
+    const store = new Store(root, unavailableCipher)
+    stores.push(store)
+    const settings = store.getSettings()
+    settings.llm.providers.anthropic = { enabled: true, apiKey: 'session-only-key' }
+    settings.mcp.deepResearch.accessToken = 'session-only-token'
+    expect((await store.saveSettings(settings)).llm.providers.anthropic?.apiKey).toBe('session-only-key')
+    expect(await readFile(join(root, 'settings.json'), 'utf8')).not.toContain('session-only-')
+    expect(unavailableCipher.encrypt).not.toHaveBeenCalled()
+  })
+
+  it('does not downgrade to plaintext or replace settings when encryption throws', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'strain-store-'))
+    roots.push(root)
+    const store = new Store(root, { ...testCipher, encrypt: () => { throw new Error('locked') } })
+    stores.push(store)
+    const settings = store.getSettings()
+    await store.saveSettings(settings)
+    const before = await readFile(join(root, 'settings.json'), 'utf8')
+    settings.llm.providers.anthropic = { enabled: true, apiKey: 'not-persisted' }
+    await expect(store.saveSettings(settings)).rejects.toThrow('Could not save credentials securely')
+    expect(store.getSettings().llm.providers.anthropic?.apiKey).toBe('')
+    expect(await readFile(join(root, 'settings.json'), 'utf8')).toBe(before)
   })
 
   it('migrates legacy plaintext settings on reload and encrypts them on the next save', async () => {
@@ -274,7 +310,7 @@ describe('persistent memory', () => {
     stores.push(plainStore)
     const settings = plainStore.getSettings()
     settings.llm.providers.anthropic = { enabled: true, apiKey: 'legacy-plain-key' }
-    await plainStore.saveSettings(settings)
+    await writeFile(join(root, 'settings.json'), JSON.stringify(settings))
 
     const encryptedStore = new Store(root, testCipher)
     stores.push(encryptedStore)

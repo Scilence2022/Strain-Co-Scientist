@@ -125,18 +125,18 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
       })
     },
     importProjectArchive: async (rawJson?: string) => {
-      let contents = rawJson
-      if (!contents) {
-        const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? undefined
-        const opts = {
-          properties: ['openFile'] as Array<'openFile'>,
-          filters: [{ name: 'Strain Co-Scientist Archive (.scs / .json)', extensions: ['scs', 'json'] }]
-        }
-        const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
-        if (picked.canceled || !picked.filePaths[0]) return { ok: false, cancelled: true }
-        contents = await readFile(picked.filePaths[0], 'utf8')
-      }
       try {
+        let contents = rawJson
+        if (!contents) {
+          const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? undefined
+          const opts = {
+            properties: ['openFile'] as Array<'openFile'>,
+            filters: [{ name: 'Strain Co-Scientist Archive (.scs / .json)', extensions: ['scs', 'json'] }]
+          }
+          const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+          if (picked.canceled || !picked.filePaths[0]) return { ok: false, cancelled: true }
+          contents = await readFile(picked.filePaths[0], 'utf8')
+        }
         const imported = await engine.importProjectArchive(contents)
         return { ok: true, ...imported }
       } catch (err) {
@@ -258,6 +258,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
       if (!parsed.success) {
         throw new Error(`Invalid ${channel} request: ${parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`)
       }
+      if (!Array.isArray(parsed.data)) throw new Error(`Invalid ${channel} request arguments`)
       return handler(...parsed.data)
     })
   }

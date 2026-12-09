@@ -33,10 +33,10 @@ const profileId = z.string().uuid()
 const model = z.object({ provider, profileId: profileId.optional(), model: required })
 const agentRole = z.enum(Object.keys(AGENT_LABELS) as [string, ...string[]])
 const researchStep = z.enum(RESEARCH_STEPS)
-export const stepConcurrencySchema = z.record(researchStep, integer(1, MAX_WORKER_CONCURRENCY))
+export const stepConcurrencySchema = z.partialRecord(researchStep, integer(1, MAX_WORKER_CONCURRENCY))
 const stepWorkerSchema = z.object({ id: z.string().uuid(), model, weight: finite.positive().max(1000).optional() })
-export const stepWorkersSchema = z.record(researchStep, z.array(stepWorkerSchema).max(64))
-export const modelPresetsSchema = z.record(agentRole, z.array(model).max(10_000))
+export const stepWorkersSchema = z.partialRecord(researchStep, z.array(stepWorkerSchema).max(64))
+export const modelPresetsSchema = z.partialRecord(agentRole, z.array(model).max(10_000))
 const scores = z.object(Object.fromEntries(CRITERIA_KEYS.map((key) => [key, finite.min(0).max(10).optional()])))
 const weights = z.object(Object.fromEntries(CRITERIA_KEYS.map((key) => [key, finite.min(0).max(10)])))
   .refine((value) => Object.values(value).some((weight) => weight > 0), 'At least one criterion weight must be positive')
@@ -123,9 +123,9 @@ export const mcpExposureSettingsSchema = z.object({
 export const settingsSchema = z.object({
   llm: z.object({
     provider,
-    providers: z.record(provider, providerProfile.extend({ enabled: z.boolean(), profiles: providerProfilesSchema.optional() })),
+    providers: z.partialRecord(provider, providerProfile.extend({ enabled: z.boolean(), profiles: providerProfilesSchema.optional() })),
     tiers: z.object({ highTier: model, fastTier: model }),
-    overrides: z.record(agentRole, model),
+    overrides: z.partialRecord(agentRole, model),
     chatModel: model.optional(),
     modelPresets: modelPresetsSchema.optional(),
     temperature: finite.min(0).max(2),
@@ -304,7 +304,7 @@ const result = z.object({
 })
 
 /** Validate every renderer request at the privileged-process boundary. */
-export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
+export const ipcArguments = {
   getSettings: z.tuple([]), saveSettings: z.tuple([settingsSchema]),
   getSystemStatus: z.tuple([]),
   getMcpServerStatus: z.tuple([]),
@@ -418,4 +418,4 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
     z.tuple([chatScopeIdSchema, id, id]),
     z.tuple([chatScopeIdSchema, id, id, chatConversationIdSchema.optional()])
   ])
-}
+} satisfies Record<IpcApiChannel, z.ZodType<unknown[]>>

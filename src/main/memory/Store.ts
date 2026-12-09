@@ -12,8 +12,8 @@
  */
 import { app } from 'electron'
 import { promises as fs } from 'node:fs'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type {
   ActivityEvent,
@@ -61,6 +61,7 @@ import {
   decryptSettingsSecrets,
   electronSecretCipher,
   encryptSettingsSecrets,
+  type SavedSecrets,
   type SecretCipher
 } from './SecretStore'
 import { SqliteStorage, legacyConversationId } from './SqliteStorage'
@@ -160,6 +161,7 @@ export class Store {
   private settings: AppSettings = structuredClone(DEFAULT_SETTINGS)
   private writes: Promise<unknown> = Promise.resolve()
   private cipher: SecretCipher
+  private savedSecrets: SavedSecrets = new Map()
   private sqlite: SqliteStorage | null
 
   constructor(rootOverride?: string, cipher: SecretCipher = electronSecretCipher()) {
@@ -314,11 +316,17 @@ export class Store {
     return structuredClone(this.settings)
   }
 
+  get hasLockedMcpExposureToken(): boolean {
+    return this.savedSecrets.get('mcp:exposure')?.readable === false
+  }
+
   async saveSettings(settings: AppSettings): Promise<AppSettings> {
     const copy = structuredClone(settings)
-    const onDisk = encryptSettingsSecrets(copy, this.cipher)
     return this.enqueue(async () => {
+      const saved: SavedSecrets = new Map()
+      const onDisk = encryptSettingsSecrets(copy, this.cipher, this.savedSecrets, saved)
       await this.atomicWrite(this.settingsPath, onDisk)
+      this.savedSecrets = saved
       this.settings = copy
       return this.getSettings()
     })
@@ -333,8 +341,10 @@ export class Store {
         // Merge to tolerate older settings files missing new keys, then decrypt
         // any OS-keychain-encrypted credentials (passing legacy plaintext through).
         const merged = mergeSettings(DEFAULT_SETTINGS, raw)
-        const decrypted = decryptSettingsSecrets(merged, this.cipher)
+        const saved: SavedSecrets = new Map()
+        const decrypted = decryptSettingsSecrets(merged, this.cipher, saved)
         this.settings = settingsSchema.parse(decrypted) as AppSettings
+        this.savedSecrets = saved
       } catch {
         this.settings = structuredClone(DEFAULT_SETTINGS)
       }
@@ -628,6 +638,24 @@ export class Store {
     return this.enqueue(async () => {
       const project = this.projects.get(projectId)
       if (!project) return []
+      const isExplicit = this.explicitProjectIds.has(projectId)
+      if (isExplicit && deleteFiles && existsSync(project.folderPath)) {
+        const actual = realpathSync(project.folderPath)
+        const metaPath = join(actual, 'project.json')
+        const marker = lstatSync(metaPath, { throwIfNoEntry: false })
+        const nestedPath = (target: string) => {
+          const rel = relative(actual, realpathSync(target))
+          return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`)
+        }
+        if (lstatSync(project.folderPath).isSymbolicLink() || !marker?.isFile() ||
+            JSON.parse(readFileSync(metaPath, 'utf8'))?.id !== projectId ||
+            nestedPath(this.root) ||
+            this.listProjects().some((other) => other.id !== projectId && existsSync(other.folderPath) && nestedPath(other.folderPath))) {
+          throw new Error('Cannot safely delete this project folder. Unlink it without deleting files instead.')
+        }
+        // Do not unlink the project in the app if deleting the folder fails.
+        await fs.rm(actual, { recursive: true, force: true })
+      }
       const studyIds = Array.from(this.cache.values())
         .filter((snap) => snap.campaign.projectId === projectId || snap.campaign.id === projectId)
         .map((snap) => snap.campaign.id)
@@ -638,16 +666,12 @@ export class Store {
         this.sqlite?.deleteCampaign(sid, false)
         await fs.rm(join(this.chatDir, `${sid}.json`), { force: true }).catch(() => {})
       }
-      const isExplicit = this.explicitProjectIds.has(projectId)
       this.projects.delete(projectId)
       this.explicitProjectIds.delete(projectId)
       this.sqlite?.deleteProject(projectId)
       await fs.rm(join(this.chatDir, `${projectId}.json`), { force: true }).catch(() => {})
       if (isExplicit) {
         await this.persistProjectsRegistry()
-        if (deleteFiles) {
-          await fs.rm(project.folderPath, { recursive: true, force: true })
-        }
       } else {
         await fs.rm(join(this.campaignsDir, projectId), { recursive: true, force: true })
       }
@@ -656,39 +680,70 @@ export class Store {
   }
 
   async attachProjectFolder(folderPath: string): Promise<{ project: Project; studiesLoaded: number }> {
-    const resolved = resolve(folderPath.trim())
-    if (!existsSync(resolved) || !statSync(resolved).isDirectory()) {
-      throw new Error('Selected path is not a readable folder')
-    }
+    if (!folderPath.trim()) throw new Error('Select an existing Strain Co-Scientist project folder')
     return this.enqueue(async () => {
-      await this.scaffoldProjectFolder(resolved)
+      const resolved = realpathSync(resolve(folderPath.trim()))
+      if (!statSync(resolved).isDirectory()) throw new Error('Selected path is not a readable folder')
+
       const metaPath = join(resolved, 'project.json')
+      if (!lstatSync(metaPath, { throwIfNoEntry: false })?.isFile()) {
+        throw new Error('Selected folder does not contain a Strain Co-Scientist project')
+      }
+      const raw = JSON.parse(readFileSync(metaPath, 'utf8')) as Partial<Project> | null
+      if (!raw || typeof raw.id !== 'string') throw new Error('Invalid project metadata')
+      this.assertId(raw.id)
+      const studyUsingProjectId = this.cache.get(raw.id)?.campaign
+      if (studyUsingProjectId && studyUsingProjectId.projectId !== raw.id) {
+        throw new Error('The project ID is already used by a study')
+      }
+      const existingProject = this.projects.get(raw.id)
+      if (existingProject && (!existsSync(existingProject.folderPath) ||
+          realpathSync(existingProject.folderPath) !== resolved)) {
+        throw new Error('A project with this ID is already open from a different folder. Unlink it before opening this copy.')
+      }
       const now = Date.now()
-      let project: Project
-      if (existsSync(metaPath)) {
-        const raw = JSON.parse(readFileSync(metaPath, 'utf8')) as Partial<Project>
-        const id = typeof raw.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(raw.id) ? raw.id : genId(12)
-        project = {
-          id,
-          createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : now,
-          updatedAt: now,
-          title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : basename(resolved),
-          productTarget: typeof raw.productTarget === 'string' && raw.productTarget.trim() ? raw.productTarget.trim() : basename(resolved),
-          ...(typeof raw.description === 'string' && raw.description.trim() ? { description: raw.description.trim() } : {}),
-          folderPath: resolved
-        }
-      } else {
-        const folderName = basename(resolved)
-        project = {
-          id: genId(12),
-          createdAt: now,
-          updatedAt: now,
-          title: folderName,
-          productTarget: folderName,
-          folderPath: resolved
+      const project: Project = {
+        id: raw.id,
+        createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : now,
+        updatedAt: now,
+        title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : basename(resolved),
+        productTarget: typeof raw.productTarget === 'string' && raw.productTarget.trim() ? raw.productTarget.trim() : basename(resolved),
+        ...(typeof raw.description === 'string' && raw.description.trim() ? { description: raw.description.trim() } : {}),
+        folderPath: resolved
+      }
+
+      // Preflight every managed path and study before updating any project metadata.
+      for (const sub of PROJECT_SUBDIRS) {
+        const info = lstatSync(join(resolved, sub), { throwIfNoEntry: false })
+        if (info && !info.isDirectory()) throw new Error(`Invalid project subfolder: ${sub}`)
+      }
+      const studies = new Map<string, CampaignSnapshot>()
+      const studiesDir = join(resolved, 'studies')
+      if (existsSync(studiesDir)) {
+        for (const entry of readdirSync(studiesDir, { withFileTypes: true })) {
+          if (entry.isSymbolicLink()) throw new Error('Study folders cannot be symbolic links')
+          if (!entry.isDirectory()) continue
+          const studyFile = join(studiesDir, entry.name, 'study.json')
+          const info = lstatSync(studyFile, { throwIfNoEntry: false })
+          if (!info) continue
+          if (!info.isFile()) throw new Error(`Invalid study metadata: ${entry.name}`)
+          const snap = normalizeSnapshot(JSON.parse(readFileSync(studyFile, 'utf8')) as CampaignSnapshot)
+          this.assertId(snap.campaign.id)
+          const id = snap.campaign.id
+          const existing = this.cache.get(id)?.campaign
+          if (studies.has(id) || (existing && (
+            existing.projectId !== project.id || existing.studyFolderName !== entry.name
+          )) || (id !== project.id && this.projects.has(id))) {
+            throw new Error(`Study ID is already registered: ${id}`)
+          }
+          snap.campaign.projectId = project.id
+          snap.campaign.studyFolderName = entry.name
+          if (snap.campaign.status === 'running') snap.campaign.status = 'paused'
+          studies.set(id, snap)
         }
       }
 
+      await this.scaffoldProjectFolder(resolved)
       await this.atomicWrite(metaPath, project)
       this.projects.set(project.id, project)
       this.explicitProjectIds.add(project.id)
@@ -696,24 +751,12 @@ export class Store {
       await this.persistProjectsRegistry()
 
       let studiesLoaded = 0
-      const studiesDir = join(resolved, 'studies')
-      if (existsSync(studiesDir)) {
-        for (const entry of readdirSync(studiesDir)) {
-          const studyFile = join(studiesDir, entry, 'study.json')
-          if (!existsSync(studyFile)) continue
-          try {
-            const snap = normalizeSnapshot(JSON.parse(readFileSync(studyFile, 'utf8')) as CampaignSnapshot)
-            this.assertId(snap.campaign.id)
-            snap.campaign.projectId = project.id
-            snap.campaign.studyFolderName = entry
-            if (snap.campaign.status === 'running') snap.campaign.status = 'paused'
-            this.cache.set(snap.campaign.id, snap)
-            this.sqlite?.upsertCampaignSnapshot(snap)
-            studiesLoaded++
-          } catch (err) {
-            console.error(`Could not load study from ${studyFile}`, err)
-          }
-        }
+      for (const [id, snap] of studies) {
+        const existing = this.cache.get(id)?.campaign
+        if (existing && (this.dirty.has(id) || existing.updatedAt >= snap.campaign.updatedAt)) continue
+        this.sqlite?.upsertCampaignSnapshot(snap)
+        this.cache.set(id, snap)
+        studiesLoaded++
       }
 
       // Sync project knowledge into SQLite FTS5 if present.

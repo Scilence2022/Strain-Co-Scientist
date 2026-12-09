@@ -135,8 +135,11 @@ Enabling **Allow research mutations and model-backed work** additionally exposes
 `strain_create_study`, `strain_control_study`, `strain_continue_study`,
 `strain_record_experiment_result`, and `strain_run_design_simulation`. Starting
 or continuing research uses the configured model providers and may incur API
-costs. Regenerating the token and saving revokes existing sessions. The token is
-encrypted with the OS credential store when available.
+costs. Regenerating the token and saving revokes existing sessions. API keys and tokens are saved only with a secure OS credential store. Without
+one, new credentials are available for the current session only. Existing encrypted
+credentials are kept if the credential store is locked. If an older release stored
+credentials without secure encryption, rotate them and save the new values with
+a secure credential store enabled.
 
 ### Metabolic database lookup
 
@@ -152,6 +155,8 @@ It requires an internet connection. KEGG's REST API is available for academic
 use by academic users under its [API terms](https://www.kegg.jp/kegg/rest/).
 
 ## Running
+
+On Macs, the Electron 45 desktop runtime requires macOS 13 (Ventura) or later.
 
 ```bash
 npm install
@@ -177,6 +182,12 @@ Writes are serialized and use private temporary files plus atomic rename.
 Failed snapshot writes remain pending for a later retry; settings take effect
 only after they are saved successfully. Input validation and trusted-frame
 checks protect the IPC boundary, and the renderer runs in Electron's sandbox.
+
+**Open existing folder** requires a Strain Co-Scientist project (`project.json`).
+A folder copy with the same project or study ID cannot replace an open project.
+To copy a study into this workspace, export and import its `.scs` archive:
+import creates an independent project and does not overwrite the source study.
+A study archive does not contain sibling studies or local attachments.
 
 The regression suite covers persistence failures, lifecycle races, renderer
 snapshot/event synchronization, invalid model output, tournament draws and

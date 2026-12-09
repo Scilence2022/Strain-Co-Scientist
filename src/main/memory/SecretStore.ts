@@ -17,7 +17,10 @@ export interface SecretCipher {
 export function electronSecretCipher(): SecretCipher {
   const available = (): boolean => {
     try {
-      return typeof safeStorage?.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable()
+      if (!safeStorage?.isEncryptionAvailable()) return false
+      if (process.platform !== 'linux') return true
+      const backend = safeStorage.getSelectedStorageBackend?.()
+      return Boolean(backend && backend !== 'basic_text' && backend !== 'unknown')
     } catch {
       return false
     }
@@ -39,64 +42,76 @@ export function isEncryptedSecret(value: string | undefined): boolean {
   return typeof value === 'string' && value.startsWith(ENCRYPTED_PREFIX)
 }
 
-export function encryptSecret(value: string, cipher: SecretCipher): string {
-  if (!value || isEncryptedSecret(value) || !cipher.available) return value
-  try {
-    return `${ENCRYPTED_PREFIX}${cipher.encrypt(value)}`
-  } catch (err) {
-    console.error('Could not encrypt credential with OS keychain; storing unencrypted fallback', err)
-    return value
-  }
-}
-
-export function decryptSecret(value: string, cipher: SecretCipher): string {
-  if (!isEncryptedSecret(value)) return value
-  if (!cipher.available) {
-    console.warn('Encrypted credential found in settings, but OS keychain encryption is unavailable')
-    return ''
-  }
-  try {
-    return cipher.decrypt(value.slice(ENCRYPTED_PREFIX.length))
-  } catch (err) {
-    console.error('Could not decrypt stored credential; re-enter it in Settings', err)
-    return ''
-  }
-}
-
-function mapSecrets(settings: AppSettings, transform: (value: string) => string): AppSettings {
+function mapSecrets(settings: AppSettings, transform: (value: string, slot: string) => string): AppSettings {
+  const optional = (value: string | undefined, slot: string) =>
+    transform(value ?? '', slot) || (value === undefined ? undefined : '')
   const copy = structuredClone(settings)
-  for (const account of Object.values(copy.llm.providers)) {
+  for (const [provider, account] of Object.entries(copy.llm.providers)) {
     if (!account) continue
-    if (account.apiKey) account.apiKey = transform(account.apiKey)
-    if (account.profiles) {
-      for (const profile of Object.values(account.profiles)) {
-        if (profile?.apiKey) profile.apiKey = transform(profile.apiKey)
-      }
+    account.apiKey = transform(account.apiKey, `provider:${provider}`)
+    for (const [id, profile] of Object.entries(account.profiles ?? {})) {
+      if (profile) profile.apiKey = transform(profile.apiKey ?? '', `profile:${provider}:${id}`)
     }
   }
-  if (copy.mcp.deepResearch.accessToken) {
-    copy.mcp.deepResearch.accessToken = transform(copy.mcp.deepResearch.accessToken)
+  copy.mcp.deepResearch.accessToken = optional(copy.mcp.deepResearch.accessToken, 'mcp:deepResearch')
+  copy.mcp.codexomics.accessToken = optional(copy.mcp.codexomics.accessToken, 'mcp:codexomics')
+  for (const srv of copy.mcp.servers ?? []) {
+    if (srv) srv.accessToken = optional(srv.accessToken, `registry:${srv.id}`)
   }
-  if (copy.mcp.codexomics.accessToken) {
-    copy.mcp.codexomics.accessToken = transform(copy.mcp.codexomics.accessToken)
-  }
-  if (copy.mcp.servers) {
-    for (const srv of copy.mcp.servers) {
-      if (srv?.accessToken) srv.accessToken = transform(srv.accessToken)
-    }
-  }
-  if (copy.mcpServer?.accessToken) {
-    copy.mcpServer.accessToken = transform(copy.mcpServer.accessToken)
+  if (copy.mcpServer) {
+    copy.mcpServer.accessToken = transform(copy.mcpServer.accessToken ?? '', 'mcp:exposure') || undefined
   }
   return copy
 }
 
-/** Return a copy of `settings` with API keys and MCP tokens encrypted for disk storage. */
-export function encryptSettingsSecrets(settings: AppSettings, cipher: SecretCipher): AppSettings {
-  return mapSecrets(settings, (value) => encryptSecret(value, cipher))
+export type SavedSecrets = Map<string, { encrypted: string; readable: boolean }>
+
+/** Persist only secure ciphertext. Degraded environments can still use session-only credentials. */
+export function encryptSettingsSecrets(
+  settings: AppSettings,
+  cipher: SecretCipher,
+  previous: Readonly<SavedSecrets> = new Map(),
+  saved: SavedSecrets = new Map()
+): AppSettings {
+  const available = cipher.available
+  return mapSecrets(settings, (value, slot) => {
+    const existing = previous.get(slot)
+    if (!value || !available) {
+      if (existing && (value || !existing.readable)) {
+        saved.set(slot, existing)
+        return existing.encrypted
+      }
+      return ''
+    }
+    try {
+      const encrypted = `${ENCRYPTED_PREFIX}${cipher.encrypt(value)}`
+      saved.set(slot, { encrypted, readable: true })
+      return encrypted
+    } catch {
+      throw new Error('Could not save credentials securely. Unlock the OS credential store and try again.')
+    }
+  })
 }
 
-/** Return a copy of `settings` with encrypted API keys and MCP tokens restored to plaintext. */
-export function decryptSettingsSecrets(settings: AppSettings, cipher: SecretCipher): AppSettings {
-  return mapSecrets(settings, (value) => decryptSecret(value, cipher))
+/** Read legacy plaintext for migration and track ciphertext that could not be unlocked. */
+export function decryptSettingsSecrets(
+  settings: AppSettings,
+  cipher: SecretCipher,
+  saved: SavedSecrets = new Map()
+): AppSettings {
+  const available = cipher.available
+  return mapSecrets(settings, (value, slot) => {
+    if (!isEncryptedSecret(value)) return value
+    if (available) {
+      try {
+        const plain = cipher.decrypt(value.slice(ENCRYPTED_PREFIX.length))
+        saved.set(slot, { encrypted: value, readable: true })
+        return plain
+      } catch {
+        // Leave this ciphertext on disk until the credential is replaced.
+      }
+    }
+    saved.set(slot, { encrypted: value, readable: false })
+    return ''
+  })
 }

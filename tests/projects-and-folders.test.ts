@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -171,6 +171,46 @@ describe('independent project folders and multi-study architecture', () => {
     // Now permanently delete with deleteFiles = true.
     await storeB.deleteProject(project.id, true)
     expect(existsSync(project.folderPath)).toBe(false)
+  })
+
+  it('rejects plain folders and duplicate project or study IDs before changing files or in-memory ownership', async () => {
+    const root = await makeTempDir()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const plain = join(root, 'plain')
+    await mkdir(plain)
+    await writeFile(join(plain, 'keep.txt'), 'original')
+    await expect(store.attachProjectFolder(plain)).rejects.toThrow('does not contain')
+    expect(await readdir(plain)).toEqual(['keep.txt'])
+
+    const original = await store.createProject({ title: 'Original', productTarget: 'Demo' })
+    store.upsertCampaign({ ...campaign('existing-study'), projectId: original.id, title: 'Original study' })
+    await store.flush()
+    const copy = join(root, 'duplicate')
+    await cp(original.folderPath, copy, { recursive: true })
+    const metaPath = join(copy, 'project.json')
+    const before = await readFile(metaPath, 'utf8')
+    await expect(store.attachProjectFolder(copy)).rejects.toThrow('already open from a different folder')
+    expect(await readFile(metaPath, 'utf8')).toBe(before)
+
+    const differentId = JSON.stringify({ ...JSON.parse(before), id: 'new-project' })
+    await writeFile(metaPath, differentId)
+    await expect(store.attachProjectFolder(copy)).rejects.toThrow('Study ID is already registered')
+    expect(await readFile(metaPath, 'utf8')).toBe(differentId)
+    expect(store.getCampaign('existing-study')?.projectId).toBe(original.id)
+    expect(store.listProjects().map((p) => p.folderPath)).toEqual([original.folderPath])
+  })
+
+  it('refuses to recursively delete a folder whose project marker changed', async () => {
+    const root = await makeTempDir()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const project = await store.createProject({ title: 'Project', productTarget: 'Demo' })
+    await writeFile(join(project.folderPath, 'data', 'keep.txt'), 'keep')
+    await writeFile(join(project.folderPath, 'project.json'), JSON.stringify({ id: 'different-project' }))
+    await expect(store.deleteProject(project.id, true)).rejects.toThrow('Cannot safely delete')
+    expect(await readFile(join(project.folderPath, 'data', 'keep.txt'), 'utf8')).toBe('keep')
+    expect(store.getProject(project.id)?.folderPath).toBe(project.folderPath)
   })
 
   it('keeps renderer store selectedProjectId and selectedId synchronized across multi-study projects', async () => {
