@@ -9,6 +9,7 @@ import type {
   McpRegistryServerConfig,
   McpServerConfig,
   LabContext,
+  Project,
   Review,
   StrainDesign,
   StrainInstance
@@ -22,12 +23,14 @@ import { latestScopeCycle } from '@shared/roadmap'
 import { decideEngineeringPlan, suggestEngineeringOptions } from './EngineeringPlanning'
 import type {
   CreateCampaignInput,
+  CreateProjectInput,
   EngineEvent,
   ExpertDesignInput,
   ExpertReviewInput,
   GlobalSearchHit,
   McpTestResult,
   LlmPingResult,
+  ProjectFolderSummary,
   ProviderCredentials,
   ProviderModelProbe,
   ModelListResult,
@@ -36,7 +39,8 @@ import type {
   RecordResultInput,
   SimulationSidecarTestResult,
   CompactStorageResult,
-  SystemStatus
+  SystemStatus,
+  UpdateProjectInput
 } from '@shared/ipc'
 import { computeCalibration } from './learn/Calibration'
 import { getProvider, getProviderProfile, resolveBaseUrl } from '@shared/providers'
@@ -172,6 +176,8 @@ export class Engine {
       ...(process.versions.electron ? { electronVersion: process.versions.electron } : {}),
       credentialEncryptionAvailable: this.store.credentialEncryptionAvailable,
       dataDirectory: this.store.dataDirectory,
+      projectsRoot: this.store.projectsRoot,
+      projectCount: stats.projectCount,
       campaignCount: stats.campaignCount,
       ftsIndexedRows: stats.ftsIndexedRows,
       diskUsage: stats.diskUsage
@@ -240,6 +246,8 @@ export class Engine {
 
   async importProjectArchive(rawJson: string): Promise<{ campaign: Campaign; knowledgeEntries: number; literatureRecords: number }> {
     const imported = await importProjectArchive(this.store, this.knowledge, this.literature, rawJson)
+    const owningProject = imported.campaign.projectId ? this.store.getProject(imported.campaign.projectId) : undefined
+    if (owningProject) this.emit({ kind: 'project-upsert', project: owningProject })
     this.emit({ kind: 'campaign-upsert', campaignId: imported.campaign.id, campaign: imported.campaign })
     this.ctx.log(imported.campaign.id, 'system', 'info', 'Project imported from archive')
     return imported
@@ -286,7 +294,60 @@ export class Engine {
     return listModels(provider, account?.apiKey.trim() ?? '', baseUrl)
   }
 
-  // -- Campaign CRUD --------------------------------------------------------
+  // -- Project CRUD & folder operations -------------------------------------
+
+  listProjects(): Project[] {
+    return this.store.listProjects()
+  }
+
+  projectDirectory(projectId: string): string {
+    return this.store.projectDirectory(projectId)
+  }
+
+  async createProject(input: CreateProjectInput): Promise<Project> {
+    const project = await this.store.createProject(input)
+    this.emit({ kind: 'project-upsert', project })
+    return project
+  }
+
+  async updateProject(projectId: string, patch: UpdateProjectInput): Promise<Project> {
+    const project = await this.store.updateProject(projectId, patch)
+    this.emit({ kind: 'project-upsert', project })
+    return project
+  }
+
+  async deleteProject(projectId: string, deleteFiles = false): Promise<void> {
+    const studies = this.store.listCampaigns().filter((c) => (c.projectId ?? c.id) === projectId)
+    for (const study of studies) {
+      this.deleting.add(study.id)
+      this.planning.get(study.id)?.abort()
+      this.chat.cancelStream(study.id)
+    }
+    this.fullText.forget(projectId)
+    try {
+      for (const study of studies) {
+        await this.stopCampaign(study.id)
+      }
+      await this.store.deleteProject(projectId, deleteFiles)
+      this.emit({ kind: 'project-deleted', projectId })
+    } finally {
+      for (const study of studies) {
+        this.deleting.delete(study.id)
+      }
+    }
+  }
+
+  async attachProjectFolder(folderPath: string): Promise<{ project: Project; studiesLoaded: number }> {
+    const attached = await this.store.attachProjectFolder(folderPath)
+    this.emit({ kind: 'project-upsert', project: attached.project })
+    return attached
+  }
+
+  getProjectFolderSummary(projectId: string): Promise<ProjectFolderSummary> {
+    return this.store.getProjectFolderSummary(projectId)
+  }
+
+  // -- Campaign (Study) CRUD ------------------------------------------------
 
   listCampaigns(): Campaign[] {
     return this.store.listCampaigns()
@@ -310,6 +371,8 @@ export class Engine {
       campaign.title = `${campaign.productTarget} — ${hostDisplayName(campaign.host.preset, campaign.host.customName)}`
     }
     this.store.upsertCampaign(campaign)
+    const owningProject = campaign.projectId ? this.store.getProject(campaign.projectId) : undefined
+    if (owningProject) this.emit({ kind: 'project-upsert', project: owningProject })
     this.emit({ kind: 'campaign-upsert', campaignId: campaign.id, campaign })
     this.ctx.log(campaign.id, 'system', 'info', 'Campaign created')
     return campaign
@@ -319,7 +382,12 @@ export class Engine {
     this.deleting.add(id)
     this.planning.get(id)?.abort()
     this.chat.cancelStream(id)
-    this.fullText.forget(id)
+    const existing = this.store.getCampaign(id)
+    const projectId = existing?.projectId ?? id
+    const siblings = this.store.listCampaigns().filter((c) => c.id !== id && (c.projectId ?? c.id) === projectId)
+    if (siblings.length === 0 && !this.store.getProject(projectId)?.folderPath.includes('studies')) {
+      this.fullText.forget(id)
+    }
     try {
       await this.stopCampaign(id)
       await this.store.deleteCampaign(id)

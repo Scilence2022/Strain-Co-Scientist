@@ -197,8 +197,34 @@ export const DEFAULT_TOURNAMENT_CONFIG: TournamentConfig = {
   debateStyle: 'single-call'
 }
 
+// ---------------------------------------------------------------------------
+// Project (top-level research container with dedicated folder & 1..N studies)
+// ---------------------------------------------------------------------------
+
+export interface Project {
+  id: string
+  createdAt: number
+  updatedAt: number
+  /** Project display title, e.g. "L-Lysine Industrial Strain Development". */
+  title: string
+  /** Core target product / phenotype shared across studies in this project. */
+  productTarget: string
+  /** High-level project background / long-term research goal. */
+  description?: string
+  /**
+   * Absolute path to this project's dedicated folder on disk.
+   * Contains `project.json`, shared `literature/`, `knowledge/`, `models/`,
+   * `data/`, `exports/`, and `studies/<study-folder>/`.
+   */
+  folderPath: string
+}
+
 export interface Campaign {
   id: string
+  /** Owning Project ID (a project contains 1..N studies/campaigns). */
+  projectId?: string
+  /** Relative folder name under `<project.folderPath>/studies/`. */
+  studyFolderName?: string
   createdAt: number
   updatedAt: number
   status: CampaignStatus
@@ -1026,6 +1052,10 @@ export interface AppSettings {
     pythonCommand?: string
     sidecarScriptPath?: string
     modelPaths?: Partial<Record<HostPresetId, string>>
+  }
+  storage?: {
+    /** Default root directory where newly created project folders are placed. */
+    workspaceRoot?: string
   }
   ui: {
     /** Colour theme for the interface. */

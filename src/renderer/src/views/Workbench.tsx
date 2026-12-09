@@ -21,23 +21,36 @@ import { useAiContext } from '../hooks/useAiContext'
 
 export function Workbench(): JSX.Element {
   const { t, locale, number } = useI18n()
-  const { snapshot, settings, setView, openDesign, openExperiments } = useStore()
+  const { snapshot, projects, selectedProjectId, settings, setView, openDesign, openExperiments, requestCreateStudy } = useStore()
+  const activeProject = projects.find((p) => p.id === selectedProjectId) ?? null
   const [editingReference, setEditingReference] = useState(false)
   useAiContext(
     snapshot
       ? {
           summary: `${snapshot.campaign.title} (${snapshot.designs.length} designs, ${snapshot.results.length} results)`
         }
-      : { summary: 'Workspace welcome' }
+      : { summary: activeProject ? `Project ${activeProject.title} (no study selected)` : 'Workspace welcome' }
   )
   if (!snapshot)
     return (
       <div className="page workbench col gap-lg">
         <div className="welcome">
-          <div className="eyebrow">{t('workbench.yourStrainEngineeringWorkspace')}</div>
-          <h1>{t('workbench.fromAProductionBottleneck')}<br />{t('workbench.toYourNextExperiment')}</h1>
-          <p>{t('workbench.chooseAHostAndPathwayIdentify')}</p>
-          <button className="btn btn-primary" onClick={() => setView('campaigns')}>{t('workbench.defineAResearchProject')}</button>
+          <div className="eyebrow">
+            {activeProject ? activeProject.title : t('workbench.yourStrainEngineeringWorkspace')}
+          </div>
+          <h1>
+            {activeProject
+              ? t('projects.noStudiesYetTitle')
+              : <>{t('workbench.fromAProductionBottleneck')}<br />{t('workbench.toYourNextExperiment')}</>}
+          </h1>
+          <p>{activeProject ? t('projects.noStudiesYetHint') : t('workbench.chooseAHostAndPathwayIdentify')}</p>
+          {activeProject ? (
+            <button className="btn btn-primary" onClick={() => requestCreateStudy(activeProject.id)}>
+              {t('projects.createFirstStudy')}
+            </button>
+          ) : (
+            <button className="btn btn-primary" onClick={() => setView('campaigns')}>{t('workbench.defineAResearchProject')}</button>
+          )}
         </div>
         <div className="workflow-grid">
           {[

@@ -12,7 +12,10 @@ import { useAiContext } from '../hooks/useAiContext'
 
 export function LiteratureWorkspace({ active }: { active: boolean }): JSX.Element {
   const { t } = useI18n()
-  const project = useStore((state) => state.campaigns.find(({ id }) => id === state.selectedId))
+  const project = useStore((state) =>
+    state.projects.find(({ id }) => id === state.selectedProjectId) ??
+    state.campaigns.find(({ id }) => id === state.selectedId)
+  )
   const setView = useStore((state) => state.setView)
   const sourceRecordId = useStore((state) => active ? state.sourceRecordId : null)
   const [checking, setChecking] = useState(false)

@@ -12,8 +12,8 @@
  */
 import { app } from 'electron'
 import { promises as fs } from 'node:fs'
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type {
   ActivityEvent,
@@ -31,6 +31,7 @@ import type {
   Match,
   MetaReview,
   ModelRef,
+  Project,
   ProviderAccountConfig,
   Review,
   StrainDesign,
@@ -40,6 +41,7 @@ import type {
   UsageCounter,
   UsageTotals
 } from '@shared/domain'
+import { genId } from '../util/id'
 import {
   DEFAULT_ASSISTANT_SETTINGS,
   DEFAULT_SETTINGS,
@@ -70,10 +72,16 @@ import {
   type ChatMessage,
   type ListChatConversationsOptions
 } from '@shared/chat'
-import type { GlobalSearchHit } from '@shared/ipc'
+import type {
+  CreateProjectInput,
+  GlobalSearchHit,
+  ProjectFolderSummary,
+  UpdateProjectInput
+} from '@shared/ipc'
 import type { KnowledgeEntry } from '@shared/knowledge'
 
 const MAX_EVENTS = 2000
+const PROJECT_SUBDIRS = ['literature', 'knowledge', 'models', 'data', 'exports', 'studies'] as const
 
 function emptySnapshot(campaign: Campaign): CampaignSnapshot {
   return {
@@ -137,9 +145,13 @@ function normalizeSnapshot(snap: CampaignSnapshot): CampaignSnapshot {
 
 export class Store {
   private root: string
+  private rootOverridden: boolean
   private campaignsDir: string
   private chatDir: string
   private settingsPath: string
+  private projectsRegistryPath: string
+  private projects = new Map<string, Project>()
+  private explicitProjectIds = new Set<string>()
   private cache = new Map<string, CampaignSnapshot>()
   private chatFallbackCache = new Map<string, ChatMessage[]>()
   private chatConvFallbackCache: Map<string, ChatConversation> | null = null
@@ -152,10 +164,12 @@ export class Store {
 
   constructor(rootOverride?: string, cipher: SecretCipher = electronSecretCipher()) {
     this.cipher = cipher
+    this.rootOverridden = Boolean(rootOverride)
     this.root = rootOverride ?? join(app.getPath('userData'), 'data')
     this.campaignsDir = join(this.root, 'campaigns')
     this.chatDir = join(this.root, 'chat')
     this.settingsPath = join(this.root, 'settings.json')
+    this.projectsRegistryPath = join(this.root, 'projects.json')
     mkdirSync(this.campaignsDir, { recursive: true })
     this.sqlite = SqliteStorage.open(this.root)
     this.loadAll()
@@ -171,27 +185,47 @@ export class Store {
     return this.root
   }
 
+  /** Default root directory where newly created independent project folders live. */
+  get projectsRoot(): string {
+    const configured = this.settings.storage?.workspaceRoot?.trim()
+    if (configured) return resolve(configured)
+    if (this.rootOverridden) return join(this.root, 'projects')
+    try {
+      return join(app.getPath('documents'), 'StrainCoScientist')
+    } catch {
+      return join(this.root, 'projects')
+    }
+  }
+
   /** Whether OS keychain credential encryption (`safeStorage`) is active. */
   get credentialEncryptionAvailable(): boolean {
     return this.cipher.available
   }
 
   async getStorageStats(): Promise<{
+    projectCount: number
     campaignCount: number
     ftsIndexedRows: number
     diskUsage: { sqliteBytes: number; campaignsBytes: number; totalBytes: number }
   }> {
     const sqliteFiles = ['strain-co-scientist.db', 'strain-co-scientist.db-wal', 'strain-co-scientist.db-shm']
-    const [sqliteSizes, campaignsBytes, totalBytes] = await Promise.all([
+    const externalProjectDirs = Array.from(this.explicitProjectIds)
+      .map((id) => this.projects.get(id)?.folderPath)
+      .filter((dir): dir is string => Boolean(dir) && !dir!.startsWith(this.root))
+    const [sqliteSizes, campaignsDirBytes, externalBytes, totalInternalBytes] = await Promise.all([
       Promise.all(sqliteFiles.map((name) => safeFileSize(join(this.root, name)))),
       dirSizeBytes(this.campaignsDir),
+      Promise.all(externalProjectDirs.map((dir) => dirSizeBytes(dir))).then((arr) => arr.reduce((a, b) => a + b, 0)),
       dirSizeBytes(this.root)
     ])
     const sqliteBytes = sqliteSizes.reduce((sum, n) => sum + n, 0)
+    const internalProjectsDirBytes = await dirSizeBytes(join(this.root, 'projects'))
+    const campaignsBytes = campaignsDirBytes + internalProjectsDirBytes + externalBytes
     return {
+      projectCount: this.projects.size,
       campaignCount: this.cache.size,
       ftsIndexedRows: this.sqlite?.ftsRowCount() ?? 0,
-      diskUsage: { sqliteBytes, campaignsBytes, totalBytes }
+      diskUsage: { sqliteBytes, campaignsBytes, totalBytes: totalInternalBytes + externalBytes }
     }
   }
 
@@ -238,10 +272,11 @@ export class Store {
     }
     await this.flush()
     const snapshots = Array.from(this.cache.values())
+    const allProjects = this.listProjects()
     const projectEntryLists = await Promise.all(
-      snapshots.map(async (snap) => ({
-        snap,
-        entries: await loadProjectEntries(snap.campaign.id).catch(() => [] as KnowledgeEntry[])
+      allProjects.map(async (project) => ({
+        project,
+        entries: await loadProjectEntries(project.id).catch(() => [] as KnowledgeEntry[])
       }))
     )
     const sharedEntries = await loadSharedEntries().catch(() => [] as KnowledgeEntry[])
@@ -249,10 +284,12 @@ export class Store {
     return this.enqueue(async () => {
       this.sqlite!.clearSearchIndex()
       let knowledgeEntriesIndexed = 0
-      for (const { snap, entries } of projectEntryLists) {
+      for (const snap of snapshots) {
         this.sqlite!.upsertCampaignSnapshot(snap)
+      }
+      for (const { project, entries } of projectEntryLists) {
         if (entries.length) {
-          this.sqlite!.syncKnowledgeEntries('project', snap.campaign.id, snap.campaign.title, entries)
+          this.sqlite!.syncKnowledgeEntries('project', project.id, project.title, entries)
           knowledgeEntriesIndexed += entries.length
         }
       }
@@ -266,7 +303,7 @@ export class Store {
         campaignsIndexed: snapshots.length,
         knowledgeEntriesIndexed,
         totalIndexedRows,
-        message: `Rebuilt FTS5 index across ${snapshots.length} project(s) and ${knowledgeEntriesIndexed} knowledge entries (${totalIndexedRows} indexed rows).`
+        message: `Rebuilt FTS5 index across ${allProjects.length} project(s), ${snapshots.length} study/studies, and ${knowledgeEntriesIndexed} knowledge entries (${totalIndexedRows} indexed rows).`
       }
     })
   }
@@ -302,6 +339,63 @@ export class Store {
         this.settings = structuredClone(DEFAULT_SETTINGS)
       }
     }
+    // 0) Load explicit Projects from SQLite + projects.json registry.
+    const registerExplicitProject = (raw: Project): void => {
+      if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || typeof raw.folderPath !== 'string') return
+      this.assertId(raw.id)
+      let project: Project = { ...raw, folderPath: resolve(raw.folderPath) }
+      // Prefer newer metadata from on-disk project.json when the folder exists.
+      const metaFile = join(project.folderPath, 'project.json')
+      if (existsSync(metaFile)) {
+        try {
+          const onDisk = JSON.parse(readFileSync(metaFile, 'utf8')) as Partial<Project>
+          if (onDisk.id === project.id && (onDisk.updatedAt ?? 0) >= project.updatedAt) {
+            project = {
+              ...project,
+              title: typeof onDisk.title === 'string' && onDisk.title.trim() ? onDisk.title : project.title,
+              productTarget: typeof onDisk.productTarget === 'string' && onDisk.productTarget.trim() ? onDisk.productTarget : project.productTarget,
+              description: typeof onDisk.description === 'string' ? onDisk.description : project.description,
+              createdAt: typeof onDisk.createdAt === 'number' ? onDisk.createdAt : project.createdAt,
+              updatedAt: typeof onDisk.updatedAt === 'number' ? onDisk.updatedAt : project.updatedAt
+            }
+          }
+        } catch {
+          // Keep registry metadata if on-disk project.json is unreadable.
+        }
+      }
+      const existing = this.projects.get(project.id)
+      if (!existing || project.updatedAt >= existing.updatedAt) {
+        this.projects.set(project.id, project)
+        this.explicitProjectIds.add(project.id)
+      }
+    }
+
+    if (this.sqlite) {
+      for (const proj of this.sqlite.listProjects()) {
+        try {
+          registerExplicitProject(proj)
+        } catch (err) {
+          console.error('Could not load project from SQLite', err)
+        }
+      }
+    }
+    if (existsSync(this.projectsRegistryPath)) {
+      try {
+        const list = JSON.parse(readFileSync(this.projectsRegistryPath, 'utf8'))
+        if (Array.isArray(list)) {
+          for (const proj of list) {
+            try {
+              registerExplicitProject(proj as Project)
+            } catch (err) {
+              console.error('Could not load project from projects.json', err)
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Could not parse projects.json', err)
+      }
+    }
+
     // 1) Load campaigns persisted in SQLite (primary indexed store when available).
     const recoverInterrupted = (snap: CampaignSnapshot): boolean => {
       let recovered = false
@@ -334,27 +428,341 @@ export class Store {
       }
     }
 
-    // 2) Scan legacy snapshot.json directories and migrate any missing or newer snapshots into SQLite.
-    if (!existsSync(this.campaignsDir)) return
-    for (const dir of readdirSync(this.campaignsDir)) {
-      const file = join(this.campaignsDir, dir, 'snapshot.json')
-      if (!existsSync(file)) continue
-      try {
-        const snap = normalizeSnapshot(JSON.parse(readFileSync(file, 'utf8')) as CampaignSnapshot)
-        this.assertId(snap.campaign.id)
-        if (snap.campaign.id !== dir) throw new Error('Campaign directory does not match its id')
-        const existing = this.cache.get(snap.campaign.id)
-        if (existing && existing.campaign.updatedAt >= snap.campaign.updatedAt) continue
-        // Workers cannot survive a process restart. Keep their results, but
-        // expose an honest, resumable state instead of a permanent Running badge.
-        const recovered = recoverInterrupted(snap)
-        this.cache.set(snap.campaign.id, snap)
-        this.sqlite?.upsertCampaignSnapshot(snap)
-        if (recovered) this.markDirty(snap.campaign.id)
-      } catch (err) {
-        console.error(`Could not load campaign snapshot: ${file}`, err)
+    // 2) Scan studies inside registered explicit project folders (<projectFolder>/studies/*/study.json).
+    for (const project of this.projects.values()) {
+      const studiesDir = join(project.folderPath, 'studies')
+      if (!existsSync(studiesDir)) continue
+      for (const entry of readdirSync(studiesDir)) {
+        const file = join(studiesDir, entry, 'study.json')
+        if (!existsSync(file)) continue
+        try {
+          const snap = normalizeSnapshot(JSON.parse(readFileSync(file, 'utf8')) as CampaignSnapshot)
+          this.assertId(snap.campaign.id)
+          snap.campaign.projectId = project.id
+          snap.campaign.studyFolderName = entry
+          const existing = this.cache.get(snap.campaign.id)
+          if (existing && existing.campaign.updatedAt >= snap.campaign.updatedAt) continue
+          const recovered = recoverInterrupted(snap)
+          this.cache.set(snap.campaign.id, snap)
+          this.sqlite?.upsertCampaignSnapshot(snap)
+          if (recovered) this.markDirty(snap.campaign.id)
+        } catch (err) {
+          console.error(`Could not load study snapshot: ${file}`, err)
+        }
       }
     }
+
+    // 3) Scan legacy snapshot.json directories and migrate any missing or newer snapshots into SQLite.
+    if (existsSync(this.campaignsDir)) {
+      for (const dir of readdirSync(this.campaignsDir)) {
+        const file = join(this.campaignsDir, dir, 'snapshot.json')
+        if (existsSync(file)) {
+          try {
+            const snap = normalizeSnapshot(JSON.parse(readFileSync(file, 'utf8')) as CampaignSnapshot)
+            this.assertId(snap.campaign.id)
+            if (snap.campaign.id !== dir) throw new Error('Campaign directory does not match its id')
+            const existing = this.cache.get(snap.campaign.id)
+            if (!existing || existing.campaign.updatedAt < snap.campaign.updatedAt) {
+              const recovered = recoverInterrupted(snap)
+              this.cache.set(snap.campaign.id, snap)
+              this.sqlite?.upsertCampaignSnapshot(snap)
+              if (recovered) this.markDirty(snap.campaign.id)
+            }
+          } catch (err) {
+            console.error(`Could not load campaign snapshot: ${file}`, err)
+          }
+        }
+        // Also scan any secondary studies added to a legacy-wrapped project folder.
+        const legacyStudiesDir = join(this.campaignsDir, dir, 'studies')
+        if (existsSync(legacyStudiesDir)) {
+          for (const sub of readdirSync(legacyStudiesDir)) {
+            const studyFile = join(legacyStudiesDir, sub, 'study.json')
+            if (!existsSync(studyFile)) continue
+            try {
+              const snap = normalizeSnapshot(JSON.parse(readFileSync(studyFile, 'utf8')) as CampaignSnapshot)
+              this.assertId(snap.campaign.id)
+              snap.campaign.projectId = snap.campaign.projectId || dir
+              snap.campaign.studyFolderName = sub
+              const existing = this.cache.get(snap.campaign.id)
+              if (existing && existing.campaign.updatedAt >= snap.campaign.updatedAt) continue
+              const recovered = recoverInterrupted(snap)
+              this.cache.set(snap.campaign.id, snap)
+              this.sqlite?.upsertCampaignSnapshot(snap)
+              if (recovered) this.markDirty(snap.campaign.id)
+            } catch (err) {
+              console.error(`Could not load legacy study snapshot: ${studyFile}`, err)
+            }
+          }
+        }
+      }
+    }
+
+    // 4) Backfill implicit Project wrappers for legacy campaigns without an explicit Project.
+    for (const snap of this.cache.values()) {
+      this.ensureProjectForCampaign(snap.campaign)
+    }
+  }
+
+  private ensureProjectForCampaign(campaign: Campaign): Project {
+    const pid = campaign.projectId && this.projects.has(campaign.projectId)
+      ? campaign.projectId
+      : campaign.projectId && this.explicitProjectIds.has(campaign.projectId)
+        ? campaign.projectId
+        : (campaign.projectId ?? campaign.id)
+
+    const existing = this.projects.get(pid)
+    if (existing) {
+      if (campaign.projectId !== existing.id) campaign.projectId = existing.id
+      return existing
+    }
+    const implicit: Project = {
+      id: pid,
+      createdAt: campaign.createdAt,
+      updatedAt: campaign.updatedAt,
+      title: campaign.title || campaign.productTarget || pid,
+      productTarget: campaign.productTarget || campaign.title || pid,
+      folderPath: join(this.campaignsDir, pid)
+    }
+    this.projects.set(pid, implicit)
+    campaign.projectId = pid
+    return implicit
+  }
+
+  // -- Project-level access & independent project folders -------------------
+
+  listProjects(): Project[] {
+    return Array.from(this.projects.values())
+      .map((project) => structuredClone(project))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  getProject(id: string): Project | undefined {
+    const project = this.projects.get(id)
+    return project ? structuredClone(project) : undefined
+  }
+
+  /** Resolve either a Project ID or a Study/Campaign ID to its owning Project ID. */
+  resolveProjectId(idOrCampaignId: string): string {
+    this.assertId(idOrCampaignId)
+    if (this.projects.has(idOrCampaignId)) return idOrCampaignId
+    const campaign = this.cache.get(idOrCampaignId)?.campaign
+    if (campaign) return this.ensureProjectForCampaign(campaign).id
+    throw new Error('Research project not found')
+  }
+
+  /** Absolute directory path for a project (accepts Project ID or Study/Campaign ID). */
+  projectDirectory(idOrCampaignId: string): string {
+    const projectId = this.resolveProjectId(idOrCampaignId)
+    return this.projects.get(projectId)!.folderPath
+  }
+
+  async createProject(input: CreateProjectInput): Promise<Project> {
+    const now = Date.now()
+    const id = genId(12)
+    const title = input.title.trim()
+    const productTarget = input.productTarget.trim()
+    const description = input.description?.trim() || undefined
+
+    return this.enqueue(async () => {
+      let folderPath: string
+      const requested = input.folderPath?.trim()
+      if (requested) {
+        const resolved = resolve(requested)
+        if (existsSync(join(resolved, 'project.json'))) {
+          throw new Error('Selected folder already contains a Strain Co-Scientist project. Use "Open existing folder" instead.')
+        }
+        if (existsSync(resolved) && statSync(resolved).isDirectory() && readdirSync(resolved).length > 0) {
+          folderPath = join(resolved, uniqueFolderSlug(resolved, title || productTarget, id))
+        } else {
+          folderPath = resolved
+        }
+      } else {
+        await fs.mkdir(this.projectsRoot, { recursive: true, mode: 0o755 })
+        folderPath = join(this.projectsRoot, uniqueFolderSlug(this.projectsRoot, title || productTarget, id))
+      }
+
+      await this.scaffoldProjectFolder(folderPath)
+      const project: Project = {
+        id,
+        createdAt: now,
+        updatedAt: now,
+        title,
+        productTarget,
+        ...(description ? { description } : {}),
+        folderPath
+      }
+      await this.atomicWrite(join(folderPath, 'project.json'), project)
+      this.projects.set(id, project)
+      this.explicitProjectIds.add(id)
+      this.sqlite?.upsertProject(project)
+      await this.persistProjectsRegistry()
+      return structuredClone(project)
+    })
+  }
+
+  async updateProject(projectId: string, patch: UpdateProjectInput): Promise<Project> {
+    this.assertId(projectId)
+    return this.enqueue(async () => {
+      const existing = this.projects.get(projectId)
+      if (!existing) throw new Error('Research project not found')
+      const updated: Project = {
+        ...existing,
+        ...(patch.title !== undefined ? { title: patch.title.trim() || existing.title } : {}),
+        ...(patch.productTarget !== undefined ? { productTarget: patch.productTarget.trim() || existing.productTarget } : {}),
+        ...(patch.description !== undefined ? { description: patch.description.trim() || undefined } : {}),
+        updatedAt: Date.now()
+      }
+      this.projects.set(projectId, updated)
+      if (this.explicitProjectIds.has(projectId)) {
+        await fs.mkdir(updated.folderPath, { recursive: true })
+        await this.atomicWrite(join(updated.folderPath, 'project.json'), updated)
+        this.sqlite?.upsertProject(updated)
+        await this.persistProjectsRegistry()
+      }
+      return structuredClone(updated)
+    })
+  }
+
+  async deleteProject(projectId: string, deleteFiles = false): Promise<string[]> {
+    this.assertId(projectId)
+    return this.enqueue(async () => {
+      const project = this.projects.get(projectId)
+      if (!project) return []
+      const studyIds = Array.from(this.cache.values())
+        .filter((snap) => snap.campaign.projectId === projectId || snap.campaign.id === projectId)
+        .map((snap) => snap.campaign.id)
+      for (const sid of studyIds) {
+        this.cache.delete(sid)
+        this.chatFallbackCache.delete(sid)
+        this.dirty.delete(sid)
+        this.sqlite?.deleteCampaign(sid, false)
+        await fs.rm(join(this.chatDir, `${sid}.json`), { force: true }).catch(() => {})
+      }
+      const isExplicit = this.explicitProjectIds.has(projectId)
+      this.projects.delete(projectId)
+      this.explicitProjectIds.delete(projectId)
+      this.sqlite?.deleteProject(projectId)
+      await fs.rm(join(this.chatDir, `${projectId}.json`), { force: true }).catch(() => {})
+      if (isExplicit) {
+        await this.persistProjectsRegistry()
+        if (deleteFiles) {
+          await fs.rm(project.folderPath, { recursive: true, force: true })
+        }
+      } else {
+        await fs.rm(join(this.campaignsDir, projectId), { recursive: true, force: true })
+      }
+      return studyIds
+    })
+  }
+
+  async attachProjectFolder(folderPath: string): Promise<{ project: Project; studiesLoaded: number }> {
+    const resolved = resolve(folderPath.trim())
+    if (!existsSync(resolved) || !statSync(resolved).isDirectory()) {
+      throw new Error('Selected path is not a readable folder')
+    }
+    return this.enqueue(async () => {
+      await this.scaffoldProjectFolder(resolved)
+      const metaPath = join(resolved, 'project.json')
+      const now = Date.now()
+      let project: Project
+      if (existsSync(metaPath)) {
+        const raw = JSON.parse(readFileSync(metaPath, 'utf8')) as Partial<Project>
+        const id = typeof raw.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(raw.id) ? raw.id : genId(12)
+        project = {
+          id,
+          createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : now,
+          updatedAt: now,
+          title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : basename(resolved),
+          productTarget: typeof raw.productTarget === 'string' && raw.productTarget.trim() ? raw.productTarget.trim() : basename(resolved),
+          ...(typeof raw.description === 'string' && raw.description.trim() ? { description: raw.description.trim() } : {}),
+          folderPath: resolved
+        }
+      } else {
+        const folderName = basename(resolved)
+        project = {
+          id: genId(12),
+          createdAt: now,
+          updatedAt: now,
+          title: folderName,
+          productTarget: folderName,
+          folderPath: resolved
+        }
+      }
+
+      await this.atomicWrite(metaPath, project)
+      this.projects.set(project.id, project)
+      this.explicitProjectIds.add(project.id)
+      this.sqlite?.upsertProject(project)
+      await this.persistProjectsRegistry()
+
+      let studiesLoaded = 0
+      const studiesDir = join(resolved, 'studies')
+      if (existsSync(studiesDir)) {
+        for (const entry of readdirSync(studiesDir)) {
+          const studyFile = join(studiesDir, entry, 'study.json')
+          if (!existsSync(studyFile)) continue
+          try {
+            const snap = normalizeSnapshot(JSON.parse(readFileSync(studyFile, 'utf8')) as CampaignSnapshot)
+            this.assertId(snap.campaign.id)
+            snap.campaign.projectId = project.id
+            snap.campaign.studyFolderName = entry
+            if (snap.campaign.status === 'running') snap.campaign.status = 'paused'
+            this.cache.set(snap.campaign.id, snap)
+            this.sqlite?.upsertCampaignSnapshot(snap)
+            studiesLoaded++
+          } catch (err) {
+            console.error(`Could not load study from ${studyFile}`, err)
+          }
+        }
+      }
+
+      // Sync project knowledge into SQLite FTS5 if present.
+      const knowledgeFile = join(resolved, 'knowledge', 'entries.json')
+      if (existsSync(knowledgeFile)) {
+        try {
+          const entries = JSON.parse(readFileSync(knowledgeFile, 'utf8')) as KnowledgeEntry[]
+          if (Array.isArray(entries) && entries.length) {
+            this.sqlite?.syncKnowledgeEntries('project', project.id, project.title, entries)
+          }
+        } catch {
+          // Ignore malformed knowledge file during attach.
+        }
+      }
+
+      return { project: structuredClone(project), studiesLoaded }
+    })
+  }
+
+  async getProjectFolderSummary(projectId: string): Promise<ProjectFolderSummary> {
+    const resolvedProjectId = this.resolveProjectId(projectId)
+    const project = this.projects.get(resolvedProjectId)!
+    const exists = existsSync(project.folderPath)
+    const subfolders = await Promise.all(
+      PROJECT_SUBDIRS.map(async (name) => {
+        const sub = join(project.folderPath, name)
+        const stats = exists ? await countFilesAndBytes(sub) : { fileCount: 0, totalBytes: 0 }
+        return { name, ...stats }
+      })
+    )
+    return {
+      projectId: project.id,
+      folderPath: project.folderPath,
+      exists,
+      subfolders
+    }
+  }
+
+  private async scaffoldProjectFolder(folderPath: string): Promise<void> {
+    await fs.mkdir(folderPath, { recursive: true })
+    await Promise.all(PROJECT_SUBDIRS.map((sub) => fs.mkdir(join(folderPath, sub), { recursive: true })))
+  }
+
+  private async persistProjectsRegistry(): Promise<void> {
+    const list = Array.from(this.explicitProjectIds)
+      .map((id) => this.projects.get(id))
+      .filter((p): p is Project => Boolean(p))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+    await this.atomicWrite(this.projectsRegistryPath, list)
   }
 
   // -- Campaign-level access ------------------------------------------------
@@ -378,10 +786,38 @@ export class Store {
   upsertCampaign(campaign: Campaign): Campaign {
     this.assertId(campaign.id)
     const existing = this.cache.get(campaign.id)
+    if (!campaign.projectId && existing?.campaign.projectId) {
+      campaign.projectId = existing.campaign.projectId
+    }
+    if (!campaign.studyFolderName && existing?.campaign.studyFolderName) {
+      campaign.studyFolderName = existing.campaign.studyFolderName
+    }
+    const project = this.ensureProjectForCampaign(campaign)
+    if (this.explicitProjectIds.has(project.id) && !campaign.studyFolderName) {
+      campaign.studyFolderName = uniqueFolderSlug(
+        join(project.folderPath, 'studies'),
+        campaign.title || campaign.productTarget,
+        campaign.id
+      )
+    } else if (!this.explicitProjectIds.has(project.id) && campaign.id !== project.id && !campaign.studyFolderName) {
+      campaign.studyFolderName = uniqueFolderSlug(
+        join(project.folderPath, 'studies'),
+        campaign.title || campaign.productTarget,
+        campaign.id
+      )
+    }
     if (existing) {
       existing.campaign = campaign
     } else {
       this.cache.set(campaign.id, emptySnapshot(campaign))
+    }
+    // Keep implicit wrapper project title/updatedAt synchronized for legacy single-study campaigns.
+    if (!this.explicitProjectIds.has(project.id) && project.id === campaign.id) {
+      project.title = campaign.title || project.title
+      project.productTarget = campaign.productTarget || project.productTarget
+      project.updatedAt = Math.max(project.updatedAt, campaign.updatedAt)
+    } else if (campaign.updatedAt > project.updatedAt) {
+      project.updatedAt = campaign.updatedAt
     }
     this.markDirty(campaign.id)
     return campaign
@@ -389,11 +825,35 @@ export class Store {
 
   async deleteCampaign(id: string): Promise<void> {
     this.assertId(id)
-    const dir = join(this.campaignsDir, id)
     await this.enqueue(async () => {
-      await fs.rm(dir, { recursive: true, force: true })
-      await fs.rm(join(this.chatDir, `${id}.json`), { force: true })
-      this.sqlite?.deleteCampaign(id)
+      const snap = this.cache.get(id)
+      const projectId = snap?.campaign.projectId ?? id
+      const project = this.projects.get(projectId)
+      const isExplicit = this.explicitProjectIds.has(projectId)
+      const remainingSiblings = Array.from(this.cache.values()).filter(
+        (s) => s.campaign.id !== id && (s.campaign.projectId ?? s.campaign.id) === projectId
+      ).length
+
+      if (isExplicit && project) {
+        if (snap?.campaign.studyFolderName) {
+          await fs.rm(join(project.folderPath, 'studies', snap.campaign.studyFolderName), { recursive: true, force: true })
+        }
+        await fs.rm(join(this.chatDir, `${id}.json`), { force: true })
+        this.sqlite?.deleteCampaign(id, true)
+      } else if (project && remainingSiblings > 0) {
+        if (snap?.campaign.studyFolderName) {
+          await fs.rm(join(project.folderPath, 'studies', snap.campaign.studyFolderName), { recursive: true, force: true })
+        } else {
+          await fs.rm(join(this.campaignsDir, id, 'snapshot.json'), { force: true })
+        }
+        await fs.rm(join(this.chatDir, `${id}.json`), { force: true })
+        this.sqlite?.deleteCampaign(id, true)
+      } else {
+        await fs.rm(join(this.campaignsDir, id), { recursive: true, force: true })
+        await fs.rm(join(this.chatDir, `${id}.json`), { force: true })
+        this.sqlite?.deleteCampaign(id, false)
+        if (!isExplicit) this.projects.delete(projectId)
+      }
       this.cache.delete(id)
       this.chatFallbackCache.delete(id)
       if (!this.sqlite) {
@@ -428,12 +888,21 @@ export class Store {
   }
 
   /** Mirror knowledge entries into the SQLite FTS5 index for cross-project search. */
-  syncKnowledgeIndex(tierScope: 'project' | 'shared', campaignId: string, entries: KnowledgeEntry[]): void {
+  syncKnowledgeIndex(tierScope: 'project' | 'shared', idOrCampaignId: string, entries: KnowledgeEntry[]): void {
+    const ownerId = tierScope === 'shared'
+      ? '__shared__'
+      : (() => {
+          try {
+            return this.resolveProjectId(idOrCampaignId)
+          } catch {
+            return idOrCampaignId
+          }
+        })()
     const title = tierScope === 'shared'
       ? 'Shared knowledge'
-      : this.cache.get(campaignId)?.campaign.title ?? campaignId
+      : this.projects.get(ownerId)?.title ?? this.cache.get(idOrCampaignId)?.campaign.title ?? ownerId
     try {
-      this.sqlite?.syncKnowledgeEntries(tierScope, campaignId, title, entries)
+      this.sqlite?.syncKnowledgeEntries(tierScope, ownerId, title, entries)
     } catch (err) {
       console.error('Could not sync knowledge index to SQLite', err)
     }
@@ -485,10 +954,10 @@ export class Store {
     return this.withProjectDirectory(id, 'knowledge', operation)
   }
 
-  /** The literature folder of a campaign, for readers that must not queue behind its writes. */
+  /** The literature folder of a project (accepts Project ID or Study/Campaign ID). */
   literatureDirectory(id: string): string {
-    this.assertId(id)
-    return join(this.campaignsDir, id, 'literature')
+    const projectDir = this.projectDirectory(id)
+    return join(projectDir, 'literature')
   }
 
   private withProjectDirectory<T>(
@@ -498,8 +967,10 @@ export class Store {
   ): Promise<T> {
     this.assertId(id)
     return this.enqueue(async () => {
-      if (!this.cache.has(id)) throw new Error('Research project not found')
-      const directory = join(this.campaignsDir, id, folder)
+      const projectId = this.resolveProjectId(id)
+      const project = this.projects.get(projectId)
+      if (!project) throw new Error('Research project not found')
+      const directory = join(project.folderPath, folder)
       return operation(directory, async (name, value) => {
         await fs.mkdir(directory, { recursive: true, mode: 0o700 })
         await this.atomicWrite(join(directory, name), value)
@@ -945,10 +1416,29 @@ export class Store {
         if (!snap) continue
         this.dirty.delete(id)
         try {
-          const dir = join(this.campaignsDir, id)
+          const project = this.ensureProjectForCampaign(snap.campaign)
           const contents = structuredClone(snap)
-          await fs.mkdir(dir, { recursive: true, mode: 0o700 })
-          await this.atomicWrite(join(dir, 'snapshot.json'), contents)
+          if (this.explicitProjectIds.has(project.id)) {
+            const studyFolder = snap.campaign.studyFolderName || uniqueFolderSlug(
+              join(project.folderPath, 'studies'),
+              snap.campaign.title || snap.campaign.productTarget,
+              snap.campaign.id
+            )
+            snap.campaign.studyFolderName = studyFolder
+            contents.campaign.studyFolderName = studyFolder
+            const studyDir = join(project.folderPath, 'studies', studyFolder)
+            await fs.mkdir(studyDir, { recursive: true, mode: 0o755 })
+            await this.atomicWrite(join(studyDir, 'study.json'), contents)
+            this.sqlite?.upsertProject(project)
+          } else if (snap.campaign.id !== project.id && snap.campaign.studyFolderName) {
+            const studyDir = join(project.folderPath, 'studies', snap.campaign.studyFolderName)
+            await fs.mkdir(studyDir, { recursive: true, mode: 0o700 })
+            await this.atomicWrite(join(studyDir, 'study.json'), contents)
+          } else {
+            const dir = join(this.campaignsDir, id)
+            await fs.mkdir(dir, { recursive: true, mode: 0o700 })
+            await this.atomicWrite(join(dir, 'snapshot.json'), contents)
+          }
           this.sqlite?.upsertCampaignSnapshot(contents)
         } catch (err) {
           this.dirty.add(id)
@@ -998,6 +1488,9 @@ function mergeSettings(base: AppSettings, raw: Partial<AppSettings>): AppSetting
     run: migrateRun(base.run, raw.run),
     safety: { ...base.safety, ...raw.safety },
     ...(raw.simulation && typeof raw.simulation === 'object' ? { simulation: raw.simulation } : {}),
+    ...(raw.storage && typeof raw.storage === 'object' && raw.storage.workspaceRoot?.trim()
+      ? { storage: { workspaceRoot: raw.storage.workspaceRoot.trim() } }
+      : {}),
     assistant: migrateAssistant(
       base.assistant ?? DEFAULT_ASSISTANT_SETTINGS,
       raw.assistant as Record<string, unknown> | undefined,
@@ -1219,6 +1712,53 @@ async function dirSizeBytes(dir: string): Promise<number> {
     }
   }
   return total
+}
+
+function slugifyFolderName(raw: string, fallback: string): string {
+  const cleaned = raw
+    .normalize('NFKC')
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ')
+    .replace(/\s+/g, '-')
+    .replace(/^\.+|\.+$/g, '')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 64)
+  return cleaned || fallback
+}
+
+function uniqueFolderSlug(parentDir: string, title: string, fallbackId: string): string {
+  const base = slugifyFolderName(title, fallbackId)
+  if (!existsSync(join(parentDir, base))) return base
+  for (let i = 2; i < 1000; i++) {
+    const candidate = `${base}-${i}`
+    if (!existsSync(join(parentDir, candidate))) return candidate
+  }
+  return `${base}-${fallbackId.slice(0, 6)}`
+}
+
+async function countFilesAndBytes(dir: string): Promise<{ fileCount: number; totalBytes: number }> {
+  let fileCount = 0
+  let totalBytes = 0
+  let entries: import('node:fs').Dirent[]
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true })
+  } catch {
+    return { fileCount: 0, totalBytes: 0 }
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      const sub = await countFilesAndBytes(full)
+      fileCount += sub.fileCount
+      totalBytes += sub.totalBytes
+    } else if (entry.isFile()) {
+      fileCount += 1
+      totalBytes += await safeFileSize(full)
+    }
+  }
+  return { fileCount, totalBytes }
 }
 
 function formatBytesShort(bytes: number): string {

@@ -3,7 +3,8 @@ import { create } from 'zustand'
 import type {
   AppSettings,
   Campaign,
-  CampaignSnapshot
+  CampaignSnapshot,
+  Project
 } from '@shared/domain'
 import type { PlanningStage } from '@shared/engineering'
 import type { EngineEvent, PreloadBridge } from '@shared/ipc'
@@ -63,6 +64,8 @@ interface State {
   error: string | null
   loadingSnapshot: boolean
   settings: AppSettings | null
+  projects: Project[]
+  selectedProjectId: string | null
   campaigns: Campaign[]
   selectedId: string | null
   snapshot: CampaignSnapshot | null
@@ -70,6 +73,10 @@ interface State {
   settingsTab: SettingsTabKey
   openSettings: (tab?: SettingsTabKey) => void
   selectedDesignId: string | null
+  pendingCreateModal: { kind: 'project' } | { kind: 'study'; projectId?: string } | null
+  requestCreateProject: () => void
+  requestCreateStudy: (projectId?: string) => void
+  clearPendingCreateModal: () => void
   workspaceTasks: ReadonlyMap<string, WorkspaceTaskState>
   referenceLookup: { query: string; result?: MetabolicReference }
   planningSuggestions: Record<string, Partial<Record<PlanningStage, PlanningSuggestion>> | undefined>
@@ -79,6 +86,8 @@ interface State {
   clearError: () => void
   reportError: (error: unknown) => void
   setView: (v: ViewKey) => void
+  selectProject: (projectId: string | null) => Promise<void>
+  refreshProjects: () => Promise<void>
   selectCampaign: (id: string | null) => Promise<void>
   refreshCampaigns: () => Promise<void>
   refreshSnapshot: () => Promise<void>
@@ -110,9 +119,19 @@ export function createAppStore(bridge: () => PreloadBridge) {
     const loadSnapshot = async (id: string | null, clear: boolean): Promise<void> => {
       const version = ++requestVersion
       pending = id ? { id, events: [] } : null
-      set({ selectedId: id, loadingSnapshot: !!id && (clear || !get().snapshot), error: null, ...(clear ? {
-        snapshot: null, selectedDesignId: null, sourceRecordId: null, experimentSection: 'queue' as const, knowledgeTab: 'search' as const
-      } : {}) })
+      const matchedCampaign = id ? get().campaigns.find((c) => c.id === id) : undefined
+      const nextProjectId = matchedCampaign
+        ? (matchedCampaign.projectId ?? matchedCampaign.id)
+        : get().selectedProjectId
+      set({
+        selectedId: id,
+        ...(matchedCampaign ? { selectedProjectId: nextProjectId } : {}),
+        loadingSnapshot: !!id && (clear || !get().snapshot),
+        error: null,
+        ...(clear ? {
+          snapshot: null, selectedDesignId: null, sourceRecordId: null, experimentSection: 'queue' as const, knowledgeTab: 'search' as const
+        } : {})
+      })
       if (!id) {
         set({ snapshot: null })
         return
@@ -123,7 +142,11 @@ export function createAppStore(bridge: () => PreloadBridge) {
         for (const event of pending?.events ?? []) {
           if (snapshot) snapshot = patchSnapshot(snapshot, event)
         }
-        set({ snapshot, loadingSnapshot: false })
+        set({
+          snapshot,
+          ...(snapshot ? { selectedProjectId: snapshot.campaign.projectId ?? snapshot.campaign.id } : {}),
+          loadingSnapshot: false
+        })
       } catch (err) {
         if (version === requestVersion) set({ error: messageOf(err), loadingSnapshot: false })
       } finally {
@@ -131,15 +154,34 @@ export function createAppStore(bridge: () => PreloadBridge) {
       }
     }
 
+    const fetchProjectsSafe = async (campaigns: Campaign[]): Promise<Project[]> => {
+      const api = bridge()
+      if (typeof api.listProjects === 'function') {
+        return api.listProjects()
+      }
+      return synthesizeProjectsFromCampaigns(campaigns)
+    }
+
     return {
       ready: false,
       error: null,
       loadingSnapshot: false,
       settings: null,
+      projects: [],
+      selectedProjectId: null,
       campaigns: [],
       selectedId: null,
       snapshot: null,
       view: 'dashboard',
+      pendingCreateModal: null,
+      requestCreateProject: () => set({ view: 'campaigns', pendingCreateModal: { kind: 'project' }, selectedDesignId: null, sourceRecordId: null }),
+      requestCreateStudy: (projectId) => set((state) => ({
+        view: 'campaigns',
+        pendingCreateModal: { kind: 'study', projectId: projectId ?? state.selectedProjectId ?? undefined },
+        selectedDesignId: null,
+        sourceRecordId: null
+      })),
+      clearPendingCreateModal: () => set({ pendingCreateModal: null }),
       experimentSection: 'queue',
       openExperiments: (experimentSection) => set({ view: 'experiments', experimentSection, sourceRecordId: null }),
       sourceRecordId: null,
@@ -207,8 +249,13 @@ export function createAppStore(bridge: () => PreloadBridge) {
         initialization = (async () => {
           try {
             const [settings, campaigns] = await Promise.all([bridge().getSettings(), bridge().listCampaigns()])
-            set({ settings, campaigns, error: null })
-            await loadSnapshot(campaigns[0]?.id ?? null, true)
+            const projects = await fetchProjectsSafe(campaigns)
+            const initialStudy = campaigns[0] ?? null
+            const initialProjectId = initialStudy
+              ? (initialStudy.projectId ?? initialStudy.id)
+              : (projects[0]?.id ?? null)
+            set({ settings, campaigns, projects, selectedProjectId: initialProjectId, error: null })
+            await loadSnapshot(initialStudy?.id ?? null, true)
             const events = starting ?? []
             starting = null
             for (const event of events) get().applyEvent(event)
@@ -238,11 +285,48 @@ export function createAppStore(bridge: () => PreloadBridge) {
         view, sourceRecordId: null,
         knowledgeTab: view === 'knowledge' && state.view !== 'knowledge' ? 'search' : state.knowledgeTab
       })),
+      selectProject: async (projectId) => {
+        set({ selectedProjectId: projectId })
+        if (!projectId) {
+          await loadSnapshot(null, true)
+          return
+        }
+        const { campaigns, selectedId } = get()
+        const projectStudies = campaigns.filter((c) => (c.projectId ?? c.id) === projectId)
+        const currentStillInProject = selectedId && projectStudies.some((c) => c.id === selectedId)
+        if (currentStillInProject) return
+        await loadSnapshot(projectStudies[0]?.id ?? null, true)
+      },
+      refreshProjects: async () => {
+        try {
+          const campaigns = await bridge().listCampaigns()
+          const projects = await fetchProjectsSafe(campaigns)
+          set((state) => {
+            const hasSelectedProject = state.selectedProjectId && projects.some((p) => p.id === state.selectedProjectId)
+            return {
+              campaigns,
+              projects,
+              selectedProjectId: hasSelectedProject ? state.selectedProjectId : (projects[0]?.id ?? null)
+            }
+          })
+        } catch (err) {
+          set({ error: messageOf(err) })
+        }
+      },
       selectCampaign: (id) => loadSnapshot(id, true),
       refreshSnapshot: () => loadSnapshot(get().selectedId, false),
       refreshCampaigns: async () => {
         try {
-          set({ campaigns: await bridge().listCampaigns() })
+          const campaigns = await bridge().listCampaigns()
+          const projects = await fetchProjectsSafe(campaigns)
+          set((state) => {
+            const hasSelectedProject = state.selectedProjectId && projects.some((p) => p.id === state.selectedProjectId)
+            return {
+              campaigns,
+              projects,
+              selectedProjectId: hasSelectedProject ? state.selectedProjectId : (projects[0]?.id ?? null)
+            }
+          })
         } catch (err) {
           set({ error: messageOf(err) })
         }
@@ -269,6 +353,29 @@ export function createAppStore(bridge: () => PreloadBridge) {
       applyEvent: (event) => {
         if (starting) {
           starting.push(event)
+          return
+        }
+        if (event.kind === 'project-upsert') {
+          set((state) => ({
+            projects: upsert(state.projects, event.project).sort((a, b) => b.updatedAt - a.updatedAt)
+          }))
+          return
+        }
+        if (event.kind === 'project-deleted') {
+          set((state) => {
+            const projects = state.projects.filter((p) => p.id !== event.projectId)
+            const campaigns = state.campaigns.filter((c) => (c.projectId ?? c.id) !== event.projectId)
+            const selectedProjectId = state.selectedProjectId === event.projectId
+              ? (projects[0]?.id ?? null)
+              : state.selectedProjectId
+            const removedActiveStudy = state.snapshot && (state.snapshot.campaign.projectId ?? state.snapshot.campaign.id) === event.projectId
+            return {
+              projects,
+              campaigns,
+              selectedProjectId,
+              ...(removedActiveStudy ? { selectedId: null, snapshot: null } : {})
+            }
+          })
           return
         }
         if (
@@ -344,6 +451,26 @@ function patchSnapshot(snap: CampaignSnapshot, event: EngineEvent): CampaignSnap
     case 'chat-delta':
     case 'chat-status':
     case 'chat-cleared':
+    case 'project-upsert':
+    case 'project-deleted':
       return snap
   }
+}
+
+function synthesizeProjectsFromCampaigns(campaigns: Campaign[]): Project[] {
+  const map = new Map<string, Project>()
+  for (const c of campaigns) {
+    const pid = c.projectId ?? c.id
+    if (!map.has(pid)) {
+      map.set(pid, {
+        id: pid,
+        createdAt: c.createdAt,
+        updatedAt: c.updatedAt,
+        title: c.title,
+        productTarget: c.productTarget,
+        folderPath: ''
+      })
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt)
 }

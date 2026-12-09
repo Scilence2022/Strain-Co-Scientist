@@ -38,7 +38,8 @@ function globalKindLabelKey(kind: GlobalSearchHit['kind']): MessageKey {
 
 export function KnowledgeBase(): JSX.Element {
   const { t } = useI18n()
-  const { snapshot, setView } = useStore()
+  const { snapshot, projects, selectedProjectId, setView } = useStore()
+  const activeProject = projects.find((p) => p.id === selectedProjectId) ?? null
   const tab = useStore((state) => state.knowledgeTab)
   const selectTab = useStore((state) => state.selectKnowledgeTab)
   const sourceRecordId = useStore((state) => state.sourceRecordId)
@@ -63,7 +64,11 @@ export function KnowledgeBase(): JSX.Element {
     <div className="page col gap-lg">
       <header className="page-heading">
         <div>
-          {snapshot && <div className="eyebrow">{snapshot.campaign.title}</div>}
+          {(activeProject || snapshot) && (
+            <div className="eyebrow">
+              {activeProject ? activeProject.title : snapshot?.campaign.title}
+            </div>
+          )}
           <h1>{t('knowledge.title')}</h1>
         </div>
       </header>

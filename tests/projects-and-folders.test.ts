@@ -1,0 +1,239 @@
+import { existsSync } from 'node:fs'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Store } from '../src/main/memory/Store'
+import { KnowledgeEntries } from '../src/main/knowledge/KnowledgeEntries'
+import { LiteratureLibrary } from '../src/main/reference/LiteratureLibrary'
+import { createAppStore } from '../src/renderer/src/store/useStore'
+import type { EngineEvent, PreloadBridge } from '../src/shared/ipc'
+import { DEFAULT_SETTINGS, type Project } from '../src/shared/domain'
+import { campaign, snapshot } from './fixtures'
+
+vi.mock('electron', () => ({
+  app: { getPath: () => tmpdir() },
+  safeStorage: { isEncryptionAvailable: () => false }
+}))
+
+const cleanup: { dirs: string[]; stores: Store[] } = { dirs: [], stores: [] }
+
+afterEach(async () => {
+  for (const store of cleanup.stores.splice(0)) {
+    await store.close()
+  }
+  for (const dir of cleanup.dirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+async function makeTempDir(prefix = 'scs-projects-'): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix))
+  cleanup.dirs.push(dir)
+  return dir
+}
+
+describe('independent project folders and multi-study architecture', () => {
+  it('scaffolds an independent human-readable project folder and stores multiple studies under studies/', async () => {
+    const root = await makeTempDir()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+
+    const project = await store.createProject({
+      title: 'L-Lysine Production',
+      productTarget: 'L-lysine',
+      description: 'Multi-chassis industrial strain program'
+    })
+
+    expect(existsSync(join(project.folderPath, 'project.json'))).toBe(true)
+    const entries = (await readdir(project.folderPath)).sort()
+    expect(entries).toEqual(['data', 'exports', 'knowledge', 'literature', 'models', 'project.json', 'studies'])
+
+    const study1 = { ...campaign('study-cg'), projectId: project.id, title: 'C. glutamicum Precursor' }
+    const study2 = { ...campaign('study-ec'), projectId: project.id, title: 'E. coli Comparison' }
+    store.upsertCampaign(study1)
+    store.upsertCampaign(study2)
+    await store.flush()
+
+    const studyDirs = (await readdir(join(project.folderPath, 'studies'))).sort()
+    expect(studyDirs).toHaveLength(2)
+    expect(studyDirs.every((d) => existsSync(join(project.folderPath, 'studies', d, 'study.json')))).toBe(true)
+
+    // Reopen store from disk and verify project + both studies persist cleanly.
+    await store.close()
+    const reopened = new Store(root)
+    cleanup.stores.push(reopened)
+    expect(reopened.listProjects().map((p) => p.id)).toContain(project.id)
+    expect(reopened.listCampaigns().filter((c) => c.projectId === project.id).map((c) => c.id).sort()).toEqual([
+      'study-cg',
+      'study-ec'
+    ])
+  })
+
+  it('shares literature and knowledge across multiple studies in the same project and preserves them when one study is deleted', async () => {
+    const root = await makeTempDir()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const knowledge = new KnowledgeEntries(store)
+    const literature = new LiteratureLibrary(store)
+
+    const project = await store.createProject({
+      title: 'Astaxanthin Biosynthesis',
+      productTarget: 'astaxanthin'
+    })
+
+    const study1 = { ...campaign('study-1'), projectId: project.id, title: 'Phase 1: MVA flux' }
+    const study2 = { ...campaign('study-2'), projectId: project.id, title: 'Phase 2: Tolerance' }
+    store.upsertCampaign(study1)
+    store.upsertCampaign(study2)
+    await store.flush()
+
+    // Add literature via Project ID (works even before or across studies) and verify Study 1 & Study 2 both see it.
+    await literature.save(project.id, {
+      title: 'High-titer astaxanthin synthesis in engineered yeast',
+      firstAuthor: 'Zhang L',
+      year: 2025,
+      doi: '10.1016/j.ymben.2025.01.001'
+    })
+    const fromStudy1 = await literature.list(study1.id)
+    const fromStudy2 = await literature.list(study2.id)
+    expect(fromStudy1).toHaveLength(1)
+    expect(fromStudy2).toHaveLength(1)
+    expect(fromStudy2[0].title).toBe('High-titer astaxanthin synthesis in engineered yeast')
+    expect(existsSync(join(project.folderPath, 'literature', 'index.json'))).toBe(true)
+
+    // Add knowledge entry from Study 1 and verify Study 2 sees the exact same entry.
+    await knowledge.save(study1.id, {
+      statement: 'High beta-carotene intermediate triggers membrane stress above 15 g/L',
+      kind: 'constraint',
+      status: 'active',
+      sources: []
+    })
+    const sharedKnowledge = await knowledge.list(study2.id)
+    expect(sharedKnowledge).toHaveLength(1)
+    expect(sharedKnowledge[0].statement).toContain('membrane stress')
+    expect(existsSync(join(project.folderPath, 'knowledge', 'entries.json'))).toBe(true)
+
+    // Delete Study 1: Project, Study 2, literature, and knowledge must all survive!
+    await store.deleteCampaign(study1.id)
+    expect(store.getProject(project.id)).toBeDefined()
+    expect(store.listCampaigns().map((c) => c.id)).toEqual([study2.id])
+    expect(await literature.list(study2.id)).toHaveLength(1)
+    expect(await knowledge.list(study2.id)).toHaveLength(1)
+    expect(existsSync(join(project.folderPath, 'studies', study1.studyFolderName!))).toBe(false)
+    expect(existsSync(join(project.folderPath, 'studies', study2.studyFolderName!, 'study.json'))).toBe(true)
+  })
+
+  it('supports attaching an existing project folder on a fresh instance, summarizing folder contents, and safe unlink vs delete', async () => {
+    const rootA = await makeTempDir('scs-a-')
+    const customParent = await makeTempDir('scs-custom-')
+    const storeA = new Store(rootA)
+    cleanup.stores.push(storeA)
+    const knowledgeA = new KnowledgeEntries(storeA)
+
+    const project = await storeA.createProject({
+      title: 'Butanol Fermentation',
+      productTarget: 'n-butanol',
+      folderPath: customParent
+    })
+    await writeFile(join(project.folderPath, 'data', 'batch01.csv'), 'time,titer\n0,0\n24,12.4\n', 'utf8')
+    const study = { ...campaign('but-1'), projectId: project.id, title: 'Solvent tolerance round 1' }
+    storeA.upsertCampaign(study)
+    await storeA.flush()
+    await knowledgeA.save(project.id, {
+      statement: 'Butanol above 12 g/L inhibits growth without efflux pump upregulation',
+      kind: 'finding',
+      status: 'active',
+      sources: []
+    })
+
+    // Check folder summary counts files accurately.
+    const summary = await storeA.getProjectFolderSummary(project.id)
+    expect(summary.exists).toBe(true)
+    expect(summary.subfolders.find((s) => s.name === 'data')?.fileCount).toBe(1)
+    expect(summary.subfolders.find((s) => s.name === 'studies')?.fileCount).toBe(1)
+
+    // Unlink project from storeA WITHOUT deleting disk files.
+    await storeA.deleteProject(project.id, false)
+    expect(storeA.listProjects()).toHaveLength(0)
+    expect(existsSync(join(project.folderPath, 'project.json'))).toBe(true)
+
+    // Attach the same folder on a brand-new Store instance (simulating another workspace/machine).
+    const rootB = await makeTempDir('scs-b-')
+    const storeB = new Store(rootB)
+    cleanup.stores.push(storeB)
+    const attached = await storeB.attachProjectFolder(project.folderPath)
+    expect(attached.project.id).toBe(project.id)
+    expect(attached.studiesLoaded).toBe(1)
+    expect(storeB.listCampaigns().map((c) => c.id)).toEqual(['but-1'])
+    expect(JSON.parse(await readFile(join(project.folderPath, 'project.json'), 'utf8')).title).toBe('Butanol Fermentation')
+
+    // Now permanently delete with deleteFiles = true.
+    await storeB.deleteProject(project.id, true)
+    expect(existsSync(project.folderPath)).toBe(false)
+  })
+
+  it('keeps renderer store selectedProjectId and selectedId synchronized across multi-study projects', async () => {
+    const p1: Project = {
+      id: 'proj-1',
+      createdAt: 100,
+      updatedAt: 200,
+      title: 'Lysine Program',
+      productTarget: 'L-lysine',
+      folderPath: '/tmp/Lysine'
+    }
+    const p2: Project = {
+      id: 'proj-2',
+      createdAt: 100,
+      updatedAt: 150,
+      title: 'Astaxanthin Program',
+      productTarget: 'astaxanthin',
+      folderPath: '/tmp/Astaxanthin'
+    }
+    const s1 = { ...campaign('s1'), projectId: p1.id, title: 'Study 1' }
+    const s2 = { ...campaign('s2'), projectId: p1.id, title: 'Study 2' }
+    const s3 = { ...campaign('s3'), projectId: p2.id, title: 'Study 3' }
+    const snaps = new Map([
+      ['s1', { ...snapshot('s1'), campaign: s1 }],
+      ['s2', { ...snapshot('s2'), campaign: s2 }],
+      ['s3', { ...snapshot('s3'), campaign: s3 }]
+    ])
+
+    const listeners: ((e: EngineEvent) => void)[] = []
+    const bridge = {
+      getSettings: async () => structuredClone(DEFAULT_SETTINGS),
+      listProjects: async () => [p1, p2],
+      listCampaigns: async () => [s1, s2, s3],
+      getSnapshot: async (id: string) => snaps.get(id) ?? null,
+      onEngineEvent: (handler: (e: EngineEvent) => void) => {
+        listeners.push(handler)
+        return () => {
+          const i = listeners.indexOf(handler)
+          if (i >= 0) listeners.splice(i, 1)
+        }
+      }
+    } as unknown as PreloadBridge
+
+    const useApp = createAppStore(() => bridge)
+    await useApp.getState().init()
+
+    expect(useApp.getState().selectedProjectId).toBe('proj-1')
+    expect(useApp.getState().selectedId).toBe('s1')
+
+    // Switching to another study in the same project keeps selectedProjectId.
+    await useApp.getState().selectCampaign('s2')
+    expect(useApp.getState().selectedProjectId).toBe('proj-1')
+    expect(useApp.getState().selectedId).toBe('s2')
+
+    // Switching project automatically selects that project's study.
+    await useApp.getState().selectProject('proj-2')
+    expect(useApp.getState().selectedProjectId).toBe('proj-2')
+    expect(useApp.getState().selectedId).toBe('s3')
+
+    // Project deleted event clears active selection cleanly.
+    for (const fn of listeners) fn({ kind: 'project-deleted', projectId: 'proj-2' })
+    expect(useApp.getState().projects.map((p) => p.id)).toEqual(['proj-1'])
+    expect(useApp.getState().selectedProjectId).toBe('proj-1')
+    expect(useApp.getState().selectedId).toBeNull()
+  })
+})

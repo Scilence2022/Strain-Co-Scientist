@@ -1,22 +1,31 @@
 import { CULTURE_MODE_KEYS, cultureModeLabel, hostLabel } from '../i18n/display'
 import { useI18n, type MessageKey } from '../i18n'
 import { effectiveHost } from '@shared/engineering'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore } from '../store/useStore'
 import { CampaignStatusPill, Empty } from '../components/ui'
-import { IconPlus, IconTrash, IconCampaigns, IconPlay } from '../components/Icons'
+import {
+  IconCampaigns,
+  IconFolder,
+  IconFolderOpen,
+  IconLayers,
+  IconPlay,
+  IconPlus,
+  IconTrash
+} from '../components/Icons'
 import {
   DEFAULT_TOURNAMENT_CONFIG,
   type ComputeBudget,
   type EngineeringObjective,
-  type TournamentConfig,
-  type LabContext
+  type LabContext,
+  type Project,
+  type TournamentConfig
 } from '@shared/domain'
-import type { CreateCampaignInput } from '@shared/ipc'
+import type { CreateCampaignInput, ProjectFolderSummary } from '@shared/ipc'
 import { TournamentConfigEditor } from '../components/TournamentConfigEditor'
 import { Drawer } from '../components/Drawer'
 import { METRIC_LABELS, METRIC_UNITS } from '@shared/workbench'
-import { campaignInputSchema } from '@shared/validation'
+import { campaignInputSchema, projectInputSchema } from '@shared/validation'
 import { useAiContext } from '../hooks/useAiContext'
 
 const OBJECTIVES: { value: EngineeringObjective; label: MessageKey }[] = [
@@ -30,142 +39,661 @@ const OBJECTIVES: { value: EngineeringObjective; label: MessageKey }[] = [
   { value: 'other', label: 'projects.other' }
 ]
 
+function formatBytesCompact(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
 export function Campaigns(): JSX.Element {
-  const { t, timeAgo } = useI18n()
-  const { campaigns, refreshCampaigns, selectCampaign, setView } = useStore()
-  const [creating, setCreating] = useState(false)
+  const { t, timeAgo, number } = useI18n()
+  const {
+    projects,
+    selectedProjectId,
+    campaigns,
+    selectedId,
+    selectProject,
+    selectCampaign,
+    refreshProjects,
+    setView,
+    pendingCreateModal,
+    clearPendingCreateModal,
+    reportError
+  } = useStore()
+
+  const [creatingProject, setCreatingProject] = useState(false)
+  const [editingProject, setEditingProject] = useState<Project | null>(null)
+  const [creatingStudyFor, setCreatingStudyFor] = useState<Project | null>(null)
+  const [folderSummary, setFolderSummary] = useState<ProjectFolderSummary | null>(null)
+  const [defaultWorkspaceRoot, setDefaultWorkspaceRoot] = useState<string>('')
+
+  const activeProject = projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null
+  const activeStudies = activeProject
+    ? campaigns.filter((c) => (c.projectId ?? c.id) === activeProject.id)
+    : []
+
   useAiContext({
-    subView: creating ? 'new-project' : 'list',
-    summary: `${campaigns.length} project(s)`
+    subView: creatingProject ? 'new-project' : creatingStudyFor ? 'new-study' : 'list',
+    summary: `${projects.length} project(s), ${campaigns.length} study/studies`
   })
 
-  const onDelete = async (id: string, title: string) => {
-    if (!confirm(t('projects.deleteCampaignThisRemovesAllIts', { project: title }))) return
+  // Consume sidebar "+ New Project" / "+ New Study" requests.
+  useEffect(() => {
+    if (!pendingCreateModal) return
+    if (pendingCreateModal.kind === 'project') {
+      setCreatingProject(true)
+    } else if (pendingCreateModal.kind === 'study') {
+      const target = projects.find((p) => p.id === pendingCreateModal.projectId) ?? activeProject
+      if (target) setCreatingStudyFor(target)
+      else setCreatingProject(true)
+    }
+    clearPendingCreateModal()
+  }, [pendingCreateModal, projects, activeProject, clearPendingCreateModal])
+
+  // Load folder summary for the active project.
+  useEffect(() => {
+    if (!activeProject) {
+      setFolderSummary(null)
+      return
+    }
+    let cancelled = false
+    void window.api.getProjectFolderSummary(activeProject.id).then(
+      (summary) => { if (!cancelled) setFolderSummary(summary) },
+      () => { if (!cancelled) setFolderSummary(null) }
+    )
+    return () => { cancelled = true }
+  }, [activeProject?.id, activeStudies.length])
+
+  useEffect(() => {
+    let cancelled = false
+    void window.api.getSystemStatus().then(
+      (status) => { if (!cancelled && status.projectsRoot) setDefaultWorkspaceRoot(status.projectsRoot) },
+      () => {}
+    )
+    return () => { cancelled = true }
+  }, [])
+
+  const onOpenProjectFolder = async (projectId: string) => {
+    try {
+      await window.api.openProjectFolder(projectId)
+    } catch (err) {
+      reportError(err)
+    }
+  }
+
+  const onAttachFolder = async () => {
+    try {
+      const res = await window.api.attachProjectFolder()
+      if (res.ok && res.project) {
+        await refreshProjects()
+        await selectProject(res.project.id)
+      } else if (!res.cancelled && res.message) {
+        reportError(res.message)
+      }
+    } catch (err) {
+      reportError(err)
+    }
+  }
+
+  const onDeleteProject = async (project: Project) => {
+    const studyCount = campaigns.filter((c) => (c.projectId ?? c.id) === project.id).length
+    if (!confirm(t('projects.deleteProjectConfirm', { project: project.title, count: studyCount }))) return
+    const deleteDisk = confirm(t('projects.deleteProjectFilesConfirm', { path: project.folderPath }))
+    try {
+      await window.api.deleteProject(project.id, deleteDisk)
+      await refreshProjects()
+      const next = useStore.getState().projects[0] ?? null
+      await selectProject(next?.id ?? null)
+    } catch (err) {
+      reportError(err)
+    }
+  }
+
+  const onDeleteStudy = async (id: string, title: string) => {
+    if (!confirm(t('projects.deleteStudyConfirm', { study: title }))) return
     await window.api.deleteCampaign(id)
-    await refreshCampaigns()
-    await selectCampaign(useStore.getState().campaigns[0]?.id ?? null)
+    await refreshProjects()
+    const remaining = useStore.getState().campaigns.filter((c) => (c.projectId ?? c.id) === activeProject?.id)
+    await selectCampaign(remaining[0]?.id ?? null)
   }
 
   const onImportArchive = async () => {
     const res = await window.api.importProjectArchive()
     if (res.ok && res.campaign) {
-      await refreshCampaigns()
+      await refreshProjects()
       await selectCampaign(res.campaign.id)
       setView('dashboard')
     } else if (!res.cancelled && res.message) {
-      useStore.getState().reportError(res.message)
+      reportError(res.message)
     }
   }
 
   const onExportArchive = async (id: string) => {
     const res = await window.api.exportProjectArchive(id)
     if (!res.ok && !res.cancelled && res.message) {
-      useStore.getState().reportError(res.message)
+      reportError(res.message)
     }
   }
 
   return (
-    <div className="page">
-      <div className="row gap-sm" style={{ marginBottom: 18 }}>
-        <h2 style={{ fontSize: 'var(--fs-xl)' }}>{t('common.researchProjects')}</h2>
+    <div className="page col gap-lg">
+      <div className="row gap-sm wrap">
+        <h1 style={{ fontSize: 'var(--fs-xl)' }}>{t('common.researchProjects')}</h1>
         <span className="spacer" />
-        <button className="btn" onClick={onImportArchive}>{t('projects.importArchive')}</button>
-        <button className="btn btn-primary" onClick={() => setCreating(true)}>
-          <IconPlus size={15} />{' '}{t('projects.newProject')}</button>
+        <button type="button" className="btn" onClick={() => void onAttachFolder()}>
+          <IconFolderOpen size={15} />{' '}{t('projects.openExistingFolder')}
+        </button>
+        <button type="button" className="btn" onClick={() => void onImportArchive()}>
+          {t('projects.importArchive')}
+        </button>
+        <button type="button" className="btn btn-primary" onClick={() => setCreatingProject(true)}>
+          <IconPlus size={15} />{' '}{t('projects.newProject')}
+        </button>
       </div>
 
-      {campaigns.length === 0 ? (
+      {projects.length === 0 ? (
         <Empty
           icon={<IconCampaigns size={36} />}
           title={t('projects.startWithAProductionProblem')}
-          hint={t('projects.defineYourProductStrainBackgroundCurrent')}
+          hint={t('projects.emptyProjectsHint')}
+          action={
+            <button type="button" className="btn btn-primary" onClick={() => setCreatingProject(true)}>
+              <IconPlus size={15} />{' '}{t('projects.newProject')}
+            </button>
+          }
         />
       ) : (
-        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{t('projects.campaign')}</th>
-                <th>{t('common.host')}</th>
-                <th>{t('projects.objective')}</th>
-                <th>{t('projects.referenceTarget')}</th>
-                <th>{t('projects.status')}</th>
-                <th>{t('projects.updated')}</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {campaigns.map((c) => (
-                <tr
-                  key={c.id}
-                  className="clickable"
-                  onClick={async () => {
-                    await selectCampaign(c.id)
-                    setView('dashboard')
-                  }}
-                >
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{c.title}</div>
-                    <div className="faint" style={{ fontSize: 'var(--fs-xs)' }}>
-                      {c.productTarget}
+        <>
+          {/* Active Project Workspace Hub */}
+          {activeProject && (
+            <section className="card project-hub-card col gap-md">
+              <div className="row gap-md wrap" style={{ alignItems: 'flex-start' }}>
+                <div className="col gap-xs" style={{ flex: 1, minWidth: 240 }}>
+                  <div className="eyebrow">{t('projects.activeProjectWorkspace')}</div>
+                  <h2 style={{ fontSize: 'var(--fs-xl)' }}>{activeProject.title}</h2>
+                  <div className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
+                    {activeProject.productTarget}
+                    {activeProject.description ? ` · ${activeProject.description}` : ''}
+                  </div>
+                </div>
+                <div className="row gap-sm wrap">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setView('literature')}
+                  >
+                    {t('literature.title')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setView('knowledge')}
+                  >
+                    {t('knowledge.title')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setEditingProject(activeProject)}
+                  >
+                    {t('projects.editProject')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => setCreatingStudyFor(activeProject)}
+                  >
+                    <IconPlus size={14} />{' '}{t('projects.newStudy')}
+                  </button>
+                </div>
+              </div>
+
+              {/* Independent Project Folder Bar */}
+              <div className="project-folder-bar">
+                <div className="row gap-sm wrap" style={{ alignItems: 'center' }}>
+                  <IconFolder size={15} className="muted" />
+                  <span className="project-folder-path" title={activeProject.folderPath}>
+                    {activeProject.folderPath}
+                  </span>
+                  <span className="spacer" />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => void onOpenProjectFolder(activeProject.id)}
+                  >
+                    <IconFolderOpen size={14} />{' '}{t('projects.openProjectFolder')}
+                  </button>
+                </div>
+                {folderSummary && (
+                  <div className="project-folder-grid">
+                    {folderSummary.subfolders.map((sub) => (
+                      <div key={sub.name} className="project-subfolder-pill">
+                        <span className="project-subfolder-name">{sub.name}/</span>
+                        <span className="project-subfolder-meta">
+                          {number(sub.fileCount)} · {formatBytesCompact(sub.totalBytes)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Studies belonging to the active project */}
+              <div className="col gap-sm">
+                <div className="row gap-sm" style={{ alignItems: 'center' }}>
+                  <IconLayers size={15} className="muted" />
+                  <h3 style={{ fontSize: 'var(--fs-md)' }}>
+                    {t('projects.studiesInProject', { count: activeStudies.length })}
+                  </h3>
+                  <span className="faint" style={{ fontSize: 'var(--fs-xs)' }}>
+                    {t('projects.sharedAssetsHint')}
+                  </span>
+                </div>
+
+                {activeStudies.length === 0 ? (
+                  <div className="study-empty-box row gap-md wrap">
+                    <div className="col gap-xs">
+                      <strong>{t('projects.noStudiesYetTitle')}</strong>
+                      <span className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
+                        {t('projects.noStudiesYetHint')}
+                      </span>
                     </div>
-                  </td>
-                  <td className="muted">{hostLabel(t, effectiveHost(c))}</td>
-                  <td className="muted">
-                    {t(OBJECTIVES.find((o) => o.value === c.objective)?.label ?? 'projects.other')}
-                  </td>
-                  <td>
-                    {c.labContext ? (
-                      `${c.labContext.baselineValue ?? '?'} → ${c.labContext.targetValue ?? '?'} ${c.labContext.unit ?? ''}`
-                    ) : (
-                      <span className="faint">{t('common.notSpecified')}</span>
-                    )}
-                  </td>
-                  <td>
-                    <CampaignStatusPill status={c.status} />
-                  </td>
-                  <td className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
-                    {timeAgo(c.updatedAt)}
-                  </td>
-                  <td onClick={(e) => e.stopPropagation()}>
-                    <div className="row gap-sm">
-                      {c.status !== 'running' && (
+                    <span className="spacer" />
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => setCreatingStudyFor(activeProject)}
+                    >
+                      <IconPlus size={14} />{' '}{t('projects.createFirstStudy')}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="study-table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th scope="col">{t('projects.studyColumn')}</th>
+                          <th scope="col">{t('common.host')}</th>
+                          <th scope="col">{t('projects.objective')}</th>
+                          <th scope="col">{t('projects.referenceTarget')}</th>
+                          <th scope="col">{t('projects.status')}</th>
+                          <th scope="col">{t('projects.updated')}</th>
+                          <th scope="col"><span className="visually-hidden">{t('projects.actions')}</span></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {activeStudies.map((c) => (
+                          <tr
+                            key={c.id}
+                            className={`clickable${c.id === selectedId ? ' is-selected-row' : ''}`}
+                            onClick={async () => {
+                              await selectCampaign(c.id)
+                              setView('dashboard')
+                            }}
+                          >
+                            <td>
+                              <div style={{ fontWeight: 600 }}>{c.title}</div>
+                              <div className="faint" style={{ fontSize: 'var(--fs-xs)' }}>
+                                {c.productTarget}
+                              </div>
+                            </td>
+                            <td className="muted">{hostLabel(t, effectiveHost(c))}</td>
+                            <td className="muted">
+                              {t(OBJECTIVES.find((o) => o.value === c.objective)?.label ?? 'projects.other')}
+                            </td>
+                            <td>
+                              {c.labContext ? (
+                                `${c.labContext.baselineValue ?? '?'} → ${c.labContext.targetValue ?? '?'} ${c.labContext.unit ?? ''}`
+                              ) : (
+                                <span className="faint">{t('common.notSpecified')}</span>
+                              )}
+                            </td>
+                            <td>
+                              <CampaignStatusPill status={c.status} />
+                            </td>
+                            <td className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
+                              {timeAgo(c.updatedAt)}
+                            </td>
+                            <td onClick={(e) => e.stopPropagation()}>
+                              <div className="row gap-sm">
+                                {c.status !== 'running' && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-icon btn-ghost"
+                                    title={t('projects.openStudy')}
+                                    aria-label={`${t('projects.openStudy')} ${c.title}`}
+                                    onClick={async () => {
+                                      await selectCampaign(c.id)
+                                      setView('dashboard')
+                                    }}
+                                  >
+                                    <IconPlay size={14} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-ghost"
+                                  title={t('projects.exportArchive')}
+                                  onClick={() => void onExportArchive(c.id)}
+                                >
+                                  .scs
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-icon btn-ghost"
+                                  title={t('projects.delete')}
+                                  aria-label={`${t('projects.delete')} ${c.title}`}
+                                  onClick={() => void onDeleteStudy(c.id, c.title)}
+                                >
+                                  <IconTrash size={14} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* All Projects Directory */}
+          <section className="col gap-sm">
+            <h2 style={{ fontSize: 'var(--fs-md)' }}>
+              {t('projects.allProjectsCount', { count: projects.length })}
+            </h2>
+            <div className="projects-grid">
+              {projects.map((proj) => {
+                const projStudies = campaigns.filter((c) => (c.projectId ?? c.id) === proj.id)
+                const runningStudies = projStudies.filter((c) => c.status === 'running').length
+                const isSelected = proj.id === activeProject?.id
+                return (
+                  <div
+                    key={proj.id}
+                    className={`card project-card${isSelected ? ' is-active' : ''}`}
+                    onClick={() => void selectProject(proj.id)}
+                  >
+                    <div className="row gap-sm" style={{ alignItems: 'flex-start' }}>
+                      <div className="col gap-xs" style={{ flex: 1, minWidth: 0 }}>
+                        <div className="row gap-xs" style={{ alignItems: 'center' }}>
+                          <strong className="project-card-title">{proj.title}</strong>
+                          {runningStudies > 0 && (
+                            <span className="pill pill-info">{t('projects.runningBadge', { count: runningStudies })}</span>
+                          )}
+                        </div>
+                        <span className="muted" style={{ fontSize: 'var(--fs-xs)' }}>
+                          {proj.productTarget}
+                        </span>
+                      </div>
+                      <div className="row gap-xs" onClick={(e) => e.stopPropagation()}>
                         <button
+                          type="button"
                           className="btn btn-icon btn-ghost"
-                          title={t('projects.openResearchProject')}
-                          onClick={async () => {
-                            await selectCampaign(c.id)
-                            setView('dashboard')
-                          }}
+                          title={t('projects.openProjectFolder')}
+                          aria-label={`${t('projects.openProjectFolder')} ${proj.title}`}
+                          onClick={() => void onOpenProjectFolder(proj.id)}
                         >
-                          <IconPlay size={14} />
+                          <IconFolderOpen size={14} />
                         </button>
-                      )}
-                      <button
-                        className="btn btn-sm btn-ghost"
-                        title={t('projects.exportArchive')}
-                        onClick={() => onExportArchive(c.id)}
-                      >
-                        .scs
-                      </button>
-                      <button
-                        className="btn btn-icon btn-ghost"
-                        title={t('projects.delete')}
-                        onClick={() => onDelete(c.id, c.title)}
-                      >
-                        <IconTrash size={14} />
-                      </button>
+                        <button
+                          type="button"
+                          className="btn btn-icon btn-ghost"
+                          title={t('projects.deleteProject')}
+                          aria-label={`${t('projects.deleteProject')} ${proj.title}`}
+                          onClick={() => void onDeleteProject(proj)}
+                        >
+                          <IconTrash size={14} />
+                        </button>
+                      </div>
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                    <div className="project-card-folder faint" title={proj.folderPath}>
+                      <IconFolder size={12} />
+                      <span>{proj.folderPath}</span>
+                    </div>
+                    <div className="row gap-sm" style={{ fontSize: 'var(--fs-xs)', marginTop: 'auto' }}>
+                      <span className="muted">{t('projects.studyCountLabel', { count: projStudies.length })}</span>
+                      <span className="spacer" />
+                      <span className="faint">{timeAgo(proj.updatedAt)}</span>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        </>
       )}
 
-      {creating && <CampaignForm onClose={() => setCreating(false)} />}
+      {creatingProject && (
+        <ProjectForm
+          defaultWorkspaceRoot={defaultWorkspaceRoot}
+          onClose={() => setCreatingProject(false)}
+          onCreated={async (project, openNewStudy) => {
+            await refreshProjects()
+            await selectProject(project.id)
+            setCreatingProject(false)
+            if (openNewStudy) setCreatingStudyFor(project)
+          }}
+        />
+      )}
+
+      {editingProject && (
+        <EditProjectForm
+          project={editingProject}
+          onClose={() => setEditingProject(null)}
+          onSaved={async () => {
+            await refreshProjects()
+            setEditingProject(null)
+          }}
+        />
+      )}
+
+      {creatingStudyFor && (
+        <StudyForm
+          project={creatingStudyFor}
+          onClose={() => setCreatingStudyFor(null)}
+        />
+      )}
     </div>
+  )
+}
+
+function ProjectForm({
+  defaultWorkspaceRoot,
+  onClose,
+  onCreated
+}: {
+  defaultWorkspaceRoot: string
+  onClose: () => void
+  onCreated: (project: Project, openNewStudy: boolean) => Promise<void>
+}): JSX.Element {
+  const { t } = useI18n()
+  const [title, setTitle] = useState('')
+  const [productTarget, setProductTarget] = useState('')
+  const [description, setDescription] = useState('')
+  const [folderPath, setFolderPath] = useState('')
+  const [createFirstStudy, setCreateFirstStudy] = useState(true)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const pickFolder = async () => {
+    const picked = await window.api.pickProjectDirectory()
+    if (picked) setFolderPath(picked)
+  }
+
+  const submit = async () => {
+    if (submitting) return
+    const payload = {
+      title: (title.trim() || productTarget.trim()),
+      productTarget: (productTarget.trim() || title.trim()),
+      ...(description.trim() ? { description: description.trim() } : {}),
+      ...(folderPath.trim() ? { folderPath: folderPath.trim() } : {})
+    }
+    const parsed = projectInputSchema.safeParse(payload)
+    if (!parsed.success) {
+      setError(parsed.error.issues.map((i) => i.message).join('. '))
+      return
+    }
+    setSubmitting(true)
+    setError(null)
+    try {
+      const project = await window.api.createProject(payload)
+      await onCreated(project, createFirstStudy)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <Drawer
+      title={t('projects.createProjectTitle')}
+      subtitle={t('projects.createProjectSubtitle')}
+      onClose={() => { if (!submitting) onClose() }}
+    >
+      <div className="drawer-body col gap-md">
+        <div className="field">
+          <label htmlFor="new-project-title">{t('projects.projectNameLabel')}</label>
+          <input
+            id="new-project-title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={t('projects.projectNamePlaceholder')}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="new-project-product">{t('projects.productOrPhenotype')}</label>
+          <input
+            id="new-project-product"
+            value={productTarget}
+            onChange={(e) => setProductTarget(e.target.value)}
+            placeholder={t('projects.productExamples')}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="new-project-desc">{t('projects.projectDescriptionLabel')}</label>
+          <textarea
+            id="new-project-desc"
+            rows={3}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder={t('projects.projectDescriptionPlaceholder')}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="new-project-folder">{t('projects.projectFolderLabel')}</label>
+          <div className="row gap-sm">
+            <input
+              id="new-project-folder"
+              style={{ flex: 1 }}
+              value={folderPath}
+              onChange={(e) => setFolderPath(e.target.value)}
+              placeholder={defaultWorkspaceRoot || t('projects.defaultFolderPlaceholder')}
+            />
+            <button type="button" className="btn" onClick={() => void pickFolder()}>
+              <IconFolderOpen size={14} />{' '}{t('projects.chooseFolder')}
+            </button>
+          </div>
+          <span className="hint">{t('projects.projectFolderHint')}</span>
+        </div>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={createFirstStudy}
+            onChange={(e) => setCreateFirstStudy(e.target.checked)}
+          />{' '}
+          {t('projects.createFirstStudyAfterProject')}
+        </label>
+        {error && <div className="form-error" role="alert">{error}</div>}
+      </div>
+      <div className="drawer-footer">
+        <span className="spacer" />
+        <button type="button" className="btn" disabled={submitting} onClick={onClose}>
+          {t('common.cancel')}
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={submitting || (!title.trim() && !productTarget.trim())}
+          onClick={() => void submit()}
+        >
+          {submitting ? t('common.saving') : t('projects.createProjectAction')}
+        </button>
+      </div>
+    </Drawer>
+  )
+}
+
+function EditProjectForm({
+  project,
+  onClose,
+  onSaved
+}: {
+  project: Project
+  onClose: () => void
+  onSaved: () => Promise<void>
+}): JSX.Element {
+  const { t } = useI18n()
+  const [title, setTitle] = useState(project.title)
+  const [productTarget, setProductTarget] = useState(project.productTarget)
+  const [description, setDescription] = useState(project.description ?? '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = async () => {
+    if (saving || !title.trim() || !productTarget.trim()) return
+    setSaving(true)
+    setError(null)
+    try {
+      await window.api.updateProject(project.id, {
+        title: title.trim(),
+        productTarget: productTarget.trim(),
+        description: description.trim()
+      })
+      await onSaved()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Drawer
+      title={t('projects.editProject')}
+      subtitle={project.folderPath}
+      onClose={() => { if (!saving) onClose() }}
+    >
+      <div className="drawer-body col gap-md">
+        <div className="field">
+          <label htmlFor="edit-project-title">{t('projects.projectNameLabel')}</label>
+          <input id="edit-project-title" value={title} onChange={(e) => setTitle(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="edit-project-product">{t('projects.productOrPhenotype')}</label>
+          <input id="edit-project-product" value={productTarget} onChange={(e) => setProductTarget(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="edit-project-desc">{t('projects.projectDescriptionLabel')}</label>
+          <textarea id="edit-project-desc" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+        </div>
+        {error && <div className="form-error" role="alert">{error}</div>}
+      </div>
+      <div className="drawer-footer">
+        <span className="spacer" />
+        <button type="button" className="btn" disabled={saving} onClick={onClose}>{t('common.cancel')}</button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={saving || !title.trim() || !productTarget.trim()}
+          onClick={() => void submit()}
+        >
+          {saving ? t('common.saving') : t('common.save')}
+        </button>
+      </div>
+    </Drawer>
   )
 }
 
@@ -187,11 +715,11 @@ const DEPTHS = [
   }
 ] as const
 
-function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
+function StudyForm({ project, onClose }: { project: Project; onClose: () => void }): JSX.Element {
   const { t } = useI18n()
-  const { refreshCampaigns, selectCampaign, setView } = useStore()
+  const { refreshProjects, selectCampaign, setView } = useStore()
   const [step, setStep] = useState(0)
-  const [productTarget, setProductTarget] = useState('')
+  const [productTarget, setProductTarget] = useState(project.productTarget)
   const [title, setTitle] = useState('')
   const [objective, setObjective] = useState<EngineeringObjective>('increase-titer')
   const [goal, setGoal] = useState('')
@@ -231,6 +759,7 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
       parsedMaxTokens = num
     }
     const input: CreateCampaignInput = {
+      projectId: project.id,
       title: title.trim() || productTarget.trim(),
       productTarget: productTarget.trim(),
       objective,
@@ -263,7 +792,7 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
     setError(null)
     try {
       const campaign = await window.api.createCampaign(input)
-      await refreshCampaigns()
+      await refreshProjects()
       await selectCampaign(campaign.id)
       setView('hosts')
       onClose()
@@ -275,8 +804,8 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
   }
   return (
     <Drawer
-      title={t('projects.defineAResearchProject')}
-      subtitle={t('projects.formSubtitle')}
+      title={t('projects.newStudyTitle')}
+      subtitle={t('projects.newStudySubtitle', { project: project.title })}
       onClose={() => {
         if (!submitting) onClose()
       }}
@@ -284,6 +813,7 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
       <div className="wizard-steps">
         {[t('projects.researchGoal'), t('projects.experimentalReference'), t('projects.labConstraints')].map((label, i) => (
           <button
+            type="button"
             key={label}
             aria-current={step === i ? 'step' : undefined}
             disabled={submitting || (i > 0 && !validGoal) || (i > 1 && !validReference)}
@@ -301,6 +831,15 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
             <div className="section-intro">
               <h3>{t('projects.whatDoYouWantToImprove')}</h3>
               <p>{t('projects.describeTheProductionProblemInYour')}</p>
+            </div>
+            <div className="field">
+              <label htmlFor="project-title">{t('projects.studyNameOptional')}</label>
+              <input
+                id="project-title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={t('projects.studyNamePlaceholder')}
+              />
             </div>
             <div className="field">
               <label htmlFor="project-product">{t('projects.productOrPhenotype')}</label>
@@ -349,15 +888,6 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
                 placeholder={t('projects.whatLimitsProductionTodayWhatImprovement')}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="project-title">{t('projects.projectNameOptional')}</label>
-              <input
-                id="project-title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={t('projects.defaultsToTheProductOrPhenotype')}
               />
             </div>
           </div>
@@ -545,6 +1075,7 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
             <div className="col gap-sm">
               {DEPTHS.map((d, i) => (
                 <button
+                  type="button"
                   key={d.label}
                   aria-pressed={depth === i}
                   className={`depth-option ${depth === i ? 'selected' : ''}`}
@@ -626,16 +1157,18 @@ function CampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
         <span className="hint">{t('projects.stepOf3', { step: step + 1 })}</span>
         <span className="spacer" />
         {step > 0 && (
-          <button className="btn" disabled={submitting} onClick={() => setStep(step - 1)}>{t('projects.back')}</button>
+          <button type="button" className="btn" disabled={submitting} onClick={() => setStep(step - 1)}>{t('projects.back')}</button>
         )}
         {step < 2 ? (
           <button
+            type="button"
             className="btn btn-primary"
             disabled={step === 0 ? !validGoal : !validReference}
             onClick={() => setStep(step + 1)}
           >{t('projects.continue')}</button>
         ) : (
           <button
+            type="button"
             className="btn btn-primary"
             disabled={!validGoal || !validReference || submitting}
             onClick={() => void submit()}

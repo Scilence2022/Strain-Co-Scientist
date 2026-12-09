@@ -2,14 +2,24 @@ import { useEffect, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n'
 import { useStore, type ViewKey } from '../store/useStore'
-import { destinations, navigation } from '../navigation'
+import {
+  destinations,
+  projectNavigation,
+  studyAnalysisNavigation,
+  studyWorkflowNavigation,
+  type Destination
+} from '../navigation'
 import { computeSidebarIndicators } from '../sidebarStatus'
 import { ProjectPicker } from '../components/ProjectPicker'
-import { IconSettings, IconSidePanel } from '../components/Icons'
+import { BrandLogo } from '../components/BrandLogo'
+import { IconChevron, IconPlus, IconSettings, IconSidePanel } from '../components/Icons'
+
+const ANALYSIS_OPEN_KEY = 'sidebar-analysis-open'
 
 export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () => void }): JSX.Element {
   const { t, number } = useI18n()
   const [tip, setTip] = useState<{ key: ViewKey; position: CSSProperties } | null>(null)
+  const [analysisOpen, setAnalysisOpen] = useState(() => localStorage.getItem(ANALYSIS_OPEN_KEY) === 'true')
 
   useEffect(() => {
     const dismiss = (event: KeyboardEvent) => {
@@ -24,9 +34,42 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
     }
   }, [])
 
-  const { view, setView, snapshot, openDesign, campaigns, workspaceTasks, planningSuggestions } = useStore()
+  const {
+    view,
+    setView,
+    snapshot,
+    openDesign,
+    projects,
+    selectedProjectId,
+    campaigns,
+    selectedId,
+    selectCampaign,
+    requestCreateStudy,
+    workspaceTasks,
+    planningSuggestions
+  } = useStore()
+
+  // Auto-expand Analysis group when navigating directly to one of its views.
+  const inAnalysisView = studyAnalysisNavigation.some((item) => item.key === view)
+  useEffect(() => {
+    if (inAnalysisView && !analysisOpen) {
+      setAnalysisOpen(true)
+    }
+  }, [inAnalysisView, analysisOpen])
+
+  const toggleAnalysis = () => {
+    const next = !analysisOpen
+    setAnalysisOpen(next)
+    localStorage.setItem(ANALYSIS_OPEN_KEY, String(next))
+  }
+
+  const activeProject = projects.find((p) => p.id === selectedProjectId) ?? null
+  const projectStudies = activeProject
+    ? campaigns.filter((c) => (c.projectId ?? c.id) === activeProject.id)
+    : []
 
   const counts: Partial<Record<ViewKey, number>> = {
+    campaigns: projects.length || undefined,
     designs: snapshot?.designs.filter((d) => d.status !== 'rejected').length,
     tournament: snapshot?.matches.length,
     experiments: snapshot?.results?.length,
@@ -40,6 +83,9 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
     planningSuggestions,
     t
   })
+
+  const analysisRunning = studyAnalysisNavigation.some((item) => activity.has(item.key))
+  const analysisAttention = !analysisRunning && studyAnalysisNavigation.some((item) => attention.has(item.key))
 
   const purpose = (key: ViewKey) => t(`sidebar.purpose.${key}`)
   const showTip = (key: ViewKey, button: HTMLButtonElement) => {
@@ -71,6 +117,14 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
     openDesign(null)
     setView(next)
   }
+
+  const selectStudy = async (studyId: string) => {
+    setTip(null)
+    openDesign(null)
+    await selectCampaign(studyId)
+    if (view === 'campaigns') setView('dashboard')
+  }
+
   const toggleLabel = t(compact ? 'navigation.expandSidebar' : 'navigation.collapseSidebar')
   const taskSummary = t('sidebar.runningTasks', { count: runningCount })
 
@@ -80,54 +134,141 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
   const settingsRunning = activity.has('settings')
   const settingsAttention = attention.has('settings')
 
+  const renderNavItem = ({ key, label, icon: Icon }: Destination) => {
+    const name = t(label)
+    const count = counts[key]
+    const isRunning = activity.has(key)
+    const needsAttention = !isRunning && attention.has(key)
+    const details = count ? `${name} (${number(count)})` : name
+    return (
+      <button
+        key={key}
+        type="button"
+        className="nav-item"
+        aria-current={view === key ? 'page' : undefined}
+        aria-label={details}
+        {...tipProps(key)}
+        onClick={() => navigate(key)}
+      >
+        <span className="nav-symbol">
+          <Icon size={17} />
+          {compact && isRunning && <span className="nav-spinner nav-symbol-indicator" aria-hidden="true" />}
+          {compact && needsAttention && <span className="nav-attention nav-symbol-indicator" aria-hidden="true" />}
+        </span>
+        {!compact && <>
+          <span className="nav-label">{name}</span>
+          {(!!count || isRunning || needsAttention) && (
+            <span className="nav-trailing">
+              {!!count && <span className="nav-count">{number(count)}</span>}
+              {isRunning && <span className="nav-spinner" aria-hidden="true" />}
+              {needsAttention && <span className="nav-attention" aria-hidden="true" />}
+            </span>
+          )}
+        </>}
+      </button>
+    )
+  }
+
   return (
     <aside id="research-sidebar" className={`sidebar${compact ? ' compact' : ''}`}>
       <div className="brand" title="Strain Co-Scientist">
-        <div className="brand-mark"><Logo /></div>
+        <div className="brand-mark"><BrandLogo size={23} /></div>
         {!compact && <span className="brand-title">Strain Co-Scientist</span>}
       </div>
+
+      {/* 1. Top-level Project Switcher & Folder Actions */}
       {!compact && <ProjectPicker />}
+
       <nav className="nav" aria-label={t('navigation.mainNavigation')} onScroll={() => setTip(null)}>
-        {navigation.map((group) => (
-          <div className="nav-group" role="group" aria-label={t(group.label)} key={group.label}>
-            {!compact && <div className="nav-section" aria-hidden="true">{t(group.label)}</div>}
-            {group.items.map(({ key, label, icon: Icon }) => {
-              const name = t(label)
-              const count = counts[key]
-              const isRunning = activity.has(key)
-              const needsAttention = !isRunning && attention.has(key)
-              const details = count ? `${name} (${number(count)})` : name
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className="nav-item"
-                  aria-current={view === key ? 'page' : undefined}
-                  aria-label={details}
-                  {...tipProps(key)}
-                  onClick={() => navigate(key)}
-                >
-                  <span className="nav-symbol">
-                    <Icon size={17} />
-                    {compact && isRunning && <span className="nav-spinner nav-symbol-indicator" aria-hidden="true" />}
-                    {compact && needsAttention && <span className="nav-attention nav-symbol-indicator" aria-hidden="true" />}
-                  </span>
-                  {!compact && <>
-                    <span className="nav-label">{name}</span>
-                    {(!!count || isRunning || needsAttention) && (
-                      <span className="nav-trailing">
-                        {!!count && <span className="nav-count">{number(count)}</span>}
-                        {isRunning && <span className="nav-spinner" aria-hidden="true" />}
-                        {needsAttention && <span className="nav-attention" aria-hidden="true" />}
-                      </span>
-                    )}
-                  </>}
-                </button>
-              )
-            })}
+        {/* 2. Project-level shared modules (Project Hub, Shared Literature, Shared Knowledge) */}
+        <div className="nav-group" role="group" aria-label={t('navigation.projectSection')}>
+          {!compact && <div className="nav-section" aria-hidden="true">{t('navigation.projectAssets')}</div>}
+          {projectNavigation.map(renderNavItem)}
+        </div>
+
+        {/* 3. Studies inside the Active Project */}
+        {!compact && activeProject && (
+          <div className="nav-group nav-studies" role="group" aria-label={t('sidebar.studies')}>
+            <div className="nav-section nav-section-with-action">
+              <span>{t('sidebar.studies')}</span>
+              <span className="nav-section-line" aria-hidden="true" />
+              <button
+                type="button"
+                className="sidebar-mini-btn"
+                onClick={() => requestCreateStudy(activeProject.id)}
+                title={t('projects.newStudy')}
+                aria-label={t('projects.newStudy')}
+              >
+                <IconPlus size={13} />
+              </button>
+            </div>
+            {projectStudies.length === 0 ? (
+              <button
+                type="button"
+                className="nav-study-empty"
+                onClick={() => requestCreateStudy(activeProject.id)}
+              >
+                <IconPlus size={13} />
+                <span>{t('projects.createFirstStudy')}</span>
+              </button>
+            ) : (
+              <div className="study-list">
+                {projectStudies.map((study) => {
+                  const active = study.id === selectedId
+                  const running = study.status === 'running'
+                  return (
+                    <button
+                      key={study.id}
+                      type="button"
+                      className={`study-item${active ? ' is-active' : ''}`}
+                      aria-pressed={active}
+                      title={study.title}
+                      onClick={() => void selectStudy(study.id)}
+                    >
+                      {running ? (
+                        <span className="nav-spinner study-spinner" aria-hidden="true" />
+                      ) : (
+                        <span className={`study-dot status-${study.status}`} aria-hidden="true" />
+                      )}
+                      <span className="study-item-title">{study.title}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </div>
-        ))}
+        )}
+
+        {/* 4. Current Study DBTL Workflow */}
+        <div className="nav-group" role="group" aria-label={t('navigation.labWorkflow')}>
+          {!compact && <div className="nav-section" aria-hidden="true">{t('navigation.labWorkflow')}</div>}
+          {studyWorkflowNavigation.map(renderNavItem)}
+        </div>
+
+        {/* 5. Collapsible Analysis & Monitoring */}
+        <div className="nav-group" role="group" aria-label={t('navigation.analysis')}>
+          {!compact ? (
+            <>
+              <button
+                type="button"
+                className="nav-section-toggle"
+                aria-expanded={analysisOpen}
+                onClick={toggleAnalysis}
+              >
+                <IconChevron size={12} className={`nav-chevron${analysisOpen ? ' is-open' : ''}`} />
+                <span>{t('navigation.analysis')}</span>
+                <span className="nav-section-line" aria-hidden="true" />
+                {!analysisOpen && analysisRunning && <span className="nav-spinner" aria-hidden="true" />}
+                {!analysisOpen && analysisAttention && <span className="nav-attention" aria-hidden="true" />}
+              </button>
+              {analysisOpen && studyAnalysisNavigation.map(renderNavItem)}
+            </>
+          ) : (
+            studyAnalysisNavigation.map(renderNavItem)
+          )}
+        </div>
       </nav>
+
       <footer className="sidebar-footer">
         <div className="sidebar-activity" role="status" title={runningCount ? taskSummary : undefined}>
           {runningCount > 0 && <>
@@ -160,12 +301,20 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
               )}
             </>}
           </button>
-          <button type="button" className="sidebar-toggle" aria-label={toggleLabel}
-            title={toggleLabel} aria-expanded={!compact} aria-controls="research-sidebar" onClick={onToggle}>
+          <button
+            type="button"
+            className="sidebar-toggle"
+            aria-label={toggleLabel}
+            title={toggleLabel}
+            aria-expanded={!compact}
+            aria-controls="research-sidebar"
+            onClick={onToggle}
+          >
             <IconSidePanel size={17} compact={compact} />
           </button>
         </div>
       </footer>
+
       {tip && tipLabel && createPortal(
         <div className="sidebar-tip" style={tip.position} aria-hidden="true" role="tooltip">
           <strong>{t(tipLabel)}</strong>
@@ -180,22 +329,5 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
         document.body
       )}
     </aside>
-  )
-}
-
-function Logo(): JSX.Element {
-  return (
-    <svg aria-hidden="true" className="brand-logo" viewBox="0 0 24 24" fill="none">
-      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.5" />
-      {/* upturned mouth → smile */}
-      <path
-        d="M8 13.5c1.6 2.5 6.4 2.5 8 0"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-      <circle cx="9" cy="9.5" r="1.4" fill="currentColor" />
-      <circle cx="15" cy="9.5" r="1.4" fill="currentColor" />
-    </svg>
   )
 }
