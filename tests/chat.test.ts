@@ -18,7 +18,13 @@ vi.mock('electron', () => ({
   dialog: {}
 }))
 
-import { CHAT_BUILTIN_TOOLS, CHAT_WORKSPACE_SCOPE, type ChatMessage } from '../src/shared/chat'
+import {
+  CHAT_ALL_SCOPES,
+  CHAT_BUILTIN_TOOLS,
+  CHAT_WORKSPACE_SCOPE,
+  type ChatConversation,
+  type ChatMessage
+} from '../src/shared/chat'
 import {
   DEFAULT_ASSISTANT_SETTINGS,
   DEFAULT_TOURNAMENT_CONFIG,
@@ -672,11 +678,36 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
   })
 
   it('handles streaming events, context locking, and view merging in createChatStore', async () => {
+    const conv1: ChatConversation = {
+      id: 'conv1',
+      scopeId: 'camp1',
+      title: 'Thread 1',
+      createdAt: 1,
+      updatedAt: 1,
+      messageCount: 0
+    }
     const bridge = {
+      listChatConversations: vi.fn(async () => [conv1]),
+      createChatConversation: vi.fn(async (scopeId: string, title?: string) => ({
+        id: 'conv-created',
+        scopeId,
+        title: title ?? '',
+        createdAt: 5,
+        updatedAt: 5,
+        messageCount: 0
+      })),
+      updateChatConversation: vi.fn(async (id: string, patch: Partial<ChatConversation>) => ({
+        ...conv1,
+        id,
+        ...patch
+      })),
+      deleteChatConversation: vi.fn(async () => {}),
+      duplicateChatConversation: vi.fn(async () => ({ ...conv1, id: 'conv-branch', title: 'Thread 1 (Branch)' })),
       listChatMessages: vi.fn(async () => []),
       sendChatMessage: vi.fn(async (input) => ({
         id: 'assistant-1',
         scopeId: 'camp1',
+        conversationId: input.conversationId ?? 'conv-created',
         role: 'assistant' as const,
         content: 'Final answer',
         createdAt: 20,
@@ -691,17 +722,33 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
 
     const chatStore = createChatStore(() => bridge)
 
-    // Streaming upsert + delta + status + cleared events
+    // Streaming upsert + delta + status + cleared events scoped by conversationId
+    chatStore.getState().applyChatEvent({
+      kind: 'chat-conversation-upsert',
+      campaignId: 'camp1',
+      scopeId: 'camp1',
+      conversation: conv1
+    })
     chatStore.getState().applyChatEvent({
       kind: 'chat-message-upsert',
       campaignId: 'camp1',
       scopeId: 'camp1',
-      message: { id: 'm1', scopeId: 'camp1', role: 'assistant', content: 'Hel', createdAt: 10, status: 'streaming' }
+      conversationId: 'conv1',
+      message: {
+        id: 'm1',
+        scopeId: 'camp1',
+        conversationId: 'conv1',
+        role: 'assistant',
+        content: 'Hel',
+        createdAt: 10,
+        status: 'streaming'
+      }
     })
     chatStore.getState().applyChatEvent({
       kind: 'chat-delta',
       campaignId: 'camp1',
       scopeId: 'camp1',
+      conversationId: 'conv1',
       messageId: 'm1',
       delta: 'lo!'
     })
@@ -709,11 +756,25 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
       kind: 'chat-status',
       campaignId: 'camp1',
       scopeId: 'camp1',
+      conversationId: 'conv1',
       messageId: 'm1',
       phase: 'streaming'
     })
-    expect(chatStore.getState().messagesByScope['camp1'][0].content).toBe('Hello!')
-    expect(chatStore.getState().streamStatusByScope['camp1'].phase).toBe('streaming')
+    expect(chatStore.getState().messagesByConversation['conv1'][0].content).toBe('Hello!')
+    expect(chatStore.getState().streamStatusByConversation['conv1'].phase).toBe('streaming')
+
+    // Completing in background marks conversation unread until selected
+    chatStore.getState().applyChatEvent({
+      kind: 'chat-status',
+      campaignId: 'camp1',
+      scopeId: 'camp1',
+      conversationId: 'conv1',
+      messageId: 'm1',
+      phase: 'idle'
+    })
+    expect(chatStore.getState().unreadConversations['conv1']).toBe(true)
+    chatStore.getState().selectConversation('camp1', 'conv1')
+    expect(chatStore.getState().unreadConversations['conv1']).toBeUndefined()
 
     // Context locking & live context resolution
     const liveCtx = buildEffectiveAiContext({
@@ -738,14 +799,20 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     chatStore.getState().unlockContext()
     expect(chatStore.getState().lockedContext).toBeNull()
 
-    chatStore.getState().applyChatEvent({ kind: 'chat-cleared', campaignId: 'camp1', scopeId: 'camp1' })
-    expect(chatStore.getState().messagesByScope['camp1']).toEqual([])
+    chatStore.getState().applyChatEvent({
+      kind: 'chat-cleared',
+      campaignId: 'camp1',
+      scopeId: 'camp1',
+      conversationId: 'conv1'
+    })
+    expect(chatStore.getState().messagesByConversation['conv1']).toEqual([])
 
-    // Per-turn effort forwarding
+    // Per-turn effort + active conversationId forwarding
     await chatStore.getState().sendMessage('Deep check', liveCtx, { locale: 'en', useTools: false, effort: 'max' })
     expect(bridge.sendChatMessage).toHaveBeenLastCalledWith({
       content: 'Deep check',
       context: liveCtx,
+      conversationId: 'conv1',
       locale: 'en',
       useTools: false,
       effort: 'max'
@@ -1223,5 +1290,188 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     expect(addedPathway.title).toBe('Ddh bypass route')
     expect(addedPathway.reactions).toHaveLength(1)
     expect(afterPathwaySnap.campaign.engineering?.selectedPathwayId).toBe(addedPathway.id)
+  })
+
+  it('manages multiple conversations, parallel runs in the same campaign, branching, pinning, archiving, and cross-scope history search', async () => {
+    const root = await makeRoot()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+
+    const c1 = campaign('camp-par-1')
+    const c2 = campaign('camp-par-2')
+    store.upsertCampaign(c1)
+    store.upsertCampaign(c2)
+
+    const events: EngineEvent[] = []
+    let resolveConvA!: () => void
+    let resolveConvB!: () => void
+    const gateA = new Promise<void>((r) => {
+      resolveConvA = r
+    })
+    const gateB = new Promise<void>((r) => {
+      resolveConvB = r
+    })
+    let startedA = false
+    let startedB = false
+
+    const llm = {
+      complete: vi.fn(),
+      completeWithModel: vi.fn(async (_ref: unknown, req: any) => {
+        if (String(req.prompt).includes('Question A')) {
+          startedA = true
+          req.onDelta?.('Answer A part 1 ')
+          await new Promise<void>((resolve, reject) => {
+            req.signal?.addEventListener('abort', () => reject(new Error('Aborted A')))
+            gateA.then(resolve)
+          })
+          req.onDelta?.('part 2')
+          return { text: 'Answer A part 1 part 2', usage: { inputTokens: 10, outputTokens: 12 }, model: 'model-a' }
+        }
+        startedB = true
+        req.onDelta?.('Answer B ')
+        await new Promise<void>((resolve, reject) => {
+          req.signal?.addEventListener('abort', () => reject(new Error('Aborted B')))
+          gateB.then(resolve)
+        })
+        req.onDelta?.('done')
+        return { text: 'Answer B done', usage: { inputTokens: 15, outputTokens: 18 }, model: 'model-b' }
+      })
+    }
+
+    const literature = new LiteratureLibrary(store)
+    const fullText = new LiteratureFullText(store)
+    const knowledge = new KnowledgeEntries(store)
+    const knowledgeProposals = new KnowledgeProposals(store, knowledge)
+    const knowledgeRetrieval = new KnowledgeRetrieval(store, knowledge, fullText, literature)
+    const mcp = new McpManager({ enabled: false, url: '' }, { enabled: false, url: '' }, [])
+
+    const service = new ChatService({
+      store,
+      getLlm: () => llm as any,
+      getSettings: () => ({
+        ...DEFAULT_SETTINGS,
+        assistant: { ...DEFAULT_ASSISTANT_SETTINGS, enableTools: false, autoVerifyCitations: false }
+      }),
+      emit: (e) => events.push(e),
+      literature,
+      fullText,
+      knowledge,
+      knowledgeRetrieval,
+      knowledgeProposals,
+      mcp,
+      executors: {} as any
+    })
+
+    // Create two conversations in the SAME campaign and run them in parallel
+    const convA = await service.createConversation(c1.id, 'Pathway A exploration')
+    const convB = await service.createConversation(c1.id, 'Cofactor B check')
+    const convOther = await service.createConversation(c2.id, 'Other project thread')
+
+    const runA = service.sendMessage({
+      content: 'Question A about shikimate flux',
+      context: { view: 'designs', campaignId: c1.id },
+      conversationId: convA.id,
+      useTools: false
+    })
+    const runB = service.sendMessage({
+      content: 'Question B about NADPH balance',
+      context: { view: 'pathways', campaignId: c1.id },
+      conversationId: convB.id,
+      useTools: false
+    })
+
+    // Wait briefly so both parallel runs are in-flight simultaneously
+    await new Promise((r) => setTimeout(r, 20))
+    expect(startedA).toBe(true)
+    expect(startedB).toBe(true)
+
+    // Cancel convA while convB finishes normally — proving full parallel isolation!
+    service.cancelStream(c1.id, convA.id)
+    resolveConvB()
+    const [resA, resB] = await Promise.all([runA, runB])
+    resolveConvA()
+
+    expect(resA.status).toBe('cancelled')
+    expect(resA.conversationId).toBe(convA.id)
+    expect(resB.status).toBe('complete')
+    expect(resB.conversationId).toBe(convB.id)
+    expect(resB.content).toBe('Answer B done')
+
+    // Verify independent message lists per conversation
+    expect(service.listMessages(c1.id, convA.id).map((m) => m.role)).toEqual(['user', 'assistant'])
+    expect(service.listMessages(c1.id, convB.id).map((m) => m.role)).toEqual(['user', 'assistant'])
+
+    // Pinning, renaming, archiving, and sorting
+    await service.updateConversation(convA.id, { pinned: true, title: 'Pinned Shikimate' })
+    const listedC1 = service.listConversations(c1.id)
+    expect(listedC1[0].id).toBe(convA.id)
+    expect(listedC1[0].pinned).toBe(true)
+    expect(listedC1[0].title).toBe('Pinned Shikimate')
+
+    // Archive convA: hidden from default list, visible with includeArchived
+    await service.updateConversation(convA.id, { archived: true })
+    expect(service.listConversations(c1.id).map((c) => c.id)).toEqual([convB.id])
+    expect(service.listConversations(c1.id, { includeArchived: true }).map((c) => c.id)).toContain(convA.id)
+
+    // Cross-scope historical search matches both title and message contents
+    const searchMsgHits = service.listConversations(CHAT_ALL_SCOPES, { query: 'NADPH' })
+    expect(searchMsgHits.map((c) => c.id)).toEqual([convB.id])
+    const searchAll = service.listConversations(CHAT_ALL_SCOPES)
+    expect(searchAll.map((c) => c.id)).toContain(convB.id)
+    expect(searchAll.map((c) => c.id)).toContain(convOther.id)
+
+    // Branch / duplicate conversation (partial up to user message)
+    const convBMessages = service.listMessages(c1.id, convB.id)
+    const branch = await service.duplicateConversation(convB.id, convBMessages[0].id)
+    expect(branch.id).not.toBe(convB.id)
+    expect(branch.title).toContain('(Branch)')
+    expect(branch.messageCount).toBe(1)
+    expect(service.listMessages(c1.id, branch.id)).toHaveLength(1)
+
+    // Delete conversation removes its messages too
+    await service.deleteConversation(branch.id)
+    expect(store.getChatConversation(branch.id)).toBeNull()
+    expect(service.listMessages(c1.id, branch.id)).toEqual([])
+
+    // Campaign delete cascades to conversations & messages
+    await store.deleteCampaign(c1.id)
+    expect(service.listConversations(c1.id, { includeArchived: true })).toEqual([])
+    expect(service.listMessages(c1.id)).toEqual([])
+  })
+
+  it('validates all conversation management IPC channels', async () => {
+    electronMock.handlers.clear()
+    const chat = {
+      listConversations: vi.fn(() => []),
+      createConversation: vi.fn(async () => ({ id: 'c1' })),
+      updateConversation: vi.fn(async () => ({ id: 'c1' })),
+      deleteConversation: vi.fn(async () => {}),
+      duplicateConversation: vi.fn(async () => ({ id: 'c2' })),
+      listMessages: vi.fn(() => []),
+      sendMessage: vi.fn(async () => ({ id: 'm1' })),
+      cancelStream: vi.fn(),
+      clearMessages: vi.fn(async () => {}),
+      executeAction: vi.fn(async () => ({ id: 'm1' })),
+      dismissAction: vi.fn(async () => ({ id: 'm1' }))
+    }
+    registerIpc({ chat } as unknown as Engine, () => true)
+
+    await expect(electronMock.handlers.get('listChatConversations')!({}, '../bad')).rejects.toThrow(/Invalid/)
+    await electronMock.handlers.get('listChatConversations')!({}, CHAT_ALL_SCOPES, { includeArchived: true, query: 'lysine' })
+    expect(chat.listConversations).toHaveBeenCalledWith(CHAT_ALL_SCOPES, { includeArchived: true, query: 'lysine' })
+
+    await electronMock.handlers.get('createChatConversation')!({}, 'camp1', 'My Thread')
+    expect(chat.createConversation).toHaveBeenCalledWith('camp1', 'My Thread')
+
+    // Empty patch rejected
+    await expect(electronMock.handlers.get('updateChatConversation')!({}, 'conv1', {})).rejects.toThrow(/Invalid/)
+    await electronMock.handlers.get('updateChatConversation')!({}, 'conv1', { pinned: true, title: 'Renamed' })
+    expect(chat.updateConversation).toHaveBeenCalledWith('conv1', { pinned: true, title: 'Renamed' })
+
+    await electronMock.handlers.get('duplicateChatConversation')!({}, 'conv1', 'msg1')
+    expect(chat.duplicateConversation).toHaveBeenCalledWith('conv1', 'msg1')
+
+    await electronMock.handlers.get('deleteChatConversation')!({}, 'conv1')
+    expect(chat.deleteConversation).toHaveBeenCalledWith('conv1')
   })
 })

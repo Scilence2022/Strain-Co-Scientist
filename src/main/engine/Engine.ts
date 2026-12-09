@@ -318,6 +318,7 @@ export class Engine {
   async deleteCampaign(id: string): Promise<void> {
     this.deleting.add(id)
     this.planning.get(id)?.abort()
+    this.chat.cancelStream(id)
     this.fullText.forget(id)
     try {
       await this.stopCampaign(id)
