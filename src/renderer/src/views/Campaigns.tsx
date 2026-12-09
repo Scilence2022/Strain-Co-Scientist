@@ -178,7 +178,7 @@ export function Campaigns(): JSX.Element {
   return (
     <div className="page col gap-lg">
       <div className="row gap-sm wrap">
-        <h1 style={{ fontSize: 'var(--fs-xl)' }}>{t('common.researchProjects')}</h1>
+        <h1 style={{ fontSize: 'var(--fs-xl)' }}>{t('common.projectInfo')}</h1>
         <span className="spacer" />
         <button type="button" className="btn" onClick={() => void onAttachFolder()}>
           <IconFolderOpen size={15} />{' '}{t('projects.openExistingFolder')}

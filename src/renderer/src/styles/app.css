@@ -453,7 +453,11 @@ a {
 .study-table-wrap {
   border: 1px solid var(--border);
   border-radius: 8px;
-  overflow: hidden;
+  overflow-x: auto;
+}
+.study-table-wrap .table th,
+.study-table-wrap .table td:nth-child(n + 3) {
+  white-space: nowrap;
 }
 .study-empty-box {
   padding: 14px 16px;

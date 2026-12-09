@@ -69,7 +69,6 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
     : []
 
   const counts: Partial<Record<ViewKey, number>> = {
-    campaigns: projects.length || undefined,
     designs: snapshot?.designs.filter((d) => d.status !== 'rejected').length,
     tournament: snapshot?.matches.length,
     experiments: snapshot?.results?.length,
