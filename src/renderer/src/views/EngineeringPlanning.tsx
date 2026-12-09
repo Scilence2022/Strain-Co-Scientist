@@ -223,9 +223,12 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
     if (!hasKey) return
 
     const scopeId = chatScopeForCampaign(campaign.id)
-    const status = chat.streamStatusByScope[scopeId]
-    const msgs = chat.messagesByScope[scopeId] ?? []
-    if ((status && status.phase !== 'idle') || msgs.some((m) => m.status === 'streaming')) return
+    const activeConvId = chat.activeConversationIdByScope[scopeId]
+    const activeStatus = activeConvId ? chat.streamStatusByConversation[activeConvId] : undefined
+    const activeMsgs = activeConvId ? (chat.messagesByConversation[activeConvId] ?? []) : []
+    const activeBusy = Boolean(
+      (activeStatus && activeStatus.phase !== 'idle') || activeMsgs.some((m) => m.status === 'streaming')
+    )
 
     const ctx: ChatViewContext = {
       view: targetStage,
@@ -239,11 +242,19 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
           : `Pathways (${currentPathwayOpt?.title ?? 'none selected'})`
     }
     const prompt = t(targetStage === 'hosts' ? 'chat.prompt.recommendHost' : 'chat.prompt.recommendPathway')
-    void chat.sendMessage(prompt, ctx, {
-      locale,
-      useTools: settings?.assistant?.enableTools ?? true,
-      effort: settings?.assistant?.effort
-    })
+    void (async () => {
+      let targetConversationId = activeConvId ?? undefined
+      if (activeBusy || !targetConversationId) {
+        const created = await chat.createConversation(scopeId)
+        targetConversationId = created?.id
+      }
+      await chat.sendMessage(prompt, ctx, {
+        conversationId: targetConversationId,
+        locale,
+        useTools: settings?.assistant?.enableTools ?? true,
+        effort: settings?.assistant?.effort
+      })
+    })()
   }
 
   const saveFromBuilder = async (decision: EngineeringDecision): Promise<boolean> => {

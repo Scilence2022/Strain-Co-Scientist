@@ -91,14 +91,21 @@ const api: PreloadBridge = {
     ipcRenderer.invoke('removeStrainInstance', campaignId, strainId),
   reopenCampaign: (id) => ipcRenderer.invoke('reopenCampaign', id),
 
-  listChatMessages: (scopeId) => ipcRenderer.invoke('listChatMessages', scopeId),
+  listChatConversations: (scopeId, opts) => ipcRenderer.invoke('listChatConversations', scopeId, opts),
+  createChatConversation: (scopeId, title) => ipcRenderer.invoke('createChatConversation', scopeId, title),
+  updateChatConversation: (conversationId, patch) =>
+    ipcRenderer.invoke('updateChatConversation', conversationId, patch),
+  deleteChatConversation: (conversationId) => ipcRenderer.invoke('deleteChatConversation', conversationId),
+  duplicateChatConversation: (conversationId, upToMessageId) =>
+    ipcRenderer.invoke('duplicateChatConversation', conversationId, upToMessageId),
+  listChatMessages: (scopeId, conversationId) => ipcRenderer.invoke('listChatMessages', scopeId, conversationId),
   sendChatMessage: (input) => ipcRenderer.invoke('sendChatMessage', input),
-  cancelChatStream: (scopeId) => ipcRenderer.invoke('cancelChatStream', scopeId),
-  clearChatMessages: (scopeId) => ipcRenderer.invoke('clearChatMessages', scopeId),
-  executeChatAction: (scopeId, messageId, proposalId) =>
-    ipcRenderer.invoke('executeChatAction', scopeId, messageId, proposalId),
-  dismissChatAction: (scopeId, messageId, proposalId) =>
-    ipcRenderer.invoke('dismissChatAction', scopeId, messageId, proposalId),
+  cancelChatStream: (scopeId, conversationId) => ipcRenderer.invoke('cancelChatStream', scopeId, conversationId),
+  clearChatMessages: (scopeId, conversationId) => ipcRenderer.invoke('clearChatMessages', scopeId, conversationId),
+  executeChatAction: (scopeId, messageId, proposalId, conversationId) =>
+    ipcRenderer.invoke('executeChatAction', scopeId, messageId, proposalId, conversationId),
+  dismissChatAction: (scopeId, messageId, proposalId, conversationId) =>
+    ipcRenderer.invoke('dismissChatAction', scopeId, messageId, proposalId, conversationId),
 
   onEngineEvent: (handler: (event: EngineEvent) => void) => {
     const listener = (_e: unknown, event: EngineEvent): void => handler(event)

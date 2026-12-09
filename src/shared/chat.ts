@@ -4,6 +4,9 @@ import type { AssistantEffort, UiLocale } from './domain'
 /** Scope ID used when no research campaign is selected in the UI. */
 export const CHAT_WORKSPACE_SCOPE = '__workspace__'
 
+/** Virtual scope ID used to list historical conversations across all campaigns and workspace. */
+export const CHAT_ALL_SCOPES = '__all__'
+
 export const CHAT_TOOL_CATEGORIES = ['designs', 'literature', 'molecular', 'workspace'] as const
 export type ChatToolCategory = (typeof CHAT_TOOL_CATEGORIES)[number]
 
@@ -201,9 +204,34 @@ export type ChatMessageStatus = 'streaming' | 'complete' | 'cancelled' | 'error'
 
 export type ChatStreamPhase = 'idle' | 'planning' | 'tool-call' | 'streaming' | 'verifying-citations'
 
+export interface ChatConversation {
+  id: string
+  scopeId: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  pinned?: boolean
+  archived?: boolean
+  messageCount: number
+  lastMessagePreview?: string
+  lastModel?: string
+}
+
+export interface ListChatConversationsOptions {
+  includeArchived?: boolean
+  query?: string
+}
+
+export interface UpdateChatConversationInput {
+  title?: string
+  pinned?: boolean
+  archived?: boolean
+}
+
 export interface ChatMessage {
   id: string
   scopeId: string
+  conversationId?: string
   role: 'user' | 'assistant'
   content: string
   createdAt: number
@@ -220,6 +248,7 @@ export interface ChatMessage {
 export interface SendChatMessageInput {
   content: string
   context: ChatViewContext
+  conversationId?: string
   locale?: UiLocale
   useTools?: boolean
   effort?: AssistantEffort
@@ -229,6 +258,24 @@ const idSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/, 'Invalid identifier'
 const optionalNullableId = idSchema.nullable().optional()
 
 export const chatScopeIdSchema = z.union([z.literal(CHAT_WORKSPACE_SCOPE), idSchema])
+export const chatListScopeIdSchema = z.union([z.literal(CHAT_ALL_SCOPES), chatScopeIdSchema])
+export const chatConversationIdSchema = idSchema
+
+export const listChatConversationsOptionsSchema = z.object({
+  includeArchived: z.boolean().optional(),
+  query: z.string().max(300).optional()
+})
+
+export const updateChatConversationInputSchema = z
+  .object({
+    title: z.string().trim().min(1).max(160).optional(),
+    pinned: z.boolean().optional(),
+    archived: z.boolean().optional()
+  })
+  .refine(
+    (v) => v.title !== undefined || v.pinned !== undefined || v.archived !== undefined,
+    'At least one conversation field must be updated'
+  )
 
 export const chatViewContextSchema = z.object({
   view: z.enum(CHAT_VIEW_KEYS),
@@ -253,6 +300,7 @@ export const chatViewContextSchema = z.object({
 export const sendChatMessageInputSchema = z.object({
   content: z.string().max(20_000).trim().min(1),
   context: chatViewContextSchema,
+  conversationId: idSchema.optional(),
   locale: z.enum(['en', 'zh-CN']).optional(),
   useTools: z.boolean().optional(),
   effort: z.enum(['low', 'medium', 'high', 'max']).optional()
@@ -260,4 +308,16 @@ export const sendChatMessageInputSchema = z.object({
 
 export function chatScopeForCampaign(campaignId: string | null | undefined): string {
   return campaignId && campaignId.trim() ? campaignId : CHAT_WORKSPACE_SCOPE
+}
+
+export function deriveConversationTitle(content: string, maxLength = 48): string {
+  const firstLine = content
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/^#+\s*/, '').trim())
+    .find((line) => line.length > 0)
+  if (!firstLine) return ''
+  const compact = firstLine.replace(/\s+/g, ' ').trim()
+  if (compact.length <= maxLength) return compact
+  return `${compact.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`
 }

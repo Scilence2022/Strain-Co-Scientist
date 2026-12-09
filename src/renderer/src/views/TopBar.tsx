@@ -14,6 +14,17 @@ export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): J
   const { selectedId, selectedProjectId, projects, view, snapshot, settings, setView } = useStore()
   const chatOpen = useChatStore((s) => s.open)
   const toggleChat = useChatStore((s) => s.toggleOpen)
+  const runningChatCount = useChatStore((s) => {
+    const active = new Set<string>()
+    for (const [id, st] of Object.entries(s.streamStatusByConversation)) {
+      if (st.phase !== 'idle') active.add(id)
+    }
+    for (const [id, msgs] of Object.entries(s.messagesByConversation)) {
+      if (msgs.some((m) => m.status === 'streaming')) active.add(id)
+    }
+    return active.size
+  })
+  const unreadChatCount = useChatStore((s) => Object.keys(s.unreadConversations).length)
   const [busy, setBusy] = useState(false)
   const control = async (action: () => Promise<void> | null | undefined) => {
     if (busy) return
@@ -150,6 +161,14 @@ export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): J
         title={`${t('chat.toggle')} (${navigator.userAgent.includes('Mac') ? '⌘J' : 'Ctrl+J'})`}
       >
         <IconChat size={14} /> {t('chat.title')}
+        {runningChatCount > 0 ? (
+          <span className="chat-running-badge" title={t('chat.runningCount', { count: runningChatCount })}>
+            <span className="chat-pulse-dot" />
+            {runningChatCount}
+          </span>
+        ) : !chatOpen && unreadChatCount > 0 ? (
+          <span className="chat-unread-dot" aria-label={t('chat.unreadBadge')} />
+        ) : null}
       </button>
     </header>
   )

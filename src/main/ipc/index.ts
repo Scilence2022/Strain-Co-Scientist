@@ -215,12 +215,31 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     removeStrainInstance: (campaignId, strainId) => engine.removeStrainInstance(campaignId, strainId),
     reopenCampaign: (id) => engine.reopenCampaign(id),
 
-    listChatMessages: (scopeId) => engine.chat.listMessages(scopeId),
+    listChatConversations: (scopeId, opts) =>
+      opts !== undefined ? engine.chat.listConversations(scopeId, opts) : engine.chat.listConversations(scopeId),
+    createChatConversation: (scopeId, title) =>
+      title !== undefined ? engine.chat.createConversation(scopeId, title) : engine.chat.createConversation(scopeId),
+    updateChatConversation: (conversationId, patch) => engine.chat.updateConversation(conversationId, patch),
+    deleteChatConversation: (conversationId) => engine.chat.deleteConversation(conversationId),
+    duplicateChatConversation: (conversationId, upToMessageId) =>
+      upToMessageId !== undefined
+        ? engine.chat.duplicateConversation(conversationId, upToMessageId)
+        : engine.chat.duplicateConversation(conversationId),
+    listChatMessages: (scopeId, conversationId) =>
+      conversationId !== undefined ? engine.chat.listMessages(scopeId, conversationId) : engine.chat.listMessages(scopeId),
     sendChatMessage: (input) => engine.chat.sendMessage(input),
-    cancelChatStream: (scopeId) => engine.chat.cancelStream(scopeId),
-    clearChatMessages: (scopeId) => engine.chat.clearMessages(scopeId),
-    executeChatAction: (scopeId, messageId, proposalId) => engine.chat.executeAction(scopeId, messageId, proposalId),
-    dismissChatAction: (scopeId, messageId, proposalId) => engine.chat.dismissAction(scopeId, messageId, proposalId)
+    cancelChatStream: (scopeId, conversationId) =>
+      conversationId !== undefined ? engine.chat.cancelStream(scopeId, conversationId) : engine.chat.cancelStream(scopeId),
+    clearChatMessages: (scopeId, conversationId) =>
+      conversationId !== undefined ? engine.chat.clearMessages(scopeId, conversationId) : engine.chat.clearMessages(scopeId),
+    executeChatAction: (scopeId, messageId, proposalId, conversationId) =>
+      conversationId !== undefined
+        ? engine.chat.executeAction(scopeId, messageId, proposalId, conversationId)
+        : engine.chat.executeAction(scopeId, messageId, proposalId),
+    dismissChatAction: (scopeId, messageId, proposalId, conversationId) =>
+      conversationId !== undefined
+        ? engine.chat.dismissAction(scopeId, messageId, proposalId, conversationId)
+        : engine.chat.dismissAction(scopeId, messageId, proposalId)
   }
 
   for (const [channel, handler] of Object.entries(handlers)) {

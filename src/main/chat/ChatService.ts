@@ -1,11 +1,14 @@
 import {
   CHAT_WORKSPACE_SCOPE,
   chatScopeForCampaign,
+  deriveConversationTitle,
+  type ChatConversation,
   type ChatMessage,
   type ChatStreamPhase,
   type ChatToolTrace,
-  type ChatViewContext,
-  type SendChatMessageInput
+  type ListChatConversationsOptions,
+  type SendChatMessageInput,
+  type UpdateChatConversationInput
 } from '@shared/chat'
 import {
   DEFAULT_ASSISTANT_SETTINGS,
@@ -19,6 +22,7 @@ import { getProvider, getProviderProfile } from '@shared/providers'
 import { parseJsonLoose, type ChatTurnMessage, type LLMClient, type LLMResponse } from '../llm'
 import type { McpManager } from '../mcp/McpManager'
 import type { Store } from '../memory/Store'
+import { legacyConversationId } from '../memory/SqliteStorage'
 import type { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
 import type { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
 import type { KnowledgeRetrieval } from '../knowledge/KnowledgeRetrieval'
@@ -203,36 +207,152 @@ ${contextBlock}
 ${toolObservations.length ? `\nTOOL OBSERVATIONS:\n${toolObservations.join('\n\n')}` : ''}`
 }
 
+function previewOf(content: string): string | undefined {
+  const compact = content.replace(/\s+/g, ' ').trim()
+  return compact ? compact.slice(0, 120) : undefined
+}
+
 export class ChatService {
-  private activeRuns = new Map<string, AbortController>()
+  private activeRuns = new Map<string, { controller: AbortController; scopeId: string }>()
 
   constructor(private readonly deps: ChatServiceDeps) {}
 
-  listMessages(scopeId: string): ChatMessage[] {
-    return this.deps.store.listChatMessages(scopeId)
+  listConversations(scopeId: string, opts?: ListChatConversationsOptions): ChatConversation[] {
+    return this.deps.store.listChatConversations(scopeId, opts)
   }
 
-  async clearMessages(scopeId: string): Promise<void> {
-    this.cancelStream(scopeId)
-    await this.deps.store.clearChatMessages(scopeId)
+  async createConversation(scopeId: string, title?: string): Promise<ChatConversation> {
+    const now = Date.now()
+    const conversation: ChatConversation = {
+      id: genId(12),
+      scopeId,
+      title: title?.trim() ?? '',
+      createdAt: now,
+      updatedAt: now,
+      pinned: false,
+      archived: false,
+      messageCount: 0
+    }
+    await this.deps.store.upsertChatConversation(conversation)
+    this.emitConversationUpsert(conversation)
+    return conversation
+  }
+
+  async updateConversation(
+    conversationId: string,
+    patch: UpdateChatConversationInput
+  ): Promise<ChatConversation> {
+    const existing = this.deps.store.getChatConversation(conversationId)
+    if (!existing) throw new Error('Chat conversation not found')
+    const updated: ChatConversation = {
+      ...existing,
+      ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
+      ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+      ...(patch.archived !== undefined ? { archived: patch.archived } : {})
+    }
+    await this.deps.store.upsertChatConversation(updated)
+    this.emitConversationUpsert(updated)
+    return updated
+  }
+
+  async deleteConversation(conversationId: string): Promise<void> {
+    const existing = this.deps.store.getChatConversation(conversationId)
+    this.cancelStream(existing?.scopeId ?? CHAT_WORKSPACE_SCOPE, conversationId)
+    if (!existing) return
+    await this.deps.store.deleteChatConversation(conversationId)
     this.deps.emit({
-      kind: 'chat-cleared',
-      campaignId: scopeId,
-      scopeId
+      kind: 'chat-conversation-deleted',
+      campaignId: existing.scopeId,
+      scopeId: existing.scopeId,
+      conversationId
     })
   }
 
-  cancelStream(scopeId: string): void {
-    const controller = this.activeRuns.get(scopeId)
-    if (controller) {
-      controller.abort(new Error('Cancelled by user'))
-      this.activeRuns.delete(scopeId)
+  async duplicateConversation(conversationId: string, upToMessageId?: string): Promise<ChatConversation> {
+    const source = this.deps.store.getChatConversation(conversationId)
+    if (!source) throw new Error('Chat conversation not found')
+    const sourceMessages = this.deps.store.listChatMessages(source.scopeId, 500, conversationId)
+    let toCopy = sourceMessages
+    if (upToMessageId) {
+      const idx = sourceMessages.findIndex((m) => m.id === upToMessageId)
+      if (idx < 0) throw new Error('Chat message not found')
+      toCopy = sourceMessages.slice(0, idx + 1)
+    }
+    toCopy = toCopy.filter((m) => m.status !== 'streaming' || m.content.trim().length > 0)
+
+    const now = Date.now()
+    const newId = genId(12)
+    const clonedMessages: ChatMessage[] = toCopy.map((msg, i) => ({
+      ...structuredClone(msg),
+      id: genId(12),
+      conversationId: newId,
+      createdAt: now + i,
+      status: msg.status === 'streaming' ? 'complete' : msg.status
+    }))
+
+    const lastMsg = clonedMessages[clonedMessages.length - 1]
+    const lastWithModel = [...clonedMessages].reverse().find((m) => m.model)
+    const baseTitle = source.title.trim()
+    const newConversation: ChatConversation = {
+      id: newId,
+      scopeId: source.scopeId,
+      title: baseTitle ? `${baseTitle} (Branch)` : '',
+      createdAt: now,
+      updatedAt: now,
+      pinned: false,
+      archived: false,
+      messageCount: clonedMessages.length,
+      ...(lastMsg ? { lastMessagePreview: previewOf(lastMsg.content) } : {}),
+      ...(lastWithModel?.model ? { lastModel: lastWithModel.model } : {})
+    }
+
+    await this.deps.store.upsertChatConversation(newConversation)
+    for (const msg of clonedMessages) {
+      await this.deps.store.upsertChatMessage(msg)
+    }
+    this.emitConversationUpsert(newConversation)
+    return newConversation
+  }
+
+  listMessages(scopeId: string, conversationId?: string): ChatMessage[] {
+    return this.deps.store.listChatMessages(scopeId, 200, conversationId)
+  }
+
+  async clearMessages(scopeId: string, conversationId?: string): Promise<void> {
+    this.cancelStream(scopeId, conversationId)
+    await this.deps.store.clearChatMessages(scopeId, conversationId)
+    this.deps.emit({
+      kind: 'chat-cleared',
+      campaignId: scopeId,
+      scopeId,
+      ...(conversationId ? { conversationId } : {})
+    })
+    if (conversationId) {
+      const updated = this.deps.store.getChatConversation(conversationId)
+      if (updated) this.emitConversationUpsert(updated)
+    }
+  }
+
+  cancelStream(scopeId: string, conversationId?: string): void {
+    if (conversationId) {
+      const run = this.activeRuns.get(conversationId)
+      if (run) {
+        run.controller.abort(new Error('Cancelled by user'))
+        this.activeRuns.delete(conversationId)
+      }
+      return
+    }
+    for (const [convId, run] of Array.from(this.activeRuns.entries())) {
+      if (run.scopeId === scopeId) {
+        run.controller.abort(new Error('Cancelled by user'))
+        this.activeRuns.delete(convId)
+      }
     }
   }
 
   async shutdown(): Promise<void> {
-    for (const controller of this.activeRuns.values()) {
-      controller.abort(new Error('Application shutting down'))
+    for (const run of this.activeRuns.values()) {
+      run.controller.abort(new Error('Application shutting down'))
     }
     this.activeRuns.clear()
   }
@@ -241,21 +361,63 @@ export class ChatService {
     const scopeId = chatScopeForCampaign(input.context.campaignId)
     const campaignId = scopeId === CHAT_WORKSPACE_SCOPE ? null : scopeId
 
-    // Cancel any existing in-flight run for this scope so turns stay sequential.
-    this.cancelStream(scopeId)
+    const now = Date.now()
+    let conversation: ChatConversation
+    if (input.conversationId) {
+      const existing = this.deps.store.getChatConversation(input.conversationId)
+      if (existing) {
+        conversation = existing
+      } else {
+        conversation = {
+          id: input.conversationId,
+          scopeId,
+          title: deriveConversationTitle(input.content),
+          createdAt: now,
+          updatedAt: now,
+          pinned: false,
+          archived: false,
+          messageCount: 0
+        }
+        await this.deps.store.upsertChatConversation(conversation)
+      }
+    } else {
+      const existingList = this.deps.store.listChatConversations(scopeId)
+      if (existingList.length > 0) {
+        conversation = existingList[0]
+      } else {
+        conversation = {
+          id: genId(12),
+          scopeId,
+          title: deriveConversationTitle(input.content),
+          createdAt: now,
+          updatedAt: now,
+          pinned: false,
+          archived: false,
+          messageCount: 0
+        }
+        await this.deps.store.upsertChatConversation(conversation)
+      }
+    }
+
+    const conversationId = conversation.id
+    const effectiveScopeId = conversation.scopeId
+    const effectiveCampaignId = effectiveScopeId === CHAT_WORKSPACE_SCOPE ? null : effectiveScopeId
+
+    // Cancel any existing in-flight run for THIS conversation only; other conversations run in parallel.
+    this.cancelStream(effectiveScopeId, conversationId)
     const controller = new AbortController()
-    this.activeRuns.set(scopeId, controller)
+    this.activeRuns.set(conversationId, { controller, scopeId: effectiveScopeId })
 
     const settings = this.deps.getSettings()
     const assistant = resolveAssistantSettings(settings)
     const chatRef = resolveChatModel(settings)
-    const priorMessages = this.deps.store.listChatMessages(scopeId)
+    const priorMessages = this.deps.store.listChatMessages(effectiveScopeId, 200, conversationId)
     const history = buildConversationHistory(priorMessages, assistant.maxHistoryMessages)
 
-    const now = Date.now()
     const userMessage: ChatMessage = {
       id: genId(12),
-      scopeId,
+      scopeId: effectiveScopeId,
+      conversationId,
       role: 'user',
       content: input.content,
       createdAt: now,
@@ -263,11 +425,12 @@ export class ChatService {
       context: input.context
     }
     await this.deps.store.upsertChatMessage(userMessage)
-    this.emitUpsert(scopeId, userMessage)
+    this.emitUpsert(effectiveScopeId, conversationId, userMessage)
 
     const assistantMessage: ChatMessage = {
       id: genId(12),
-      scopeId,
+      scopeId: effectiveScopeId,
+      conversationId,
       role: 'assistant',
       content: '',
       createdAt: now + 1,
@@ -275,7 +438,18 @@ export class ChatService {
       context: input.context
     }
     await this.deps.store.upsertChatMessage(assistantMessage)
-    this.emitUpsert(scopeId, assistantMessage)
+    this.emitUpsert(effectiveScopeId, conversationId, assistantMessage)
+
+    conversation = {
+      ...conversation,
+      title: conversation.title.trim() ? conversation.title : deriveConversationTitle(input.content),
+      archived: false,
+      updatedAt: now + 1,
+      messageCount: priorMessages.length + 2,
+      lastMessagePreview: previewOf(input.content)
+    }
+    await this.deps.store.upsertChatConversation(conversation)
+    this.emitConversationUpsert(conversation)
 
     try {
       const contextBlock = await assembleChatContext(input.context, {
@@ -290,9 +464,10 @@ export class ChatService {
         !shouldUseTools
           ? { toolTraces: [] as ChatToolTrace[], observations: [] as string[] }
           : await this.planAndRunTools(
-              scopeId,
+              effectiveScopeId,
+              conversationId,
               assistantMessage.id,
-              campaignId,
+              effectiveCampaignId,
               input.content,
               contextBlock,
               controller.signal,
@@ -303,9 +478,22 @@ export class ChatService {
 
       controller.signal.throwIfAborted()
 
-      this.emitStatus(scopeId, assistantMessage.id, 'streaming', undefined, toolTraces.length ? toolTraces : undefined)
+      this.emitStatus(
+        effectiveScopeId,
+        conversationId,
+        assistantMessage.id,
+        'streaming',
+        undefined,
+        toolTraces.length ? toolTraces : undefined
+      )
 
-      const system = buildSystemPrompt(input.locale, contextBlock, observations, Boolean(campaignId), assistant)
+      const system = buildSystemPrompt(
+        input.locale,
+        contextBlock,
+        observations,
+        Boolean(effectiveCampaignId ?? campaignId),
+        assistant
+      )
       const messages: ChatTurnMessage[] = [...history, { role: 'user', content: input.content }]
 
       const onDelta = (delta: string) => {
@@ -313,8 +501,9 @@ export class ChatService {
         assistantMessage.content += delta
         this.deps.emit({
           kind: 'chat-delta',
-          campaignId: scopeId,
-          scopeId,
+          campaignId: effectiveScopeId,
+          scopeId: effectiveScopeId,
+          conversationId,
           messageId: assistantMessage.id,
           delta
         })
@@ -338,7 +527,7 @@ export class ChatService {
 
       const extracted = extractActionProposals(
         assistantMessage.content,
-        campaignId,
+        effectiveCampaignId,
         this.deps.store
       )
       assistantMessage.content = extracted.displayContent
@@ -355,16 +544,19 @@ export class ChatService {
       }
 
       if (assistant.autoVerifyCitations && /\b10\.\d{4,9}\//i.test(assistantMessage.content)) {
-        this.emitStatus(scopeId, assistantMessage.id, 'verifying-citations')
-        const libraryRecords = campaignId ? await this.deps.literature.list(campaignId).catch(() => []) : []
+        this.emitStatus(effectiveScopeId, conversationId, assistantMessage.id, 'verifying-citations')
+        const libraryRecords = effectiveCampaignId
+          ? await this.deps.literature.list(effectiveCampaignId).catch(() => [])
+          : []
         const checks = await verifyChatCitations(assistantMessage.content, libraryRecords, controller.signal)
         if (checks.length) assistantMessage.citations = checks
       }
 
       assistantMessage.status = 'complete'
       await this.deps.store.upsertChatMessage(assistantMessage)
-      this.emitUpsert(scopeId, assistantMessage)
-      this.emitStatus(scopeId, assistantMessage.id, 'idle')
+      this.emitUpsert(effectiveScopeId, conversationId, assistantMessage)
+      await this.refreshConversationMeta(conversationId, assistantMessage)
+      this.emitStatus(effectiveScopeId, conversationId, assistantMessage.id, 'idle')
       return assistantMessage
     } catch (err) {
       if (controller.signal.aborted) {
@@ -375,18 +567,24 @@ export class ChatService {
         assistantMessage.error = redactError(rawMsg, settings, chatRef)
       }
       await this.deps.store.upsertChatMessage(assistantMessage)
-      this.emitUpsert(scopeId, assistantMessage)
-      this.emitStatus(scopeId, assistantMessage.id, 'idle')
+      this.emitUpsert(effectiveScopeId, conversationId, assistantMessage)
+      await this.refreshConversationMeta(conversationId, assistantMessage)
+      this.emitStatus(effectiveScopeId, conversationId, assistantMessage.id, 'idle')
       return assistantMessage
     } finally {
-      if (this.activeRuns.get(scopeId) === controller) {
-        this.activeRuns.delete(scopeId)
+      if (this.activeRuns.get(conversationId)?.controller === controller) {
+        this.activeRuns.delete(conversationId)
       }
     }
   }
 
-  async executeAction(scopeId: string, messageId: string, proposalId: string): Promise<ChatMessage> {
-    const messages = this.deps.store.listChatMessages(scopeId)
+  async executeAction(
+    scopeId: string,
+    messageId: string,
+    proposalId: string,
+    conversationId?: string
+  ): Promise<ChatMessage> {
+    const messages = this.deps.store.listChatMessages(scopeId, 200, conversationId)
     const message = messages.find((m) => m.id === messageId)
     if (!message) throw new Error('Chat message not found')
     const proposal = message.proposals?.find((p) => p.id === proposalId)
@@ -404,27 +602,48 @@ export class ChatService {
       proposal.error = err instanceof Error ? err.message : String(err)
     }
 
+    const convId = message.conversationId || conversationId || legacyConversationId(scopeId)
     await this.deps.store.upsertChatMessage(message)
-    this.emitUpsert(scopeId, message)
+    this.emitUpsert(scopeId, convId, message)
     return message
   }
 
-  async dismissAction(scopeId: string, messageId: string, proposalId: string): Promise<ChatMessage> {
-    const messages = this.deps.store.listChatMessages(scopeId)
+  async dismissAction(
+    scopeId: string,
+    messageId: string,
+    proposalId: string,
+    conversationId?: string
+  ): Promise<ChatMessage> {
+    const messages = this.deps.store.listChatMessages(scopeId, 200, conversationId)
     const message = messages.find((m) => m.id === messageId)
     if (!message) throw new Error('Chat message not found')
     const proposal = message.proposals?.find((p) => p.id === proposalId)
     if (!proposal) throw new Error('Action proposal not found')
     if (proposal.status === 'pending' || proposal.status === 'failed') {
       proposal.status = 'dismissed'
+      const convId = message.conversationId || conversationId || legacyConversationId(scopeId)
       await this.deps.store.upsertChatMessage(message)
-      this.emitUpsert(scopeId, message)
+      this.emitUpsert(scopeId, convId, message)
     }
     return message
   }
 
+  private async refreshConversationMeta(conversationId: string, latestMessage: ChatMessage): Promise<void> {
+    const current = this.deps.store.getChatConversation(conversationId)
+    if (!current) return
+    const updated: ChatConversation = {
+      ...current,
+      updatedAt: Date.now(),
+      ...(latestMessage.content.trim() ? { lastMessagePreview: previewOf(latestMessage.content) } : {}),
+      ...(latestMessage.model ? { lastModel: latestMessage.model } : {})
+    }
+    await this.deps.store.upsertChatConversation(updated)
+    this.emitConversationUpsert(updated)
+  }
+
   private async planAndRunTools(
     scopeId: string,
+    conversationId: string,
     messageId: string,
     campaignId: string | null,
     question: string,
@@ -458,7 +677,7 @@ export class ChatService {
 
     for (let step = 0; step < maxSteps; step++) {
       signal.throwIfAborted()
-      this.emitStatus(scopeId, messageId, 'planning')
+      this.emitStatus(scopeId, conversationId, messageId, 'planning')
 
       const prompt = `USER QUESTION:
 ${question}
@@ -503,7 +722,7 @@ Return STRICT JSON ONLY:
 
       if (!plan?.needTools || calls.length === 0) break
 
-      this.emitStatus(scopeId, messageId, 'tool-call', calls.map((c) => c.tool).join(', '))
+      this.emitStatus(scopeId, conversationId, messageId, 'tool-call', calls.map((c) => c.tool).join(', '))
 
       const results = await Promise.all(
         calls.map((call) => executeChatTool(call, campaignId, toolDeps, mcpTools, toolOptions))
@@ -512,7 +731,7 @@ Return STRICT JSON ONLY:
         toolTraces.push(r.trace)
         observations.push(r.observation)
       }
-      this.emitStatus(scopeId, messageId, 'tool-call', undefined, toolTraces)
+      this.emitStatus(scopeId, conversationId, messageId, 'tool-call', undefined, toolTraces)
     }
 
     return { toolTraces, observations }
@@ -529,17 +748,28 @@ Return STRICT JSON ONLY:
     return client.complete({ ...req, agent: 'reflection', model: ref.model })
   }
 
-  private emitUpsert(scopeId: string, message: ChatMessage): void {
+  private emitConversationUpsert(conversation: ChatConversation): void {
+    this.deps.emit({
+      kind: 'chat-conversation-upsert',
+      campaignId: conversation.scopeId,
+      scopeId: conversation.scopeId,
+      conversation: structuredClone(conversation)
+    })
+  }
+
+  private emitUpsert(scopeId: string, conversationId: string, message: ChatMessage): void {
     this.deps.emit({
       kind: 'chat-message-upsert',
       campaignId: scopeId,
       scopeId,
+      conversationId,
       message: structuredClone(message)
     })
   }
 
   private emitStatus(
     scopeId: string,
+    conversationId: string,
     messageId: string,
     phase: ChatStreamPhase,
     detail?: string,
@@ -549,6 +779,7 @@ Return STRICT JSON ONLY:
       kind: 'chat-status',
       campaignId: scopeId,
       scopeId,
+      conversationId,
       messageId,
       phase,
       ...(detail ? { detail } : {}),

@@ -321,6 +321,7 @@ export class Engine {
     for (const study of studies) {
       this.deleting.add(study.id)
       this.planning.get(study.id)?.abort()
+      this.chat.cancelStream(study.id)
     }
     this.fullText.forget(projectId)
     try {
@@ -380,6 +381,7 @@ export class Engine {
   async deleteCampaign(id: string): Promise<void> {
     this.deleting.add(id)
     this.planning.get(id)?.abort()
+    this.chat.cancelStream(id)
     const existing = this.store.getCampaign(id)
     const projectId = existing?.projectId ?? id
     const siblings = this.store.listCampaigns().filter((c) => c.id !== id && (c.projectId ?? c.id) === projectId)

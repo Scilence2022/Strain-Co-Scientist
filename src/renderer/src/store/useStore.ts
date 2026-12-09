@@ -379,6 +379,8 @@ export function createAppStore(bridge: () => PreloadBridge) {
           return
         }
         if (
+          event.kind === 'chat-conversation-upsert' ||
+          event.kind === 'chat-conversation-deleted' ||
           event.kind === 'chat-message-upsert' ||
           event.kind === 'chat-delta' ||
           event.kind === 'chat-status' ||
@@ -443,6 +445,8 @@ function patchSnapshot(snap: CampaignSnapshot, event: EngineEvent): CampaignSnap
       calibration: [...(snap.calibration ?? []).filter((c) => c.at !== event.calibration.at || c.cycle !== event.calibration.cycle), event.calibration]
     }
     case 'usage-updated': return { ...snap, usage: event.usage }
+    case 'chat-conversation-upsert':
+    case 'chat-conversation-deleted':
     case 'chat-message-upsert':
     case 'chat-delta':
     case 'chat-status':

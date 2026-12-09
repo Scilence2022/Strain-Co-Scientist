@@ -12,7 +12,14 @@ import {
   literatureQuerySchema, literatureResearchStatusSchema
 } from './literature'
 import { COFACTORS, MAX_PATHWAY_REACTIONS, METABOLIC_TARGET_CATEGORIES, PATHWAY_EVIDENCE, YIELD_KINDS } from './engineering'
-import { chatScopeIdSchema, sendChatMessageInputSchema } from './chat'
+import {
+  chatConversationIdSchema,
+  chatListScopeIdSchema,
+  chatScopeIdSchema,
+  listChatConversationsOptionsSchema,
+  sendChatMessageInputSchema,
+  updateChatConversationInputSchema
+} from './chat'
 
 const text = z.string().max(100_000)
 const required = text.trim().min(1)
@@ -356,10 +363,39 @@ export const ipcArguments: Record<IpcApiChannel, z.ZodTypeAny> = {
   saveStrainInstance: z.tuple([strainInstanceInputSchema]),
   removeStrainInstance: z.tuple([id, id]),
   exportFile: z.tuple([z.object({ defaultName: required, contents: z.string().max(50_000_000), filters: z.array(z.object({ name: required, extensions: z.array(required).min(1) })).optional() })]),
-  listChatMessages: z.tuple([chatScopeIdSchema]),
+  listChatConversations: z.union([
+    z.tuple([chatListScopeIdSchema]),
+    z.tuple([chatListScopeIdSchema, listChatConversationsOptionsSchema.optional()])
+  ]),
+  createChatConversation: z.union([
+    z.tuple([chatScopeIdSchema]),
+    z.tuple([chatScopeIdSchema, z.string().trim().max(160).optional()])
+  ]),
+  updateChatConversation: z.tuple([chatConversationIdSchema, updateChatConversationInputSchema]),
+  deleteChatConversation: z.tuple([chatConversationIdSchema]),
+  duplicateChatConversation: z.union([
+    z.tuple([chatConversationIdSchema]),
+    z.tuple([chatConversationIdSchema, id.optional()])
+  ]),
+  listChatMessages: z.union([
+    z.tuple([chatScopeIdSchema]),
+    z.tuple([chatScopeIdSchema, chatConversationIdSchema.optional()])
+  ]),
   sendChatMessage: z.tuple([sendChatMessageInputSchema]),
-  cancelChatStream: z.tuple([chatScopeIdSchema]),
-  clearChatMessages: z.tuple([chatScopeIdSchema]),
-  executeChatAction: z.tuple([chatScopeIdSchema, id, id]),
-  dismissChatAction: z.tuple([chatScopeIdSchema, id, id])
+  cancelChatStream: z.union([
+    z.tuple([chatScopeIdSchema]),
+    z.tuple([chatScopeIdSchema, chatConversationIdSchema.optional()])
+  ]),
+  clearChatMessages: z.union([
+    z.tuple([chatScopeIdSchema]),
+    z.tuple([chatScopeIdSchema, chatConversationIdSchema.optional()])
+  ]),
+  executeChatAction: z.union([
+    z.tuple([chatScopeIdSchema, id, id]),
+    z.tuple([chatScopeIdSchema, id, id, chatConversationIdSchema.optional()])
+  ]),
+  dismissChatAction: z.union([
+    z.tuple([chatScopeIdSchema, id, id]),
+    z.tuple([chatScopeIdSchema, id, id, chatConversationIdSchema.optional()])
+  ])
 }
