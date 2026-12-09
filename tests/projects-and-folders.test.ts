@@ -1,9 +1,10 @@
-import { existsSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync, promises as fs } from 'node:fs'
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Store } from '../src/main/memory/Store'
+import { SqliteStorage } from '../src/main/memory/SqliteStorage'
 import { KnowledgeEntries } from '../src/main/knowledge/KnowledgeEntries'
 import { LiteratureLibrary } from '../src/main/reference/LiteratureLibrary'
 import { createAppStore } from '../src/renderer/src/store/useStore'
@@ -19,6 +20,7 @@ vi.mock('electron', () => ({
 const cleanup: { dirs: string[]; stores: Store[] } = { dirs: [], stores: [] }
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   for (const store of cleanup.stores.splice(0)) {
     await store.close()
   }
@@ -211,6 +213,73 @@ describe('independent project folders and multi-study architecture', () => {
     await expect(store.deleteProject(project.id, true)).rejects.toThrow('Cannot safely delete')
     expect(await readFile(join(project.folderPath, 'data', 'keep.txt'), 'utf8')).toBe('keep')
     expect(store.getProject(project.id)?.folderPath).toBe(project.folderPath)
+  })
+
+  it('leaves the visible project unchanged when its metadata edit cannot be written', async () => {
+    const root = await makeTempDir()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const project = await store.createProject({ title: 'Original', productTarget: 'Demo' })
+    const marker = join(project.folderPath, 'project.json')
+    const original = await readFile(marker, 'utf8')
+    vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('Disk is full'))
+
+    await expect(store.updateProject(project.id, { title: 'Unsaved' })).rejects.toThrow('Disk is full')
+    expect(store.getProject(project.id)).toEqual(project)
+    expect(await readFile(marker, 'utf8')).toBe(original)
+
+    await rename(project.folderPath, join(root, 'moved-project'))
+    await expect(store.updateProject(project.id, { title: 'Still unsaved' })).rejects.toThrow('folder is unavailable')
+    expect(existsSync(project.folderPath)).toBe(false)
+    expect(store.getProject(project.id)).toEqual(project)
+  })
+
+  it('recovers a committed title and a cleared description when secondary caches cannot be updated', async () => {
+    const root = await makeTempDir()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const project = await store.createProject({ title: 'Original', productTarget: 'Demo', description: 'Old description' })
+    const registry = join(root, 'projects.json')
+    const originalRegistry = await readFile(registry, 'utf8')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(SqliteStorage.prototype, 'upsertProject').mockImplementationOnce(() => { throw new Error('Index unavailable') })
+    const originalRename = fs.rename.bind(fs)
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (to === registry) throw new Error('Registry unavailable')
+      await originalRename(from, to)
+    })
+
+    const edited = await store.updateProject(project.id, { title: 'Saved on disk', description: '' })
+    expect(edited.title).toBe('Saved on disk')
+    expect(edited.description).toBeUndefined()
+    expect(await readFile(registry, 'utf8')).toBe(originalRegistry)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('local registry'), expect.any(Error))
+
+    await store.close()
+    const reopened = new Store(root)
+    cleanup.stores.push(reopened)
+    expect(reopened.getProject(project.id)?.title).toBe('Saved on disk')
+    expect(reopened.getProject(project.id)?.description).toBeUndefined()
+  })
+
+  it('loads other projects when one registered studies folder is damaged', async () => {
+    const root = await makeTempDir()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const damaged = await store.createProject({ title: 'Damaged folder', productTarget: 'Demo' })
+    const healthy = await store.createProject({ title: 'Healthy folder', productTarget: 'Demo' })
+    store.upsertCampaign({ ...campaign('healthy-note'), projectId: healthy.id })
+    await store.close()
+    const studies = join(damaged.folderPath, 'studies')
+    await rm(studies, { recursive: true })
+    await writeFile(studies, 'Unexpected file')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const reopened = new Store(root)
+    cleanup.stores.push(reopened)
+    expect(reopened.getProject(healthy.id)?.title).toBe('Healthy folder')
+    expect(reopened.getCampaign('healthy-note')?.projectId).toBe(healthy.id)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(damaged.id), expect.any(Error))
   })
 
   it('keeps renderer store selectedProjectId and selectedId synchronized across multi-study projects', async () => {
