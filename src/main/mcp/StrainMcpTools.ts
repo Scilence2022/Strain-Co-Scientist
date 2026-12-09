@@ -86,7 +86,7 @@ export function createStrainMcpServer(engine: StrainMcpAdapter, allowWrite: bool
 
   server.registerTool('strain_list_projects', {
     title: 'List research projects and studies',
-    description: 'List local research projects, their studies, and current study status.',
+    description: 'List local research projects, their studies, and current study status. A sub-study carries parentStudyId, the study it builds on.',
     annotations: { readOnlyHint: true, openWorldHint: false }
   }, async () => {
     const studies = engine.listCampaigns()
@@ -104,6 +104,8 @@ export function createStrainMcpServer(engine: StrainMcpAdapter, allowWrite: bool
           title: study.title,
           productTarget: study.productTarget,
           status: study.status,
+          // Studies of a project form a tree: a sub-study names the study it builds on.
+          ...(study.parentStudyId ? { parentStudyId: study.parentStudyId } : {}),
           objective: study.objective,
           host: study.host,
           updatedAt: study.updatedAt

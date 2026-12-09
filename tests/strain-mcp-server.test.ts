@@ -99,6 +99,25 @@ describe('Strain Co-Scientist MCP server', () => {
     expect(server.getStatus()).toMatchObject({ running: true, toolCount: 4 })
   })
 
+  it('names the study each sub-study of a project builds on', async () => {
+    const engine = adapter()
+    const child = { ...campaign('child1'), projectId: 'campaign1', parentStudyId: 'campaign1' }
+    engine.listCampaigns.mockReturnValue([campaign(), child])
+    await server.close()
+
+    server = new StrainMcpServer(engine)
+    await server.configure({ enabled: true, port: 0, accessToken: TOKEN, allowWrite: false })
+    const client = await connect()
+    const result = await client.callTool({ name: 'strain_list_projects', arguments: {} })
+    expect(result.structuredContent).toMatchObject({
+      studyCount: 2,
+      projects: [{ id: 'campaign1', studies: [{ id: 'campaign1' }, { id: 'child1', parentStudyId: 'campaign1' }] }]
+    })
+    // A top-level study carries no parent field at all.
+    const { projects } = result.structuredContent as { projects: { studies: Record<string, unknown>[] }[] }
+    expect(projects[0].studies[0]).not.toHaveProperty('parentStudyId')
+  })
+
   it('exposes mutation tools only after write access is enabled', async () => {
     const engine = adapter()
     await server.configure({ enabled: true, port: 0, accessToken: TOKEN, allowWrite: false })

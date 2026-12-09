@@ -1643,6 +1643,8 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     const studyC = engine.listCampaigns().find((c) => c.title === 'Study C — Cofactor Balancing')
     expect(studyC).toBeDefined()
     expect(studyC?.projectId).toBe(proj.id)
+    // It builds on the study the assistant was asked about, so it is filed under it.
+    expect(studyC?.parentStudyId).toBe(studyA.id)
     expect(studyC?.goal).toContain('Balance NADPH and PRPP supply')
     expect(studyC?.goal).toContain('Study A — Primary Pathway')
     expect(llmMock).toHaveBeenCalled()

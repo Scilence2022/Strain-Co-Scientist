@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
+import { studyAncestorIds, studiesOfProject, visibleStudyTreeRows } from '@shared/studyTree'
 import { useI18n } from '../i18n'
 import { useStore, type ViewKey } from '../store/useStore'
 import {
@@ -15,6 +16,17 @@ import { BrandLogo } from '../components/BrandLogo'
 import { IconChevron, IconPlus, IconSettings, IconSidePanel } from '../components/Icons'
 
 const ANALYSIS_OPEN_KEY = 'sidebar-analysis-open'
+const STUDY_COLLAPSED_KEY = 'sidebar-studies-collapsed'
+
+/** Studies whose sub-studies were folded away, restored from the previous session. */
+function readCollapsedStudies(): Set<string> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(STUDY_COLLAPSED_KEY) ?? '[]')
+    return new Set(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
 
 export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () => void }): JSX.Element {
   const { t, number } = useI18n()
@@ -64,9 +76,30 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
   }
 
   const activeProject = projects.find((p) => p.id === selectedProjectId) ?? null
-  const projectStudies = activeProject
-    ? campaigns.filter((c) => (c.projectId ?? c.id) === activeProject.id)
-    : []
+  const projectStudies = activeProject ? studiesOfProject(campaigns, activeProject.id) : []
+
+  // Sub-studies fold away under their parent, and the folded set survives restarts.
+  const [collapsedStudies, setCollapsedStudies] = useState<Set<string>>(readCollapsedStudies)
+  useEffect(() => {
+    localStorage.setItem(STUDY_COLLAPSED_KEY, JSON.stringify([...collapsedStudies]))
+  }, [collapsedStudies])
+  // Keep the active study in view: its ancestors are never left folded.
+  useEffect(() => {
+    const selected = selectedId ? campaigns.find((study) => study.id === selectedId) : undefined
+    if (!selected) return
+    const ancestors = studyAncestorIds(selected, campaigns)
+    setCollapsedStudies((prev) =>
+      ancestors.some((id) => prev.has(id)) ? new Set([...prev].filter((id) => !ancestors.includes(id))) : prev
+    )
+  }, [selectedId, campaigns])
+  const studyRows = visibleStudyTreeRows(projectStudies, collapsedStudies)
+  const toggleStudy = (studyId: string) =>
+    setCollapsedStudies((prev) => {
+      const next = new Set(prev)
+      if (next.has(studyId)) next.delete(studyId)
+      else next.add(studyId)
+      return next
+    })
 
   const counts: Partial<Record<ViewKey, number>> = {
     designs: snapshot?.designs.filter((d) => d.status !== 'rejected').length,
@@ -212,25 +245,42 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
               </button>
             ) : (
               <div className="study-list">
-                {projectStudies.map((study) => {
+                {studyRows.map(({ study, depth, hasChildren }) => {
                   const active = study.id === selectedId
                   const running = study.status === 'running'
+                  const collapsed = collapsedStudies.has(study.id)
+                  const foldLabel = t(collapsed ? 'projects.expandSubStudies' : 'projects.collapseSubStudies', { study: study.title })
                   return (
-                    <button
-                      key={study.id}
-                      type="button"
-                      className={`study-item${active ? ' is-active' : ''}`}
-                      aria-pressed={active}
-                      title={study.title}
-                      onClick={() => void selectStudy(study.id)}
-                    >
-                      {running ? (
-                        <span className="nav-spinner study-spinner" aria-hidden="true" />
+                    <div key={study.id} className="study-row" style={{ paddingLeft: depth * 12 }}>
+                      {hasChildren ? (
+                        <button
+                          type="button"
+                          className="study-toggle"
+                          aria-expanded={!collapsed}
+                          aria-label={foldLabel}
+                          title={foldLabel}
+                          onClick={() => toggleStudy(study.id)}
+                        >
+                          <IconChevron size={12} className={`nav-chevron${collapsed ? '' : ' is-open'}`} />
+                        </button>
                       ) : (
-                        <span className={`study-dot status-${study.status}`} aria-hidden="true" />
+                        <span className="study-toggle-space" aria-hidden="true" />
                       )}
-                      <span className="study-item-title">{study.title}</span>
-                    </button>
+                      <button
+                        type="button"
+                        className={`study-item${active ? ' is-active' : ''}`}
+                        aria-pressed={active}
+                        title={study.title}
+                        onClick={() => void selectStudy(study.id)}
+                      >
+                        {running ? (
+                          <span className="nav-spinner study-spinner" aria-hidden="true" />
+                        ) : (
+                          <span className={`study-dot status-${study.status}`} aria-hidden="true" />
+                        )}
+                        <span className="study-item-title">{study.title}</span>
+                      </button>
+                    </div>
                   )
                 })}
               </div>

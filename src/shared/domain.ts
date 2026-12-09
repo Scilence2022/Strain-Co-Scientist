@@ -223,6 +223,12 @@ export interface Campaign {
   id: string
   /** Owning Project ID (a project contains 1..N studies/campaigns). */
   projectId?: string
+  /**
+   * The study this one builds on. Studies form a tree per project: a follow-up
+   * (another round, a new host for the same route…) points at the study it was
+   * derived from. Absent for a top-level study. See `shared/studyTree.ts`.
+   */
+  parentStudyId?: string
   /** Relative folder name under `<project.folderPath>/studies/`. */
   studyFolderName?: string
   createdAt: number

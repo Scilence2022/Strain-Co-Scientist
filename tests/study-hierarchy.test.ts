@@ -1,0 +1,165 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { CreateCampaignInput, EngineEvent } from '../src/shared/ipc'
+import { campaign } from './fixtures'
+
+vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
+import { Engine } from '../src/main/engine/Engine'
+
+const active: { engine: Engine; root: string }[] = []
+async function setup() {
+  const root = await mkdtemp(join(tmpdir(), 'strain-tree-'))
+  const events: EngineEvent[] = []
+  const engine = new Engine((event) => events.push(structuredClone(event)), root)
+  active.push({ engine, root })
+  const project = await engine.createProject({ title: 'Lysine', productTarget: 'L-lysine' })
+  return { engine, events, project, root }
+}
+afterEach(async () => {
+  for (const { engine, root } of active.splice(0)) {
+    await engine.shutdown()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+/** A minimal brief for a new study; research never starts, so no model is needed. */
+function brief(projectId: string | undefined, title: string, extra: Partial<CreateCampaignInput> = {}): CreateCampaignInput {
+  const { id: _id, createdAt, updatedAt, status, researchPlan, engineering, literatureResearchByPathway, studyFolderName, ...input } = campaign()
+  return { ...input, ...(projectId ? { projectId } : {}), title, ...extra }
+}
+
+describe('study tree', () => {
+  it('files a sub-study under its parent and carries the parent’s plan and findings into it', async () => {
+    const { engine, project } = await setup()
+    const parent = engine.createCampaign(brief(project.id, 'Round 1'))
+    await engine.updateEngineeringPlan(parent.id, { action: 'set-host', host: { preset: 'ecoli' } })
+    engine.submitExpertDesign({
+      campaignId: parent.id,
+      title: 'Knock out ldhA',
+      summary: 'Lactate is the main carbon sink',
+      chassis: '',
+      mechanism: 'Removes fermentative overflow',
+      predictedEffect: 'More pyruvate for lysine',
+      interventions: [{ type: 'knockout', targets: ['ldhA'], details: '' }]
+    })
+
+    const child = engine.createCampaign(brief(project.id, 'Round 2', { parentStudyId: parent.id }))
+    expect(child.parentStudyId).toBe(parent.id)
+    expect(child.projectId).toBe(project.id)
+    expect(child.engineering).toEqual(engine.getSnapshot(parent.id)!.campaign.engineering)
+    expect(child.goal.startsWith('Test goal')).toBe(true)
+    expect(child.goal).toContain('Findings from the parent study "Round 1"')
+    expect(child.goal).toContain('Knock out ldhA')
+
+    const linkedOnly = engine.createCampaign(brief(project.id, 'Round 2b', { parentStudyId: parent.id, inheritParentContext: false }))
+    expect(linkedOnly.parentStudyId).toBe(parent.id)
+    expect(linkedOnly.engineering).toBeUndefined()
+    expect(linkedOnly.goal).toBe('Test goal')
+  })
+
+  it('joins the parent’s project when none is given, and refuses a parent from another project', async () => {
+    const { engine, project } = await setup()
+    const parent = engine.createCampaign(brief(project.id, 'Round 1'))
+    const other = await engine.createProject({ title: 'Butanol', productTarget: 'n-butanol' })
+
+    expect(() => engine.createCampaign(brief(other.id, 'Misplaced', { parentStudyId: parent.id }))).toThrow('same project')
+    expect(() => engine.createCampaign(brief(project.id, 'Orphan', { parentStudyId: 'missing-study' }))).toThrow('Parent study not found')
+
+    const { projectId: _projectId, ...adopted } = brief(undefined, 'Adopted', { parentStudyId: parent.id })
+    const created = engine.createCampaign(adopted)
+    expect(created.projectId).toBe(project.id)
+  })
+
+  it('moves a study under another study or to the top level, never into its own subtree', async () => {
+    const { engine, project, root } = await setup()
+    const a = engine.createCampaign(brief(project.id, 'A'))
+    const b = engine.createCampaign(brief(project.id, 'B', { parentStudyId: a.id }))
+    const c = engine.createCampaign(brief(project.id, 'C', { parentStudyId: b.id }))
+    const d = engine.createCampaign(brief(project.id, 'D'))
+    const other = await engine.createProject({ title: 'Butanol', productTarget: 'n-butanol' })
+    const foreign = engine.createCampaign(brief(other.id, 'Foreign'))
+
+    await engine.updateStudyParent(d.id, b.id)
+    expect(engine.getSnapshot(d.id)!.campaign.parentStudyId).toBe(b.id)
+
+    await expect(engine.updateStudyParent(a.id, a.id)).rejects.toThrow('cannot be moved under itself')
+    await expect(engine.updateStudyParent(a.id, c.id)).rejects.toThrow('cannot be moved under itself')
+    await expect(engine.updateStudyParent(a.id, foreign.id)).rejects.toThrow('same project')
+    await expect(engine.updateStudyParent(a.id, 'missing-study')).rejects.toThrow('Parent study not found')
+    expect(engine.getSnapshot(a.id)!.campaign.parentStudyId).toBeUndefined()
+
+    // Moving to where it already sits changes nothing, not even the timestamp.
+    const before = engine.getSnapshot(a.id)!.campaign
+    const unchanged = await engine.updateStudyParent(a.id, null)
+    expect(unchanged.parentStudyId).toBeUndefined()
+    expect(unchanged.updatedAt).toBe(before.updatedAt)
+
+    await engine.updateStudyParent(b.id, null)
+    expect(engine.getSnapshot(b.id)!.campaign.parentStudyId).toBeUndefined()
+    expect(engine.getSnapshot(c.id)!.campaign.parentStudyId).toBe(b.id)
+    expect(engine.getSnapshot(d.id)!.campaign.parentStudyId).toBe(b.id)
+
+    const saved = active[active.length - 1]
+    await engine.shutdown()
+    const reopened = new Engine(() => {}, root)
+    saved.engine = reopened
+    const parents = reopened.listCampaigns().map((study) => [study.title, study.parentStudyId])
+    expect(parents).toEqual(expect.arrayContaining([
+      ['A', undefined], ['B', undefined], ['C', b.id], ['D', b.id]
+    ]))
+  })
+
+  it('splices a deleted study out of the tree: its sub-studies move up one level', async () => {
+    const { engine, events, project } = await setup()
+    const a = engine.createCampaign(brief(project.id, 'A'))
+    const b = engine.createCampaign(brief(project.id, 'B', { parentStudyId: a.id }))
+    const c = engine.createCampaign(brief(project.id, 'C', { parentStudyId: b.id }))
+    events.length = 0
+
+    await engine.deleteCampaign(b.id)
+    expect(engine.getSnapshot(c.id)!.campaign.parentStudyId).toBe(a.id)
+    expect(events.some((e) => e.kind === 'campaign-upsert' && e.campaignId === c.id)).toBe(true)
+
+    await engine.deleteCampaign(a.id)
+    expect(engine.getSnapshot(c.id)!.campaign.parentStudyId).toBeUndefined()
+    expect(engine.listCampaigns().map((study) => study.id)).toEqual([c.id])
+  })
+
+  it('files an assistant follow-up under the study it builds on, with that study’s findings first', async () => {
+    const { engine, project } = await setup()
+    const parent = engine.createCampaign(brief(project.id, 'Round 1'))
+    const side = engine.createCampaign(brief(project.id, 'Side study'))
+    // Each prior study contributes a digest, so both are cited in the new goal.
+    for (const [study, title] of [[parent, 'Knock out ldhA'], [side, 'Overexpress ppc']] as const) {
+      engine.submitExpertDesign({
+        campaignId: study.id,
+        title,
+        summary: 's',
+        chassis: '',
+        mechanism: 'm',
+        predictedEffect: 'p',
+        interventions: [{ type: 'knockout', targets: ['ldhA'], details: '' }]
+      })
+    }
+
+    const created = await engine.startNewStudy({
+      sourceCampaignId: parent.id,
+      title: 'Round 2',
+      goal: 'Improve tolerance',
+      startNow: false
+    })
+    expect(created.parentStudyId).toBe(parent.id)
+    expect(created.projectId).toBe(project.id)
+    expect(created.goal.startsWith('Improve tolerance')).toBe(true)
+    expect(created.goal.indexOf('[Parent study "Round 1"')).toBeGreaterThanOrEqual(0)
+    expect(created.goal.indexOf('[Parent study "Round 1"')).toBeLessThan(created.goal.indexOf('[Prior study "Side study"'))
+    expect(created.engineering).toBeUndefined()
+
+    const other = await engine.createProject({ title: 'Butanol', productTarget: 'n-butanol' })
+    await expect(engine.startNewStudy({
+      sourceCampaignId: parent.id, projectId: other.id, title: 'Misplaced', goal: 'g', startNow: false
+    })).rejects.toThrow('same project')
+  })
+})

@@ -1,3 +1,4 @@
+import { buildStudyTree, flattenStudyTree, indentedStudyLabel, studiesOfProject } from '@shared/studyTree'
 import { useI18n } from '../i18n'
 import { useStore } from '../store/useStore'
 import { IconFolderOpen, IconPlus } from './Icons'
@@ -22,8 +23,9 @@ export function ProjectPicker({ compact = false }: { compact?: boolean }): JSX.E
   } = useStore()
 
   const activeProject = projects.find((p) => p.id === selectedProjectId) ?? null
+  // Sub-studies sit indented under the study they build on.
   const activeStudies = activeProject
-    ? campaigns.filter((c) => (c.projectId ?? c.id) === activeProject.id)
+    ? flattenStudyTree(buildStudyTree(studiesOfProject(campaigns, activeProject.id)))
     : []
 
   const openFolder = async () => {
@@ -59,11 +61,11 @@ export function ProjectPicker({ compact = false }: { compact?: boolean }): JSX.E
               <span className="visually-hidden">{t('sidebar.studies')}</span>
               <select
                 value={selectedId ?? ''}
-                title={activeStudies.find((s) => s.id === selectedId)?.title}
+                title={activeStudies.find(({ study }) => study.id === selectedId)?.study.title}
                 onChange={(event) => void selectCampaign(event.target.value || null)}
               >
-                {activeStudies.map((study) => (
-                  <option key={study.id} value={study.id}>{study.title}</option>
+                {activeStudies.map(({ study, depth }) => (
+                  <option key={study.id} value={study.id}>{indentedStudyLabel(study.title, depth)}</option>
                 ))}
               </select>
             </label>

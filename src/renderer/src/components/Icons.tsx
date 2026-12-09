@@ -358,3 +358,14 @@ export const IconSearch = (p: P) => (
     </>
   </S>
 )
+
+export const IconDna = (p: P) => (
+  <S {...p}>
+    <>
+      <path d="M9 3c0 6 6 6 6 12s-6 6-6 6" />
+      <path d="M15 3c0 6-6 6-6 12s6 6 6 6" />
+      <path d="M10 6h4" />
+      <path d="M10 18h4" />
+    </>
+  </S>
+)

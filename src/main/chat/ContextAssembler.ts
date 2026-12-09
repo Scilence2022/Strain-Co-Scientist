@@ -4,9 +4,12 @@ import {
   CRITERIA_KEYS,
   OBJECTIVE_LABELS,
   type AgentRole,
+  type Campaign,
   type CampaignSnapshot,
   type StrainDesign
 } from '@shared/domain'
+import { buildStudyTree, flattenStudyTree, projectIdOf } from '@shared/studyTree'
+import type { Plasmid, ProjectAssetSource, ProjectStrain } from '@shared/projectAssets'
 import type { ChatViewContext } from '@shared/chat'
 import {
   availablePathways,
@@ -26,6 +29,7 @@ import type { Store } from '../memory/Store'
 import type { LiteratureLibrary } from '../reference/LiteratureLibrary'
 import type { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
 import type { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
+import type { ProjectAssets } from '../assets/ProjectAssets'
 
 const MAX_CONTEXT_CHARS = 14_000
 
@@ -34,6 +38,8 @@ export interface ContextAssemblerDeps {
   literature: LiteratureLibrary
   knowledge: KnowledgeEntries
   knowledgeProposals: KnowledgeProposals
+  /** Project strain and plasmid registries; omitted when nothing lists them. */
+  assets?: Pick<ProjectAssets, 'listStrains' | 'listPlasmids'>
 }
 
 function clip(text: string | undefined, max = 500): string {
@@ -126,6 +132,20 @@ function formatFocusedDesign(snap: CampaignSnapshot, design: StrainDesign): stri
   return lines.join('\n')
 }
 
+/** One line per study of a project tree, each sub-study indented under the one it builds on. */
+function formatStudyTree(studies: Campaign[]): string[] {
+  return flattenStudyTree(buildStudyTree(studies)).slice(0, 12).map(({ study, depth }) =>
+    `${'  '.repeat(depth + 1)}- [${study.id}] "${study.title}" (${study.status})${study.parentStudyId ? ` ← sub-study of [${study.parentStudyId}]` : ''}`
+  )
+}
+
+/** Compact provenance of a registered strain or plasmid. */
+function formatAssetSource(source: ProjectAssetSource): string {
+  return source.kind === 'study'
+    ? `study ${source.studyId}${source.designId ? ` (design ${source.designId})` : ''}${source.strainId ? ` (strain record ${source.strainId})` : ''}`
+    : `custom: ${clip(source.origin, 120)}`
+}
+
 function formatCampaignHeader(snap: CampaignSnapshot, store: Store): string {
   const c = snap.campaign
   const host = formatHost(effectiveHost(c))
@@ -134,18 +154,17 @@ function formatCampaignHeader(snap: CampaignSnapshot, store: Store): string {
   const prog = researchProgress(snap)
   const project = c.projectId ? store.getProject(c.projectId) : undefined
   const siblings = c.projectId
-    ? store.listCampaigns().filter((item) => (item.projectId ?? item.id) === c.projectId)
+    ? store.listCampaigns().filter((item) => projectIdOf(item) === c.projectId)
     : []
   const lines: string[] = [
     `## Active Research Study: "${c.title}" (id: ${c.id})`,
     ...(project
       ? [
-          `- Owning Project: "${project.title}" (id: ${project.id}) | Studies in project (${siblings.length}): ${siblings
-            .slice(0, 6)
-            .map((s) => `[${s.id}] "${s.title}" (${s.status})`)
-            .join(', ')}`
+          `- Owning Project: "${project.title}" (id: ${project.id}) | Studies in project (${siblings.length}), each sub-study under the study it builds on:`,
+          ...formatStudyTree(siblings)
         ]
       : []),
+    ...(c.parentStudyId ? [`- This study builds on study [${c.parentStudyId}].`] : []),
     `- Research Progress: ${formatResearchProgress(prog)}`,
     `- Target Product: ${c.productTarget} | Objective: ${OBJECTIVE_LABELS[c.objective] ?? c.objective}`,
     `- Effective Host: ${host}${pathway ? ` | Selected Pathway: "${pathway.title}" (id: ${pathway.id})` : ' | Selected Pathway: none'}`,
@@ -241,7 +260,37 @@ async function buildModuleSection(
       if (!campaigns.length) return '## Module: Research Projects\nNo campaigns created yet.'
       const lines = ['## Module: Research Projects']
       for (const c of campaigns.slice(0, 10)) {
-        lines.push(`- [${c.id}] "${c.title}" (${c.status}) — target: ${c.productTarget}, host: ${formatHost(effectiveHost(c))}`)
+        lines.push(
+          `- [${c.id}] "${c.title}" (${c.status}) — target: ${c.productTarget}, host: ${formatHost(effectiveHost(c))}${c.parentStudyId ? `, sub-study of ${c.parentStudyId}` : ''}`
+        )
+      }
+      return lines.join('\n')
+    }
+
+    case 'strains-plasmids': {
+      if (!snap || !deps.assets) return '## Module: Strains & Plasmids\nNo active project.'
+      const projectId = projectIdOf(snap.campaign)
+      const project = deps.store.getProject(projectId)
+      const [strains, plasmids] = await Promise.all([
+        deps.assets.listStrains(projectId).catch(() => [] as ProjectStrain[]),
+        deps.assets.listPlasmids(projectId).catch(() => [] as Plasmid[])
+      ])
+      const plasmidName = (id: string) => plasmids.find(({ id: pid }) => pid === id)?.name ?? id
+      const carriers = (plasmidId: string) => strains.filter(({ plasmidIds }) => plasmidIds.includes(plasmidId)).map(({ name }) => name)
+      const lines = [
+        `## Module: Strains & Plasmids (tab: ${ctx.subView ?? 'strains'})`,
+        `Project: ${project ? `"${project.title}"` : projectId} | ${strains.length} strain(s), ${plasmids.length} plasmid(s)`
+      ]
+      for (const s of strains.slice(0, 12)) {
+        lines.push(
+          `- Strain [${s.id}] ${s.name}${s.host ? ` | host: ${clip(s.host, 100)}` : ''}${s.genotype ? ` | genotype: ${clip(s.genotype, 160)}` : ''}${s.plasmidIds.length ? ` | plasmids: ${s.plasmidIds.map(plasmidName).join(', ')}` : ''} | source: ${formatAssetSource(s.source)}`
+        )
+      }
+      for (const p of plasmids.slice(0, 12)) {
+        const hosts = carriers(p.id)
+        lines.push(
+          `- Plasmid [${p.id}] ${p.name}${p.backbone ? ` | backbone: ${clip(p.backbone, 100)}` : ''}${p.selectionMarker ? ` | marker: ${clip(p.selectionMarker, 60)}` : ''}${p.originOfReplication ? ` | ori: ${clip(p.originOfReplication, 60)}` : ''}${p.insert ? ` | insert: ${clip(p.insert, 160)}` : ''}${hosts.length ? ` | carried by: ${hosts.join(', ')}` : ''} | source: ${formatAssetSource(p.source)}`
+        )
       }
       return lines.join('\n')
     }

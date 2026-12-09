@@ -212,7 +212,7 @@ The default workspace follows a wet-lab decision process: **define the problem �
 compare strategies → choose an experimental batch → record results → refine**.
 Engine telemetry remains available under **Research details**.
 
-Open **Workspace → Knowledge base** to search the selected project's saved
+Open **Project assets → Knowledge base** to search the selected project's saved
 literature, candidate designs with their reviews, experimental results, and
 research roadmaps. Search by title, author, DOI, record ID, or words inside a
 record — design mechanisms, risks and cited sources, experimental observations,
@@ -410,8 +410,8 @@ underlying computational details when needed.
 
 ### Project literature library
 
-Open **Workspace → Project literature** at any time. The project picker switches
-between project libraries.
+Open **Project assets → Project literature** at any time. The project picker
+switches between project libraries.
 Search **PubMed Central** and **Crossref** by keyword, title, or DOI. Add
 individual search results, or use **Search and collect automatically** to add
 or update up to 30 records by default. The **Auto-collect limit** can be set to
@@ -429,6 +429,45 @@ Open **Citation review** within the literature module to compare one citation
 against Crossref. Up to eight configured model workers contribute weighted
 judgments. This sends bibliographic fields to the selected model providers
 and leaves the project's saved records available for manual editing.
+
+### Study tree
+
+The studies of a project form a tree. A follow-up — another round, a new host
+for the same route, a scale-up — is filed as a **sub-study** of the study it
+builds on, and the sidebar and the **Project info** table list it under that
+study, with **Based on …** beneath its name. **New sub-study** in a study's row
+of the table opens the study form prefilled with that study's brief. Leave
+**Build on that study** checked to reuse its host and pathway plan and to cite
+its roadmap, best designs and recorded results in the new goal; uncheck it to
+leave those out.
+
+Use **Move…** to hang a study under a different study or back at the top
+level. A study can only build on a study of the same project, and cannot be
+moved under itself or one of its own sub-studies. Deleting a study keeps its
+sub-studies: each moves up one level, to the study the deleted one built on.
+The assistant lists a project's studies in the same tree, and a follow-up it
+starts from a study is filed under that study.
+
+### Project strains and plasmids
+
+Open **Project assets → Strains & plasmids** in the sidebar, or **Strains &
+plasmids** on the Project info page. Each project keeps two lists of its own:
+the strains available to it — lab stocks, vendor strains, and the strains that
+came out of its studies — and its plasmids. A strain records its host,
+genotype, the plasmids it carries and notes; a plasmid records its backbone,
+selection marker, origin of replication and insert, and its table shows the
+strains that carry it.
+
+Each record cites its **source**. **From a study in this project** credits a
+study of the same project, optionally the design whose changes it realises or,
+for a strain, the strain recorded in that study's lineage; picking one fills in
+the fields left empty. **Custom — not from research** takes a free-text origin,
+such as a lab stock, a culture collection or a repository. The lists are saved
+as `strains.json` and `plasmids.json` in the project folder and removed with
+the project. Deleting a study keeps the records that cite it, marked **Study
+deleted**; they remain editable as long as the citation is left unchanged. The
+assistant's project summary lists the project's strains and plasmids with their
+sources.
 
 ## Interface language
 

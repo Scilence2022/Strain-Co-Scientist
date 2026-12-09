@@ -41,6 +41,12 @@ import type {
 } from './domain'
 import type { SaveStrainInstanceInput } from './strainLineage'
 import type {
+  Plasmid,
+  PlasmidInput,
+  ProjectStrain,
+  ProjectStrainInput
+} from './projectAssets'
+import type {
   ChatConversation,
   ChatMessage,
   ChatStreamPhase,
@@ -88,11 +94,21 @@ export interface AttachProjectFolderResult {
   message?: string
 }
 
-/** Payload to create a study/campaign (id/timestamps assigned by main). */
+/**
+ * Payload to create a study/campaign (id/timestamps assigned by main). When
+ * `parentStudyId` is set the study is created as a sub-study of that study.
+ */
 export type CreateCampaignInput = Omit<
   Campaign,
   'id' | 'createdAt' | 'updatedAt' | 'status' | 'researchPlan' | 'engineering' | 'literatureResearchByPathway' | 'studyFolderName'
->
+> & {
+  /**
+   * For a sub-study (default true): inherit the parent's host and pathway plan
+   * and cite its roadmap, best designs and results in the research goal, so
+   * agents build on the parent instead of starting blind.
+   */
+  inheritParentContext?: boolean
+}
 
 /** A manually-authored design contributed by the scientist (expert-in-the-loop). */
 export type ExpertDesignInput = Pick<
@@ -349,6 +365,8 @@ export interface IpcApi {
   listCampaigns(): Promise<Campaign[]>
   createCampaign(input: CreateCampaignInput): Promise<Campaign>
   deleteCampaign(id: string): Promise<void>
+  /** Move a study in its project's tree: under `parentStudyId`, or to the top level when null. */
+  updateStudyParent(studyId: string, parentStudyId: string | null): Promise<Campaign>
   getSnapshot(campaignId: string): Promise<CampaignSnapshot | null>
   /** Update tournament scoring config and replay the Elo ladder (no LLM re-run). */
   updateTournamentConfig(campaignId: string, config: TournamentConfig): Promise<Campaign>
@@ -385,6 +403,18 @@ export interface IpcApi {
   removeStrainInstance(campaignId: string, strainId: string): Promise<void>
   /** Re-open a terminated campaign to act on newly-arrived experimental data. */
   reopenCampaign(campaignId: string): Promise<void>
+
+  // Project strains & plasmids (shared by every study in the project)
+  /** Each method accepts a Project ID or a Study/Campaign ID of the project. */
+  listProjectStrains(projectId: string): Promise<ProjectStrain[]>
+  /** Create a strain, or replace the one with `strainId`; returns the updated list. */
+  saveProjectStrain(projectId: string, input: ProjectStrainInput, strainId: string | null): Promise<ProjectStrain[]>
+  removeProjectStrain(projectId: string, strainId: string): Promise<ProjectStrain[]>
+  listPlasmids(projectId: string): Promise<Plasmid[]>
+  /** Create a plasmid, or replace the one with `plasmidId`; returns the updated list. */
+  savePlasmid(projectId: string, input: PlasmidInput, plasmidId: string | null): Promise<Plasmid[]>
+  /** Removes the plasmid and detaches it from any strain that carried it. */
+  removePlasmid(projectId: string, plasmidId: string): Promise<Plasmid[]>
 
   // Context-aware AI chat assistant & conversation management
   listChatConversations(scopeId: string, opts?: ListChatConversationsOptions): Promise<ChatConversation[]>

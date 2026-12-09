@@ -1,7 +1,7 @@
 import type { MessageKey } from './i18n'
 import type { ViewKey } from './store/useStore'
 import {
-  IconBeaker, IconCampaigns, IconDashboard, IconExperiment, IconExpert, IconGraph,
+  IconBeaker, IconCampaigns, IconDashboard, IconDna, IconExperiment, IconExpert, IconGraph,
   IconLog, IconMap, IconMonitor, IconOverview, IconTarget, IconTournament
 } from './components/Icons'
 
@@ -15,7 +15,8 @@ export interface Destination {
 export const projectNavigation: Destination[] = [
   { key: 'campaigns', label: 'common.projectInfo', icon: IconCampaigns },
   { key: 'literature', label: 'literature.title', icon: IconOverview },
-  { key: 'knowledge', label: 'knowledge.title', icon: IconLog }
+  { key: 'knowledge', label: 'knowledge.title', icon: IconLog },
+  { key: 'strains-plasmids', label: 'navigation.strainsPlasmids', icon: IconDna }
 ]
 
 /** Study-level DBTL workflow modules for the currently selected Study. */

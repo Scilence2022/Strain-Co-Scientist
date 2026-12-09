@@ -62,6 +62,7 @@ const api: PreloadBridge = {
   listCampaigns: () => ipcRenderer.invoke('listCampaigns'),
   createCampaign: (input) => ipcRenderer.invoke('createCampaign', input),
   deleteCampaign: (id) => ipcRenderer.invoke('deleteCampaign', id),
+  updateStudyParent: (studyId, parentStudyId) => ipcRenderer.invoke('updateStudyParent', studyId, parentStudyId),
   getSnapshot: (id) => ipcRenderer.invoke('getSnapshot', id),
   updateTournamentConfig: (id, config) => ipcRenderer.invoke('updateTournamentConfig', id, config),
 
@@ -91,6 +92,17 @@ const api: PreloadBridge = {
   removeStrainInstance: (campaignId, strainId) =>
     ipcRenderer.invoke('removeStrainInstance', campaignId, strainId),
   reopenCampaign: (id) => ipcRenderer.invoke('reopenCampaign', id),
+
+  listProjectStrains: (projectId) => ipcRenderer.invoke('listProjectStrains', projectId),
+  saveProjectStrain: (projectId, input, strainId) =>
+    ipcRenderer.invoke('saveProjectStrain', projectId, input, strainId),
+  removeProjectStrain: (projectId, strainId) =>
+    ipcRenderer.invoke('removeProjectStrain', projectId, strainId),
+  listPlasmids: (projectId) => ipcRenderer.invoke('listPlasmids', projectId),
+  savePlasmid: (projectId, input, plasmidId) =>
+    ipcRenderer.invoke('savePlasmid', projectId, input, plasmidId),
+  removePlasmid: (projectId, plasmidId) =>
+    ipcRenderer.invoke('removePlasmid', projectId, plasmidId),
 
   listChatConversations: (scopeId, opts) => ipcRenderer.invoke('listChatConversations', scopeId, opts),
   createChatConversation: (scopeId, title) => ipcRenderer.invoke('createChatConversation', scopeId, title),

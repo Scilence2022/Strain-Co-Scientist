@@ -123,4 +123,50 @@ describe('privileged IPC boundary', () => {
     expect(installSimulationSidecar).toHaveBeenCalledWith({ enabled: true })
     expect(state.handlers.has('pickSimulationPythonFile')).toBe(true)
   })
+
+  it('validates study-tree moves and project strain/plasmid records before they reach the engine', async () => {
+    const updateStudyParent = vi.fn(async (studyId: string, parentId: string | null) => ({ id: studyId, parentStudyId: parentId }))
+    const saveStrain = vi.fn(async () => [])
+    const savePlasmid = vi.fn(async () => [])
+    const removePlasmid = vi.fn(async () => [])
+    registerIpc({ updateStudyParent, assets: { saveStrain, savePlasmid, removePlasmid } } as unknown as Engine, () => true)
+
+    // A study moves under a parent or to the top level (null); nothing else is accepted.
+    for (const args of [['../escape', 'campaign1'], ['campaign1', undefined], ['campaign1', ''], ['campaign1', 7]]) {
+      await expect(state.handlers.get('updateStudyParent')!({}, ...args)).rejects.toThrow('Invalid updateStudyParent request')
+    }
+    expect(updateStudyParent).not.toHaveBeenCalled()
+    await state.handlers.get('updateStudyParent')!({}, 'campaign1', null)
+    expect(updateStudyParent).toHaveBeenLastCalledWith('campaign1', null)
+    await state.handlers.get('updateStudyParent')!({}, 'campaign1', 'study-2')
+    expect(updateStudyParent).toHaveBeenLastCalledWith('campaign1', 'study-2')
+
+    const strain = { name: 'SCU-01', plasmidIds: [], source: { kind: 'custom', origin: 'Lab stock' } }
+    for (const bad of [
+      { ...strain, name: '   ' },
+      { ...strain, source: { kind: 'study' } },
+      { ...strain, source: { kind: 'custom', origin: '' } },
+      { ...strain, source: { kind: 'vendor', origin: 'X' } },
+      { ...strain, plasmidIds: 'p1' }
+    ]) {
+      await expect(state.handlers.get('saveProjectStrain')!({}, 'project1', bad, null)).rejects.toThrow('Invalid saveProjectStrain request')
+    }
+    await expect(state.handlers.get('saveProjectStrain')!({}, '../escape', strain, null)).rejects.toThrow('Invalid saveProjectStrain request')
+    expect(saveStrain).not.toHaveBeenCalled()
+    await state.handlers.get('saveProjectStrain')!({}, 'project1', { ...strain, name: ' SCU-01 ' }, 'strain1')
+    expect(saveStrain).toHaveBeenLastCalledWith('project1', strain, 'strain1')
+    const cited = { ...strain, source: { kind: 'study', studyId: 'study-1', designId: 'design-1' } }
+    await state.handlers.get('saveProjectStrain')!({}, 'project1', cited, null)
+    expect(saveStrain).toHaveBeenLastCalledWith('project1', cited, undefined)
+
+    await expect(state.handlers.get('savePlasmid')!({}, 'project1', { name: 'p1', source: { kind: 'study', studyId: '../x' } }, null))
+      .rejects.toThrow('Invalid savePlasmid request')
+    expect(savePlasmid).not.toHaveBeenCalled()
+    const plasmid = { name: 'pET-28a', selectionMarker: 'kanR', source: { kind: 'custom', origin: 'Addgene' } }
+    await state.handlers.get('savePlasmid')!({}, 'project1', plasmid, null)
+    expect(savePlasmid).toHaveBeenCalledWith('project1', plasmid, undefined)
+    await state.handlers.get('removePlasmid')!({}, 'project1', 'p1')
+    expect(removePlasmid).toHaveBeenCalledWith('project1', 'p1')
+    await expect(state.handlers.get('removeProjectStrain')!({}, 'project1', '../escape')).rejects.toThrow('Invalid removeProjectStrain request')
+  })
 })
