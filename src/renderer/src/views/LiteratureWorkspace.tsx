@@ -4,7 +4,8 @@ import {
   type LiteratureAttachment, type LiteratureCandidate,
   type LiteratureCollection, type LiteratureEdit, type LiteraturePreview, type LiteratureRecord
 } from '@shared/literature'
-import { useI18n } from '../i18n'
+import { projectIdOf } from '@shared/studyTree'
+import { useI18n, type MessageKey } from '../i18n'
 import { useStore } from '../store/useStore'
 import { Drawer } from '../components/Drawer'
 import { CitationReview } from './CitationReview'
@@ -47,7 +48,7 @@ export function LiteratureWorkspace({ active }: { active: boolean }): JSX.Elemen
                 <p className="muted">{project.title}</p>
               </div>
             </header>
-            <ProjectLiterature key={project.id} projectId={project.id} initialQuery={project.productTarget}
+            <ProjectLiterature key={project.id} projectId={project.id} view="literature" initialQuery={project.productTarget}
               active={active && !checking} sourceRecordId={sourceRecordId} onClearSource={() => setView('literature')} />
           </div>
         ) : (
@@ -63,8 +64,11 @@ export function LiteratureWorkspace({ active }: { active: boolean }): JSX.Elemen
   )
 }
 
-export function ProjectLiterature({ projectId, initialQuery, active = true, sourceRecordId, onClearSource }: {
+export function ProjectLiterature({ projectId, view, initialQuery, active = true, sourceRecordId, onClearSource }: {
+  /** The project's library; a study of the project is accepted in its place. */
   projectId: string
+  /** The sidebar entry this workspace is embedded in: it carries the running indicator. */
+  view: 'literature' | 'literature-research'
   initialQuery: string
   active?: boolean
   sourceRecordId?: string | null
@@ -78,33 +82,35 @@ export function ProjectLiterature({ projectId, initialQuery, active = true, sour
   const [filter, setFilter] = useState('')
   const [filesOnly, setFilesOnly] = useState(false)
   const [editor, setEditor] = useState<LiteratureRecord | 'new' | null>(null)
-  const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
-  const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState('')
   const [retry, setRetry] = useState(0)
   const [preview, setPreview] = useState<{ name: string; recordId: string; fileId: string; value: LiteraturePreview } | null>(null)
+  // The library is the project's, so its work is reported for the project: a study names the one it belongs to.
+  const ownerProjectId = useStore((state) => {
+    const study = state.campaigns.find((campaign) => campaign.id === projectId)
+    return study ? projectIdOf(study) : projectId
+  })
+  const taskKey = `literature:${projectId}`
+  const task = useStore((state) => state.workspaceTasks.get(taskKey))
+  const runWorkspaceTask = useStore((state) => state.runWorkspaceTask)
+  const busy = task?.status === 'running'
+  const error = loadError || (task?.status === 'failed' ? task.message : '')
 
   useEffect(() => {
     if (!active) return
     let cancelled = false
     void window.api.listLiterature(projectId).then(
       (list) => { if (!cancelled) setRecords(list) },
-      (reason: unknown) => { if (!cancelled) setError(String(reason)) }
+      (reason: unknown) => { if (!cancelled) setLoadError(String(reason)) }
     )
     return () => { cancelled = true }
   }, [active, projectId, retry])
 
-  const run = async (action: () => Promise<void>) => {
-    setBusy(true)
-    setError('')
+  // Workspace tasks are what the sidebar reads, so a running indicator follows the tab this workspace is in.
+  const run = (labelKey: MessageKey, action: () => Promise<void>) => {
     setMessage('')
-    try {
-      await action()
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setBusy(false)
-    }
+    return runWorkspaceTask(taskKey, { view, projectId: ownerProjectId, labelKey }, action)
   }
 
   const reportCollection = ({ records, saved, downloadFailed }: LiteratureCollection) => {
@@ -119,13 +125,13 @@ export function ProjectLiterature({ projectId, initialQuery, active = true, sour
     event.preventDefault()
     if (!query.trim()) return
     setResults(null)
-    void run(async () => setResults(await window.api.searchLiterature(projectId, query)))
+    void run('workspace.searchLiterature', async () => setResults(await window.api.searchLiterature(projectId, query)))
   }
 
   const collect = () => {
     if (!query.trim()) return
     setResults(null)
-    void run(async () => {
+    void run('workspace.collectLiterature', async () => {
       try {
         reportCollection(await window.api.collectLiterature(projectId, query, collectionLimit))
       } catch (reason) {
@@ -135,7 +141,7 @@ export function ProjectLiterature({ projectId, initialQuery, active = true, sour
     })
   }
 
-  const importFiles = (recordId: string | null) => void run(async () => {
+  const importFiles = (recordId: string | null) => void run('workspace.importLiterature', async () => {
     const result = await window.api.importLiterature(projectId, recordId)
     if (!result) return
     setRecords(result.records)
@@ -147,7 +153,7 @@ export function ProjectLiterature({ projectId, initialQuery, active = true, sour
     ].filter(Boolean).join(' '))
   })
 
-  const save = (input: LiteratureEdit) => void run(async () => {
+  const save = (input: LiteratureEdit) => void run('literature.working', async () => {
     setRecords(await window.api.saveLiterature(projectId, input, editor === 'new' ? null : editor?.id ?? null))
     setEditor(null)
     setMessage(t('literature.saved'))
@@ -155,7 +161,7 @@ export function ProjectLiterature({ projectId, initialQuery, active = true, sour
 
   const remove = (record: LiteratureRecord) => {
     if (!window.confirm(t('literature.confirmRemove', { title: record.title }))) return
-    void run(async () => {
+    void run('literature.working', async () => {
       setRecords(await window.api.removeLiterature(projectId, record.id))
       if (editor && editor !== 'new' && editor.id === record.id) setEditor(null)
       setPreview(null)
@@ -163,7 +169,7 @@ export function ProjectLiterature({ projectId, initialQuery, active = true, sour
     })
   }
 
-  const openAttachment = (recordId: string, file: LiteratureAttachment) => void run(async () => {
+  const openAttachment = (recordId: string, file: LiteratureAttachment) => void run('literature.working', async () => {
     if (file.format === 'pdf') {
       await window.api.openLiteratureFile(projectId, recordId, file.id)
     } else {
@@ -212,7 +218,7 @@ export function ProjectLiterature({ projectId, initialQuery, active = true, sour
                 {item.fullTextId && <div className="hint">{t('literature.openFullText')}</div>}
               </div>
               <button className="btn btn-sm" disabled={busy || !records || !canCollect} onClick={() =>
-                void run(async () => reportCollection(await window.api.addLiteratureCandidate(projectId, item)))}>
+                void run('workspace.addLiterature', async () => reportCollection(await window.api.addLiteratureCandidate(projectId, item)))}>
                 {canCollect ? t(existing ? 'literature.getFullText' : 'literature.addResult') : t('literature.inLibrary')}
               </button>
             </div>
@@ -246,7 +252,7 @@ export function ProjectLiterature({ projectId, initialQuery, active = true, sour
           </label>
         </div> : null}
         {!records && (error
-          ? <div><button className="btn btn-sm" onClick={() => { setError(''); setRetry((value) => value + 1) }}>{t('common.retry')}</button></div>
+          ? <div><button className="btn btn-sm" onClick={() => { setLoadError(''); setRetry((value) => value + 1) }}>{t('common.retry')}</button></div>
           : <p role="status">{t('literature.loading')}</p>)}
         {records && !visible.length && <p className="muted">{t(sourceRecordId ? 'knowledge.sourceUnavailable'
           : records.length ? 'literature.noMatches' : 'literature.empty')}</p>}
@@ -274,7 +280,7 @@ export function ProjectLiterature({ projectId, initialQuery, active = true, sour
       </section>
 
       {active && preview && (!sourceRecordId || preview.recordId === sourceRecordId) && <Drawer title={preview.name} onClose={() => setPreview(null)} actions={
-        <button className="btn btn-sm" disabled={busy} onClick={() => void run(() =>
+        <button className="btn btn-sm" disabled={busy} onClick={() => void run('literature.working', () =>
           window.api.openLiteratureFile(projectId, preview.recordId, preview.fileId))}>{t('literature.openOriginal')}</button>
       }>
         <div className="drawer-body col gap-sm">

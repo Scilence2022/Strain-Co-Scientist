@@ -55,6 +55,23 @@ describe('sidebar running vs attention indicators', () => {
     expect(indicators.attention.get('pathways')).toEqual([t('sidebar.taskInProject', { task: t('sidebar.attention.taskFailed'), project: 'Lysine' })])
   })
 
+  it('shows a literature search running on the tab it was started from, reported for its project', () => {
+    const project: Project = { id: 'p1', createdAt: 1, updatedAt: 1, title: 'Lysine', productTarget: '', folderPath: '' }
+    const search = { status: 'running', projectId: 'p1', labelKey: 'workspace.searchLiterature' } as const
+    const label = t('sidebar.taskInProject', { task: t('workspace.searchLiterature'), project: 'Lysine' })
+
+    // From the project library, or from a study's literature research step: the spinner stays where the search began.
+    for (const view of ['literature', 'literature-research'] as const) {
+      const indicators = computeSidebarIndicators({
+        campaigns: [], projects: [project], snapshot: null, planningSuggestions: {},
+        workspaceTasks: new Map([[`literature:${view}`, { ...search, view }]]), t
+      })
+      expect(indicators.running.get(view)).toEqual([label])
+      expect(indicators.running.has(view === 'literature' ? 'literature-research' : 'literature')).toBe(false)
+      expect(indicators.runningCount).toBe(1)
+    }
+  })
+
   it('marks the active workflow milestone needing user action with an attention dot', () => {
     const c = campaign('c2')
     c.status = 'draft'

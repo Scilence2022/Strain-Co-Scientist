@@ -90,7 +90,7 @@ function ScopedLiteratureResearch({ project, research }: {
         </div>
         {error && <p className="form-error" role="alert">{error}</p>}
       </section>
-      <ProjectLiterature projectId={project.id} initialQuery={research.query} />
+      <ProjectLiterature projectId={project.id} view="literature-research" initialQuery={research.query} />
     </>
   )
 }
