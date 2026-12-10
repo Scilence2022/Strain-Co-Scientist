@@ -15,6 +15,7 @@ const api: PreloadBridge = {
   compactStorage: () => ipcRenderer.invoke('compactStorage'),
   testSimulationSidecar: (...args) => ipcRenderer.invoke('testSimulationSidecar', ...args),
   installSimulationSidecar: (...args) => ipcRenderer.invoke('installSimulationSidecar', ...args),
+  downloadSimulationModel: (host) => ipcRenderer.invoke('downloadSimulationModel', host),
   pickSimulationModelFile: () => ipcRenderer.invoke('pickSimulationModelFile'),
   pickSimulationPythonFile: () => ipcRenderer.invoke('pickSimulationPythonFile'),
   testMcp: (...args) => ipcRenderer.invoke('testMcp', ...args),
