@@ -23,6 +23,26 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 describe('LLM request reliability', () => {
+  it('sends the selected thinking effort using the provider’s conversational parameters', async () => {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({
+      choices: [{ message: { content: 'Ready' } }]
+    })))
+    vi.stubGlobal('fetch', fetch)
+    const messages = [{ role: 'user' as const, content: 'Test' }]
+
+    await client({ provider: 'openai' }).complete({ ...request, model: 'gpt-6.2-sol', messages, effort: 'max' })
+    const openAIBody = JSON.parse(String(fetch.mock.lastCall?.[1].body))
+    expect(openAIBody).toMatchObject({ reasoning_effort: 'max', max_completion_tokens: 1000 })
+    expect(openAIBody).not.toHaveProperty('temperature')
+    expect(openAIBody).not.toHaveProperty('max_tokens')
+
+    await client({ provider: 'deepseek' }).complete({ ...request, model: 'deepseek-v4-pro', messages, effort: 'low' })
+    expect(JSON.parse(String(fetch.mock.lastCall?.[1].body))).toMatchObject({ reasoning_effort: 'low', max_tokens: 1000 })
+
+    await client({ provider: 'deepseek' }).complete({ ...request, model: 'deepseek-v4-pro', effort: 'low' })
+    expect(JSON.parse(String(fetch.mock.lastCall?.[1].body))).not.toHaveProperty('reasoning_effort')
+  })
+
   it('uses a bounded abortable request and supports keyless local servers', async () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout')
     const fetch = vi.fn(async (_url, init: RequestInit) => {

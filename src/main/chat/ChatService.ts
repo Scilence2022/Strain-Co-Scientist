@@ -25,7 +25,7 @@ import {
 } from '@shared/domain'
 import type { EngineEvent } from '@shared/ipc'
 import { projectIdOf } from '@shared/studyTree'
-import { getProvider, getProviderProfile } from '@shared/providers'
+import { getProviderProfile, isModelRefConfigured } from '@shared/providers'
 import { parseJsonLoose, type ChatTurnMessage, type LLMClient, type LLMResponse } from '../llm'
 import type { McpManager } from '../mcp/McpManager'
 import type { Store } from '../memory/Store'
@@ -165,23 +165,15 @@ export function resolveChatModel(settings: AppSettings): ModelRef {
   return settings.llm.tiers.highTier
 }
 
-function isRefSelectable(settings: AppSettings, ref?: ModelRef): boolean {
-  if (!ref || !ref.model.trim()) return false
-  const account = settings.llm.providers[ref.provider]
-  if (!account?.enabled) return false
-  const profile = getProviderProfile(account, ref.profileId)
-  if (!profile) return false
-  return Boolean(profile.apiKey.trim()) || getProvider(ref.provider)?.requiresApiKey === false
-}
-
 export function resolveToolPlannerModel(settings: AppSettings, chatRef: ModelRef): ModelRef {
   const assistant = resolveAssistantSettings(settings)
+  const { providers } = settings.llm
   if (assistant.toolPlannerMode === 'same-as-chat') {
     return chatRef
   }
   if (assistant.toolPlannerMode === 'custom') {
     const customRef = assistant.toolPlannerModel
-    if (customRef && isRefSelectable(settings, customRef)) {
+    if (customRef && isModelRefConfigured(providers, customRef)) {
       return customRef
     }
     if (customRef?.model.trim() && settings.llm.providers[customRef.provider]?.enabled) {
@@ -190,11 +182,11 @@ export function resolveToolPlannerModel(settings: AppSettings, chatRef: ModelRef
     return chatRef
   }
   const fast = settings.llm.tiers.fastTier
-  if (isRefSelectable(settings, fast)) {
+  if (isModelRefConfigured(providers, fast)) {
     return fast
   }
   // Preserve fastTier routing in test/unconfigured setups if its provider is enabled and chatRef is also keyless.
-  if (fast?.model?.trim() && settings.llm.providers[fast.provider]?.enabled && !isRefSelectable(settings, chatRef)) {
+  if (fast?.model?.trim() && providers[fast.provider]?.enabled && !isModelRefConfigured(providers, chatRef)) {
     return fast
   }
   return chatRef
@@ -471,6 +463,7 @@ export class ChatService {
       locale: input.locale,
       useTools: input.useTools,
       effort: input.effort,
+      model: input.model,
       persistUserMessage: true,
       now
     })
@@ -512,6 +505,7 @@ export class ChatService {
       locale: input.locale,
       useTools: input.useTools,
       effort: input.effort,
+      model: input.model,
       persistUserMessage: false,
       now
     })
@@ -524,6 +518,7 @@ export class ChatService {
     locale?: UiLocale
     useTools?: boolean
     effort?: AssistantEffort
+    model?: ModelRef
     persistUserMessage: boolean
     now: number
   }): Promise<ChatMessage> {
@@ -549,7 +544,7 @@ export class ChatService {
 
     const settings = this.deps.getSettings()
     const assistant = resolveAssistantSettings(settings)
-    const chatRef = resolveChatModel(settings)
+    const chatRef = params.model ?? resolveChatModel(settings)
     const priorMessages = this.deps.store.listChatMessages(effectiveScopeId, 200, conversationId)
     const history = buildConversationHistory(priorMessages, assistant.maxHistoryMessages)
 

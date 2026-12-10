@@ -1,4 +1,4 @@
-import { resolveMaxOutputTokens } from '@shared/models'
+import { modelReasoningEfforts, resolveMaxOutputTokens } from '@shared/models'
 import type { ClientConfig, LLMClient, LLMResponse, LLMUsage, ModelRequest } from './types'
 import { getProvider, resolveBaseUrl, type ProviderDefinition } from '@shared/providers'
 import type { LLMProvider } from '@shared/domain'
@@ -204,11 +204,19 @@ export class OpenAICompatibleClient implements LLMClient {
     const turns = req.messages?.length
       ? req.messages.filter((m) => m.content.trim().length > 0)
       : [{ role: 'user' as const, content: req.prompt }]
+    const effortOptions = modelReasoningEfforts(this.cfg.provider, model)
+    const openAIReasoning = this.cfg.provider === 'openai' && effortOptions.length > 0
+    // Keep the existing DeepSeek settings for standalone research-worker calls.
+    const useEffort = effortOptions.length > 0 && (openAIReasoning || req.messages?.length)
+    const effort = req.effort && (effortOptions.includes(req.effort) ? req.effort : 'high')
     const body = {
       model,
       ...providerRequestExtras(this.cfg.provider, model),
-      max_tokens: maxTokens,
-      temperature: this.cfg.temperature,
+      ...(openAIReasoning ? { max_completion_tokens: maxTokens } : {
+        max_tokens: maxTokens,
+        temperature: this.cfg.temperature
+      }),
+      ...(useEffort && effort ? { reasoning_effort: effort } : {}),
       ...(wantsStream ? { stream: true, stream_options: { include_usage: true } } : {}),
       messages: [
         { role: 'system', content: req.system },

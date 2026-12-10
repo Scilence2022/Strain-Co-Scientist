@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { resolveMaxOutputTokens } from '@shared/models'
+import { modelReasoningEfforts, resolveMaxOutputTokens } from '@shared/models'
 import type { ChatTurnMessage, ClientConfig, LLMClient, LLMResponse, ModelRequest } from './types'
 
 function normalizeAnthropicMessages(req: ModelRequest): ChatTurnMessage[] {
@@ -48,6 +48,7 @@ export class AnthropicClient implements LLMClient {
     // Adaptive output budget: honour the per-agent request but never exceed
     // what this specific model can actually emit in one response.
     const maxTokens = resolveMaxOutputTokens(model, req.maxTokens ?? this.cfg.maxTokensFallback)
+    const effortOptions = modelReasoningEfforts('anthropic', model)
 
     // Built as `any` so newer API fields (output_config.effort, adaptive
     // thinking, prompt caching cache_control) pass through regardless of the
@@ -60,8 +61,7 @@ export class AnthropicClient implements LLMClient {
       max_tokens: maxTokens,
       ...(system ? { system } : {}),
       messages: normalizeAnthropicMessages(req),
-      // effort is GA on Opus 4.6+/Sonnet 4.6 (no beta header needed).
-      output_config: { effort: req.effort ?? 'high' },
+      ...(effortOptions.length ? { output_config: { effort: req.effort ?? 'high' } } : {}),
       ...(req.think ? { thinking: { type: 'adaptive' } } : {})
     }
 

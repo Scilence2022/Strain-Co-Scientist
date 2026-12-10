@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AssistantEffort, UiLocale } from '@shared/domain'
+import type { AssistantEffort, ModelRef, UiLocale } from '@shared/domain'
 import {
   CHAT_ALL_SCOPES,
   chatScopeForContext,
@@ -144,6 +144,7 @@ export interface ChatStoreState {
   streamStatusByConversation: Record<string, ChatStreamStatus>
   unreadConversations: Record<string, boolean>
   draftByKey: Record<string, string>
+  modelByKey: Record<string, ModelRef>
   busyActions: Record<string, boolean>
   error: string | null
 
@@ -156,6 +157,7 @@ export interface ChatStoreState {
   detachProject: (projectId: string) => void
   clearError: () => void
   setDraft: (key: string, value: string) => void
+  setModelOverride: (key: string, model?: ModelRef) => void
   markConversationRead: (conversationId: string) => void
 
   loadConversations: (
@@ -227,6 +229,7 @@ export function createChatStore(bridge: () => PreloadBridge) {
       const streamStatusByConversation = { ...state.streamStatusByConversation }
       const unreadConversations = { ...state.unreadConversations }
       const draftByKey = { ...state.draftByKey }
+      const modelByKey = { ...state.modelByKey }
       for (const id of ids) {
         delete conversationsById[id]
         delete messagesByConversation[id]
@@ -235,6 +238,7 @@ export function createChatStore(bridge: () => PreloadBridge) {
         delete streamStatusByConversation[id]
         delete unreadConversations[id]
         delete draftByKey[id]
+        delete modelByKey[id]
       }
       const activeConversationIdByScope = { ...state.activeConversationIdByScope }
       for (const [scopeId, id] of Object.entries(activeConversationIdByScope)) {
@@ -247,7 +251,7 @@ export function createChatStore(bridge: () => PreloadBridge) {
       writeActiveMap(activeConversationIdByScope)
       return {
         conversationsById, messagesByConversation, loadedConversations, loadingConversations,
-        streamStatusByConversation, unreadConversations, draftByKey, activeConversationIdByScope
+        streamStatusByConversation, unreadConversations, draftByKey, modelByKey, activeConversationIdByScope
       }
     }
 
@@ -257,6 +261,7 @@ export function createChatStore(bridge: () => PreloadBridge) {
       convId: string,
       continueOpts: ChatActionContinueOptions
     ): Promise<void> => {
+      const model = get().modelByKey[convId]
       set((state) => ({
         streamStatusByConversation: {
           ...state.streamStatusByConversation,
@@ -271,7 +276,8 @@ export function createChatStore(bridge: () => PreloadBridge) {
           context: continueOpts.context,
           locale: continueOpts.locale,
           useTools: continueOpts.useTools,
-          ...(continueOpts.effort ? { effort: continueOpts.effort } : {})
+          ...(continueOpts.effort ? { effort: continueOpts.effort } : {}),
+          ...(model ? { model } : {})
         })
         if (finalMsg) {
           const resolvedConvId = finalMsg.conversationId || convId
@@ -319,6 +325,7 @@ export function createChatStore(bridge: () => PreloadBridge) {
     streamStatusByConversation: {},
     unreadConversations: {},
     draftByKey: {},
+    modelByKey: {},
     busyActions: {},
     error: null,
 
@@ -356,6 +363,12 @@ export function createChatStore(bridge: () => PreloadBridge) {
       set((state) => ({
         draftByKey: { ...state.draftByKey, [key]: value }
       })),
+    setModelOverride: (key, model) => set((state) => {
+      const modelByKey = { ...state.modelByKey }
+      if (model) modelByKey[key] = model
+      else delete modelByKey[key]
+      return { modelByKey }
+    }),
     markConversationRead: (conversationId) =>
       set((state) => {
         if (!state.unreadConversations[conversationId]) return state
@@ -434,12 +447,19 @@ export function createChatStore(bridge: () => PreloadBridge) {
         const created = await bridge().createChatConversation(scopeId, title)
         set((state) => {
           const nextActive = { ...state.activeConversationIdByScope, [scopeId]: created.id }
+          const draftKey = `draft:${scopeId}`
+          const modelByKey = { ...state.modelByKey }
+          if (modelByKey[draftKey]) {
+            modelByKey[created.id] = modelByKey[draftKey]
+            delete modelByKey[draftKey]
+          }
           writeActiveMap(nextActive)
           return {
             conversationsById: { ...state.conversationsById, [created.id]: created },
             activeConversationIdByScope: nextActive,
             messagesByConversation: { ...state.messagesByConversation, [created.id]: [] },
-            loadedConversations: { ...state.loadedConversations, [created.id]: true }
+            loadedConversations: { ...state.loadedConversations, [created.id]: true },
+            modelByKey
           }
         })
         return created
@@ -492,10 +512,12 @@ export function createChatStore(bridge: () => PreloadBridge) {
         const cloned = await bridge().duplicateChatConversation(conversationId, upToMessageId)
         set((state) => {
           const nextActive = { ...state.activeConversationIdByScope, [threadScopeForConversation(cloned)]: cloned.id }
+          const model = state.modelByKey[conversationId]
           writeActiveMap(nextActive)
           return {
             conversationsById: { ...state.conversationsById, [cloned.id]: cloned },
-            activeConversationIdByScope: nextActive
+            activeConversationIdByScope: nextActive,
+            ...(model ? { modelByKey: { ...state.modelByKey, [cloned.id]: model } } : {})
           }
         })
         await get().loadMessages(cloned.scopeId, cloned.id, true)
@@ -545,6 +567,7 @@ export function createChatStore(bridge: () => PreloadBridge) {
       const selected = state.conversationsById[state.activeConversationIdByScope[scopeId] ?? '']
       let conversationId = opts?.conversationId ??
         (selected && threadScopeForConversation(selected) === scopeId ? selected.id : undefined)
+      const model = state.modelByKey[conversationId ?? `draft:${scopeId}`]
       if (!conversationId) {
         const created = await get().createConversation(scopeId)
         if (!created) return undefined
@@ -558,7 +581,8 @@ export function createChatStore(bridge: () => PreloadBridge) {
           conversationId,
           locale: opts?.locale,
           useTools: opts?.useTools,
-          ...(opts?.effort ? { effort: opts.effort } : {})
+          ...(opts?.effort ? { effort: opts.effort } : {}),
+          ...(model ? { model } : {})
         })
         const resolvedConvId = finalMsg.conversationId || conversationId
         set((state) => !state.conversationsById[resolvedConvId] ? state : ({

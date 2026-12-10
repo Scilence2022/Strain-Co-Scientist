@@ -349,6 +349,13 @@ export function getProviderProfile(account?: ProviderAccountConfig, profileId?: 
   return profileId === undefined ? account : account?.profiles?.[profileId]
 }
 
+export function isModelRefConfigured(accounts: Partial<Record<LLMProvider, ProviderAccountConfig>>, ref?: ModelRef): boolean {
+  if (!ref?.model.trim()) return false
+  const account = accounts[ref.provider]
+  const profile = getProviderProfile(account, ref.profileId)
+  return Boolean(account?.enabled && profile && (profile.apiKey.trim() || getProvider(ref.provider)?.requiresApiKey === false))
+}
+
 /** Group label for the Settings dropdown `<optgroup>`. */
 export const PROVIDER_GROUP_LABEL: Record<ProviderGroup, string> = {
   official: 'Official APIs',

@@ -12,6 +12,26 @@
  * display) read from a single source of truth.
  */
 
+import type { AssistantEffort, LLMProvider } from './domain'
+
+const EFFORT_BASIC = ['low', 'medium', 'high'] as const
+const EFFORT_WITH_MAX = [...EFFORT_BASIC, 'max'] as const
+const EFFORT_DEEPSEEK = ['low', 'high', 'max'] as const
+const GPT_6_REASONING = /^gpt-(?:6\.2-(?:sol|astra)|6\.1-terra|6-luna)(?:-\d{4}-\d{2}-\d{2})?$/i
+const GPT_REASONING = /^(?:gpt-5(?:-mini|-nano)?|o3(?:-mini)?|o4-mini)(?:-\d{4}-\d{2}-\d{2})?$/i
+const CLAUDE_EFFORT = /^claude-(?:opus-(?:4-[678]|5(?:-5)?)|sonnet-(?:4-6|5(?:-5)?)|haiku-5-5|(?:fable|mythos)-5)(?:-|$)/i
+
+/** Configurable effort levels for the provider and API used by the assistant. */
+export function modelReasoningEfforts(provider: LLMProvider, model: string): readonly AssistantEffort[] {
+  if (provider === 'anthropic' && CLAUDE_EFFORT.test(model)) return EFFORT_WITH_MAX
+  if (provider === 'deepseek' && /^deepseek-(v4-pro|flash)$/i.test(model)) return EFFORT_DEEPSEEK
+  if (provider === 'openai') {
+    if (GPT_6_REASONING.test(model)) return EFFORT_WITH_MAX
+    if (GPT_REASONING.test(model)) return EFFORT_BASIC
+  }
+  return []
+}
+
 export interface ModelCapabilities {
   /** Total context window (input + output) in tokens. */
   contextWindow: number

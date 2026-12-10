@@ -10,10 +10,10 @@ import {
   type ChatViewContext,
   type ChatViewKey
 } from '@shared/chat'
-import { DEFAULT_ASSISTANT_SETTINGS, type AppSettings, type AssistantEffort, type ModelRef } from '@shared/domain'
-import { getProvider, getProviderProfile } from '@shared/providers'
+import { DEFAULT_ASSISTANT_SETTINGS, type AssistantEffort } from '@shared/domain'
+import { modelReasoningEfforts } from '@shared/models'
+import { isModelRefConfigured } from '@shared/providers'
 import { useI18n, type MessageKey } from '../i18n'
-import { modelProviderLabel } from '../i18n/display'
 import { destinations } from '../navigation'
 import { useStore } from '../store/useStore'
 import { isConversationStreaming, useChatStore } from '../store/useChatStore'
@@ -21,6 +21,7 @@ import { useEffectiveAiContext } from '../hooks/useAiContext'
 import { ChatActionCard } from './ChatActionCard'
 import { ChatConversationList } from './ChatConversationList'
 import { ChatMarkdown } from './ChatMarkdown'
+import { ChatModelPicker } from './ChatModelPicker'
 import {
   IconBranch,
   IconChat,
@@ -41,12 +42,6 @@ import {
   IconTrash,
   IconUnlock
 } from './Icons'
-
-const EFFORT_OPTIONS: AssistantEffort[] = ['low', 'medium', 'high', 'max']
-
-function sameRef(a?: ModelRef, b?: ModelRef): boolean {
-  return Boolean(a && b && a.provider === b.provider && a.profileId === b.profileId && a.model === b.model)
-}
 
 function viewTitleKey(view: ChatViewKey): MessageKey {
   return destinations.find((d) => d.key === view)?.label ?? 'common.settings'
@@ -126,7 +121,7 @@ function formatTranscriptMarkdown(
 
 export function AiChatPanel(): JSX.Element {
   const { t, locale, number } = useI18n()
-  const { snapshot, settings, setSettings, view, settingsTab, openSettings, campaigns, projects, selectCampaign, selectProject } = useStore()
+  const { snapshot, settings, view, settingsTab, openSettings, campaigns, projects, selectCampaign, selectProject } = useStore()
   const onAssistantSettings = view === 'settings' && settingsTab === 'assistant'
   const goToAssistantSettings = () => {
     openSettings('assistant')
@@ -144,6 +139,7 @@ export function AiChatPanel(): JSX.Element {
     streamStatusByConversation,
     unreadConversations,
     draftByKey,
+    modelByKey,
     busyActions,
     error,
     clearError,
@@ -151,6 +147,7 @@ export function AiChatPanel(): JSX.Element {
     lockContext,
     unlockContext,
     setDraft,
+    setModelOverride,
     markConversationRead,
     loadConversations,
     createConversation,
@@ -170,13 +167,11 @@ export function AiChatPanel(): JSX.Element {
   const [confirmClear, setConfirmClear] = useState(false)
   const [renamingActive, setRenamingActive] = useState(false)
   const [renameDraft, setRenameDraft] = useState('')
-  const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const [toolsEnabled, setToolsEnabled] = useState<boolean>(() => settings?.assistant?.enableTools ?? true)
   const [effortOverride, setEffortOverride] = useState<AssistantEffort>(
     () => settings?.assistant?.effort ?? DEFAULT_ASSISTANT_SETTINGS.effort
   )
   const listRef = useRef<HTMLDivElement>(null)
-  const modelPickerRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
 
   useEffect(() => {
@@ -186,24 +181,6 @@ export function AiChatPanel(): JSX.Element {
   useEffect(() => {
     setEffortOverride(settings?.assistant?.effort ?? DEFAULT_ASSISTANT_SETTINGS.effort)
   }, [settings?.assistant?.effort])
-
-  useEffect(() => {
-    if (!modelMenuOpen) return
-    const onPointerDown = (event: MouseEvent) => {
-      if (modelPickerRef.current && !modelPickerRef.current.contains(event.target as Node)) {
-        setModelMenuOpen(false)
-      }
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setModelMenuOpen(false)
-    }
-    window.addEventListener('mousedown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [modelMenuOpen])
 
   const threadScope = chatScopeForContext(effective)
   const historyScope = live.projectId ? chatScopeForProject(live.projectId) : chatScopeForContext(live)
@@ -247,21 +224,13 @@ export function AiChatPanel(): JSX.Element {
   const unreadCount = Object.keys(unreadConversations).length
 
   const llm = settings?.llm
-  const configuredAssistantModel = settings?.assistant?.model ?? llm?.chatModel
-  const activeChatRef = configuredAssistantModel?.model?.trim()
-    ? configuredAssistantModel
-    : llm?.tiers.highTier
-
-  const hasApiKey = useMemo(() => {
-    if (!llm || !activeChatRef) return false
-    const acct = llm.providers[activeChatRef.provider]
-    const profile = getProviderProfile(acct, activeChatRef.profileId)
-    return (
-      Boolean(acct?.enabled) &&
-      Boolean(profile) &&
-      (Boolean(profile?.apiKey.trim()) || getProvider(activeChatRef.provider)?.requiresApiKey === false)
-    )
-  }, [llm, activeChatRef])
+  const defaultChatRef = [settings?.assistant?.model, llm?.chatModel, llm?.tiers.highTier].find((ref) => ref?.model.trim())
+    ?? llm?.tiers.highTier
+  const modelOverride = modelByKey[draftKey]
+  const activeChatRef = modelOverride ?? defaultChatRef
+  const hasApiKey = Boolean(llm && isModelRefConfigured(llm.providers, activeChatRef))
+  const effortOptions = activeChatRef ? modelReasoningEfforts(activeChatRef.provider, activeChatRef.model) : []
+  const effectiveEffort = effortOptions.includes(effortOverride) ? effortOverride : effortOptions.find((level) => level === 'high')
 
   useEffect(() => {
     if (open) {
@@ -342,33 +311,9 @@ export function AiChatPanel(): JSX.Element {
       conversationId: activeConversationId ?? undefined,
       locale,
       useTools: toolsEnabled,
-      effort: effortOverride
+      effort: effectiveEffort
     })
     if (!reply && !textOverride && !useChatStore.getState().draftByKey[draftKey]) setDraft(draftKey, draft)
-  }
-
-  const switchModel = async (nextModel?: ModelRef) => {
-    if (!settings) return
-    setModelMenuOpen(false)
-    const nextSettings: AppSettings = structuredClone(settings)
-    const assistant = {
-      ...DEFAULT_ASSISTANT_SETTINGS,
-      ...nextSettings.assistant
-    }
-    if (nextModel) {
-      assistant.model = structuredClone(nextModel)
-      nextSettings.llm.chatModel = structuredClone(nextModel)
-    } else {
-      delete assistant.model
-      delete nextSettings.llm.chatModel
-    }
-    nextSettings.assistant = assistant
-    try {
-      const persisted = await window.api.saveSettings(nextSettings)
-      setSettings(persisted)
-    } catch (err) {
-      useStore.getState().reportError(err)
-    }
   }
 
   const exportMarkdown = async () => {
@@ -396,18 +341,6 @@ export function AiChatPanel(): JSX.Element {
     }
   }
 
-  const quickSwitchPresets = (() => {
-    const raw = settings?.assistant?.modelPresets ?? []
-    const list: ModelRef[] = []
-    for (const ref of raw) {
-      if (!list.some((x) => sameRef(x, ref))) list.push(ref)
-    }
-    if (configuredAssistantModel?.model?.trim() && !list.some((x) => sameRef(x, configuredAssistantModel))) {
-      list.unshift(configuredAssistantModel)
-    }
-    return list
-  })()
-
   const promptKeys = quickPromptKeys(effective)
   const lastAssistantIdx = messages.reduce((acc, m, idx) => (m.role === 'assistant' ? idx : acc), -1)
   const activeTitle = activeConversation?.title.trim() || t('chat.newConversation')
@@ -418,72 +351,6 @@ export function AiChatPanel(): JSX.Element {
         <div className="row gap-sm chat-head-title">
           <IconChat size={16} />
           <h2>{t('chat.title')}</h2>
-          {activeChatRef && (
-            <div className="chat-model-picker" ref={modelPickerRef}>
-              <button
-                type="button"
-                className="badge chat-model-pill"
-                aria-expanded={modelMenuOpen}
-                aria-haspopup="menu"
-                onClick={() => setModelMenuOpen((v) => !v)}
-                title={t('chat.modelBadge', { model: activeChatRef.model })}
-              >
-                {activeChatRef.model}
-              </button>
-              {modelMenuOpen && llm && (
-                <div className="chat-model-menu" role="menu" aria-label={t('chat.modelMenu.title')}>
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={!configuredAssistantModel?.model?.trim()}
-                    className={`chat-model-option${!configuredAssistantModel?.model?.trim() ? ' is-selected' : ''}`}
-                    onClick={() => void switchModel(undefined)}
-                  >
-                    <span className="col">
-                      <strong>{t('chat.modelMenu.highTierDefault', { model: llm.tiers.highTier.model })}</strong>
-                      <span className="hint">
-                        {modelProviderLabel(t, llm.tiers.highTier, llm.providers[llm.tiers.highTier.provider])}
-                      </span>
-                    </span>
-                    {!configuredAssistantModel?.model?.trim() && <IconCheck size={13} />}
-                  </button>
-                  {quickSwitchPresets.length > 0 && <div className="chat-model-menu-label">{t('chat.modelMenu.presets')}</div>}
-                  {quickSwitchPresets.map((preset) => {
-                    const selected = sameRef(preset, configuredAssistantModel)
-                    return (
-                      <button
-                        key={JSON.stringify([preset.provider, preset.profileId, preset.model])}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={selected}
-                        className={`chat-model-option${selected ? ' is-selected' : ''}`}
-                        onClick={() => void switchModel(preset)}
-                      >
-                        <span className="col">
-                          <strong>{preset.model}</strong>
-                          <span className="hint">{modelProviderLabel(t, preset, llm.providers[preset.provider])}</span>
-                        </span>
-                        {selected && <IconCheck size={13} />}
-                      </button>
-                    )
-                  })}
-                  <div className="divider" style={{ margin: '4px 0' }} />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="chat-model-option"
-                    onClick={() => {
-                      setModelMenuOpen(false)
-                      goToAssistantSettings()
-                    }}
-                  >
-                    <IconSettings size={13} />
-                    <span>{t('chat.modelMenu.openFullSettings')}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
         </div>
         <div className="row gap-xs">
           <button
@@ -812,7 +679,7 @@ export function AiChatPanel(): JSX.Element {
                           proposalId,
                           activeConversationId ?? undefined,
                           hasApiKey
-                            ? { context: effective, locale, useTools: toolsEnabled, effort: effortOverride }
+                            ? { context: effective, locale, useTools: toolsEnabled, effort: effectiveEffort }
                             : undefined
                         )
                       }}
@@ -823,7 +690,7 @@ export function AiChatPanel(): JSX.Element {
                           proposalId,
                           activeConversationId ?? undefined,
                           hasApiKey
-                            ? { context: effective, locale, useTools: toolsEnabled, effort: effortOverride }
+                            ? { context: effective, locale, useTools: toolsEnabled, effort: effectiveEffort }
                             : undefined
                         )
                       }
@@ -861,21 +728,14 @@ export function AiChatPanel(): JSX.Element {
           )}
 
           <footer className="chat-composer">
-            {!hasApiKey ? (
-              <div className="chat-setup-notice">
-                <span>{t('chat.setupNeeded')}</span>
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => openSettings('providers')}>
-                  {t('chat.openSettings')}
-                </button>
-              </div>
-            ) : (
-              <form
-                className="chat-composer-form"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  void submit()
-                }}
-              >
+            <form
+              className="chat-composer-form"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void submit()
+              }}
+            >
+              {hasApiKey ? (
                 <textarea
                   rows={2}
                   value={draft}
@@ -883,13 +743,49 @@ export function AiChatPanel(): JSX.Element {
                   placeholder={t('chat.placeholder', { context: effectiveLabel })}
                   onChange={(e) => setDraft(draftKey, e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault()
                       void submit()
                     }
                   }}
                 />
-                <div className="row gap-xs chat-composer-toolbar">
+              ) : (
+                <div className="chat-setup-notice">
+                  <span>{t('chat.setupNeeded')}</span>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => openSettings('providers')}>
+                    {t('chat.openSettings')}
+                  </button>
+                </div>
+              )}
+              <div className="row gap-xs chat-composer-toolbar">
+                {llm && defaultChatRef && (
+                  <ChatModelPicker
+                    key={draftKey}
+                    llm={llm}
+                    defaultModel={defaultChatRef}
+                    presets={settings?.assistant?.modelPresets}
+                    value={modelOverride}
+                    onChange={(model) => setModelOverride(draftKey, model)}
+                    onSettings={goToAssistantSettings}
+                  />
+                )}
+                {activeChatRef && (
+                  <select
+                    className="chat-effort-select"
+                    aria-label={t('chat.effortLabel')}
+                    title={effortOptions.length ? t('chat.effortLabel') : t('chat.effort.providerDefault')}
+                    value={effectiveEffort ?? ''}
+                    disabled={isStreaming || !hasApiKey || !effortOptions.length}
+                    onChange={(event) => setEffortOverride(event.target.value as AssistantEffort)}
+                  >
+                    {effortOptions.length ? effortOptions.map((option) => (
+                      <option key={option} value={option}>
+                        {t('chat.effortLabel')} · {t(`chat.effort.${option}`)}
+                      </option>
+                    )) : <option value="">{t('chat.effortLabel')} · {t('chat.effort.default')}</option>}
+                  </select>
+                )}
+                {hasApiKey && (
                   <button
                     type="button"
                     className={`chat-toggle-chip${toolsEnabled ? ' is-active' : ''}`}
@@ -899,42 +795,27 @@ export function AiChatPanel(): JSX.Element {
                   >
                     <IconTool size={12} /> {toolsEnabled ? t('chat.toolsOn') : t('chat.toolsOff')}
                   </button>
-                  <label className="chat-effort-chip">
-                    <span className="visually-hidden">{t('chat.effortLabel')}</span>
-                    <select
-                      aria-label={t('chat.effortLabel')}
-                      value={effortOverride}
-                      disabled={isStreaming}
-                      onChange={(e) => setEffortOverride(e.target.value as AssistantEffort)}
-                    >
-                      {EFFORT_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {t('chat.effortLabel')}: {t(`chat.effort.${opt}`)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <span className="spacer" />
-                  {isStreaming ? (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger"
-                      onClick={() => void cancelStream(scopeId, activeConversationId ?? undefined)}
-                    >
-                      <IconStop size={13} /> {t('chat.stop')}
-                    </button>
-                  ) : (
-                    <button
-                      type="submit"
-                      className="btn btn-sm btn-primary"
-                      disabled={!draft.trim()}
-                    >
-                      <IconSend size={13} /> {t('chat.send')}
-                    </button>
-                  )}
-                </div>
-              </form>
-            )}
+                )}
+                <span className="spacer" />
+                {isStreaming ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    onClick={() => void cancelStream(scopeId, activeConversationId ?? undefined)}
+                  >
+                    <IconStop size={13} /> {t('chat.stop')}
+                  </button>
+                ) : hasApiKey && (
+                  <button
+                    type="submit"
+                    className="btn btn-sm btn-primary"
+                    disabled={!draft.trim()}
+                  >
+                    <IconSend size={13} /> {t('chat.send')}
+                  </button>
+                )}
+              </div>
+            </form>
           </footer>
         </>
       )}

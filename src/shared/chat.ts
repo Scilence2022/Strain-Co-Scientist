@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { AssistantEffort, UiLocale } from './domain'
+import type { AssistantEffort, ModelRef, UiLocale } from './domain'
 
 /** Scope ID used when neither a study nor a project is selected. */
 export const CHAT_WORKSPACE_SCOPE = '__workspace__'
@@ -266,6 +266,7 @@ export interface SendChatMessageInput {
   locale?: UiLocale
   useTools?: boolean
   effort?: AssistantEffort
+  model?: ModelRef
 }
 
 export interface ContinueChatAfterActionInput {
@@ -276,6 +277,7 @@ export interface ContinueChatAfterActionInput {
   locale?: UiLocale
   useTools?: boolean
   effort?: AssistantEffort
+  model?: ModelRef
 }
 
 const idSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/, 'Invalid identifier')
