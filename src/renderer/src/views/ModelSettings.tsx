@@ -71,7 +71,7 @@ export function ResearchStepsSection({ draft, patch, step, onSelectStep, onOpenP
                 aria-current={step === role ? 'true' : undefined} onClick={() => onSelectStep(role)}>
                 <strong>{t(`agent.${role}`)}</strong>
                 {editingDraft ? <span className="research-step-provider">
-                  {t('settings.workerDraft.count', { count: draft.run.stepWorkers?.[role]?.length ?? 0 })}
+                  {t('settings.workerDraft.count', { count: Math.max(1, draft.run.stepWorkers?.[role]?.length ?? 0) })}
                   {' · '}
                   {stepStatus === 'exceeds-global' ? (
                     <span className="badge err">
@@ -103,12 +103,7 @@ export function ResearchStepsSection({ draft, patch, step, onSelectStep, onOpenP
             activeModel={activeModel}
             accounts={llm.providers}
             onWorkersChange={(workers) => patch((settings) => {
-              if (workers.length > 0) {
-                (settings.run.stepWorkers ??= {})[step] = workers
-              } else if (settings.run.stepWorkers) {
-                delete settings.run.stepWorkers[step]
-                if (Object.keys(settings.run.stepWorkers).length === 0) delete settings.run.stepWorkers
-              }
+              (settings.run.stepWorkers ??= {})[step] = workers
             })}
             onStepConcurrencyChange={(value) => patch((settings) => {
               (settings.run.stepConcurrency ??= {})[step] = value
