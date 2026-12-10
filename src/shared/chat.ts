@@ -265,6 +265,16 @@ export interface SendChatMessageInput {
   effort?: AssistantEffort
 }
 
+export interface ContinueChatAfterActionInput {
+  scopeId: string
+  messageId: string
+  conversationId?: string
+  context: ChatViewContext
+  locale?: UiLocale
+  useTools?: boolean
+  effort?: AssistantEffort
+}
+
 const idSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/, 'Invalid identifier')
 const optionalNullableId = idSchema.nullable().optional()
 
@@ -313,6 +323,16 @@ export const sendChatMessageInputSchema = z.object({
   content: z.string().max(20_000).trim().min(1),
   context: chatViewContextSchema,
   conversationId: idSchema.optional(),
+  locale: z.enum(['en', 'zh-CN']).optional(),
+  useTools: z.boolean().optional(),
+  effort: z.enum(['low', 'medium', 'high', 'max']).optional()
+})
+
+export const continueChatAfterActionInputSchema = z.object({
+  scopeId: chatScopeIdSchema,
+  messageId: idSchema,
+  conversationId: idSchema.optional(),
+  context: chatViewContextSchema,
   locale: z.enum(['en', 'zh-CN']).optional(),
   useTools: z.boolean().optional(),
   effort: z.enum(['low', 'medium', 'high', 'max']).optional()

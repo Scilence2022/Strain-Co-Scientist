@@ -795,11 +795,28 @@ export function AiChatPanel(): JSX.Element {
                       message={msg}
                       liveStatus={streamStatus.messageId === msg.id ? streamStatus : undefined}
                       busyActions={busyActions}
-                      onConfirmAction={(proposalId) =>
-                        void executeAction(scopeId, msg.id, proposalId, activeConversationId ?? undefined)
-                      }
+                      onConfirmAction={(proposalId) => {
+                        stickToBottomRef.current = true
+                        void executeAction(
+                          scopeId,
+                          msg.id,
+                          proposalId,
+                          activeConversationId ?? undefined,
+                          hasApiKey
+                            ? { context: effective, locale, useTools: toolsEnabled, effort: effortOverride }
+                            : undefined
+                        )
+                      }}
                       onDismissAction={(proposalId) =>
-                        void dismissAction(scopeId, msg.id, proposalId, activeConversationId ?? undefined)
+                        void dismissAction(
+                          scopeId,
+                          msg.id,
+                          proposalId,
+                          activeConversationId ?? undefined,
+                          hasApiKey
+                            ? { context: effective, locale, useTools: toolsEnabled, effort: effortOverride }
+                            : undefined
+                        )
                       }
                       onRetry={
                         priorUser && !isStreaming

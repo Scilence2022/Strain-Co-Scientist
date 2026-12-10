@@ -646,7 +646,8 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
       cancelStream: vi.fn(),
       clearMessages: vi.fn(async () => {}),
       executeAction: vi.fn(async () => ({})),
-      dismissAction: vi.fn(async () => ({}))
+      dismissAction: vi.fn(async () => ({})),
+      continueAfterAction: vi.fn(async () => null)
     }
     registerIpc({ chat } as unknown as Engine, () => true)
 
@@ -677,6 +678,30 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
 
     await electronMock.handlers.get('dismissChatAction')!({}, 'camp1', 'msg1', 'prop1')
     expect(chat.dismissAction).toHaveBeenCalledWith('camp1', 'msg1', 'prop1')
+
+    await expect(
+      electronMock.handlers.get('continueChatAfterAction')!({}, {
+        scopeId: '../bad',
+        messageId: 'msg1',
+        context: { view: 'hosts', campaignId: null }
+      })
+    ).rejects.toThrow('Invalid continueChatAfterAction request')
+    await electronMock.handlers.get('continueChatAfterAction')!({}, {
+      scopeId: CHAT_WORKSPACE_SCOPE,
+      messageId: 'msg1',
+      conversationId: 'conv1',
+      context: { view: 'hosts', campaignId: null, projectId: 'proj1' },
+      locale: 'zh-CN',
+      useTools: true
+    })
+    expect(chat.continueAfterAction).toHaveBeenCalledWith({
+      scopeId: CHAT_WORKSPACE_SCOPE,
+      messageId: 'msg1',
+      conversationId: 'conv1',
+      context: { view: 'hosts', campaignId: null, projectId: 'proj1' },
+      locale: 'zh-CN',
+      useTools: true
+    })
 
     await electronMock.handlers.get('cancelChatStream')!({}, 'camp1')
     expect(chat.cancelStream).toHaveBeenCalledWith('camp1')
@@ -1643,5 +1668,203 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     expect(studyC?.goal).toContain('Balance NADPH and PRPP supply')
     expect(studyC?.goal).toContain('Study A — Primary Pathway')
     expect(llmMock).toHaveBeenCalled()
+  })
+
+  it('continues the agent loop after confirming an action proposal and merges consecutive assistant turns in history', async () => {
+    const root = await makeRoot()
+    const events: EngineEvent[] = []
+    const engine = new Engine((e) => events.push(e), root)
+    cleanup.engines.push(engine)
+
+    const proj = await engine.createProject({
+      title: 'L-Lysine Project',
+      productTarget: 'L-lysine'
+    })
+    await engine.updateEngineeringPlan(proj.id, {
+      action: 'set-host',
+      host: { preset: 'cglutamicum', strainBackground: 'ATCC 13032' }
+    })
+
+    const completeSpy = vi.spyOn((engine as any).llm, 'completeWithModel')
+    // Turn 1: Assistant proposes recommend-pathway
+    completeSpy.mockResolvedValueOnce({
+      text: `Bind the native L-lysine pathway first, then I will propose starting the first DBTL study.
+
+\`\`\`action-proposal
+{"kind":"recommend-pathway","summary":"Bind native L-lysine pathway (map00300)","payload":{"pathway":{"title":"Native aspartate-family L-lysine pathway","summary":"From oxaloacetate to L-lysine via DAP.","evidence":"unknown","limitations":"Feedback inhibition at lysC."},"reactions":[{"name":"lysC","reactants":["L-Aspartate","ATP"],"products":["4-Phospho-L-aspartate","ADP"],"reversible":false}],"select":true}}
+\`\`\``,
+      usage: { inputTokens: 40, outputTokens: 80 },
+      model: 'deepseek-v4-pro'
+    })
+
+    const firstReply = await engine.chat.sendMessage({
+      content: 'Set up the pathway and start the first study',
+      context: { view: 'hosts', campaignId: null, projectId: proj.id },
+      useTools: false
+    })
+    expect(firstReply.proposals).toHaveLength(1)
+    expect(firstReply.proposals?.[0].kind).toBe('recommend-pathway')
+
+    // Before confirmation, continueAfterAction must return null (proposal still pending)
+    const premature = await engine.chat.continueAfterAction({
+      scopeId: CHAT_WORKSPACE_SCOPE,
+      messageId: firstReply.id,
+      conversationId: firstReply.conversationId,
+      context: { view: 'hosts', campaignId: null, projectId: proj.id },
+      useTools: false
+    })
+    expect(premature).toBeNull()
+
+    // Confirm and execute the pathway proposal
+    const afterApply = await engine.chat.executeAction(
+      CHAT_WORKSPACE_SCOPE,
+      firstReply.id,
+      firstReply.proposals![0].id,
+      firstReply.conversationId
+    )
+    expect(afterApply.proposals?.[0].status).toBe('applied')
+    expect(engine.listProjects().find((p) => p.id === proj.id)?.engineering?.pathways).toHaveLength(1)
+
+    // Turn 2: Continuation automatically runs with refreshed context and proposes start-new-study
+    completeSpy.mockResolvedValueOnce({
+      text: `The L-lysine pathway is now bound. Next, let's start the first DBTL study.
+
+\`\`\`action-proposal
+{"kind":"start-new-study","summary":"Start first L-lysine titer study","payload":{"projectId":"${proj.id}","title":"L-Lysine Titer Study 1","goal":"Improve L-lysine titer in C. glutamicum","maxCycles":4,"startNow":false}}
+\`\`\``,
+      usage: { inputTokens: 60, outputTokens: 90 },
+      model: 'deepseek-v4-pro'
+    })
+
+    const followUp = await engine.chat.continueAfterAction({
+      scopeId: CHAT_WORKSPACE_SCOPE,
+      messageId: firstReply.id,
+      conversationId: firstReply.conversationId,
+      context: { view: 'hosts', campaignId: null, projectId: proj.id },
+      useTools: false
+    })
+
+    expect(followUp).not.toBeNull()
+    expect(followUp?.role).toBe('assistant')
+    expect(followUp?.status).toBe('complete')
+    expect(followUp?.proposals).toHaveLength(1)
+    expect(followUp?.proposals?.[0].kind).toBe('start-new-study')
+
+    // No synthetic user bubble was persisted; stored messages are [user, assistant#1, assistant#2]
+    const storedMsgs = engine.chat.listMessages(CHAT_WORKSPACE_SCOPE, firstReply.conversationId)
+    expect(storedMsgs.map((m) => m.role)).toEqual(['user', 'assistant', 'assistant'])
+
+    // Verify the continuation LLM call received the refreshed pathway context & applied proposal summary
+    const secondCallReq = completeSpy.mock.calls[1][1] as {
+      system: string
+      prompt: string
+      messages?: Array<{ role: string; content: string }>
+    }
+    expect(secondCallReq.system).toContain('Native aspartate-family L-lysine pathway')
+    expect(secondCallReq.prompt).toContain('recommend-pathway (applied)')
+    expect(secondCallReq.messages?.map((m) => m.role)).toEqual(['user', 'assistant', 'user'])
+
+    // Turn 3: A subsequent user message merges the two consecutive assistant messages so roles strictly alternate
+    completeSpy.mockResolvedValueOnce({
+      text: 'All set.',
+      usage: { inputTokens: 20, outputTokens: 10 },
+      model: 'deepseek-v4-pro'
+    })
+    await engine.chat.sendMessage({
+      content: 'Thanks!',
+      conversationId: firstReply.conversationId,
+      context: { view: 'hosts', campaignId: null, projectId: proj.id },
+      useTools: false
+    })
+    const thirdCallReq = completeSpy.mock.calls[2][1] as {
+      messages: Array<{ role: string; content: string }>
+    }
+    const thirdCallMessages = thirdCallReq.messages
+    expect(thirdCallMessages.map((m) => m.role)).toEqual(['user', 'assistant', 'user'])
+    expect(thirdCallMessages[1].content).toContain('[Action proposals]')
+    expect(thirdCallMessages[1].content).toContain('recommend-pathway [applied]')
+  })
+
+  it('auto-continues in createChatStore once all proposals on the latest message are resolved with at least one applied', async () => {
+    const convId = 'conv-auto-cont'
+    const baseMsg: ChatMessage = {
+      id: 'm-latest',
+      scopeId: CHAT_WORKSPACE_SCOPE,
+      conversationId: convId,
+      role: 'assistant',
+      content: 'Two proposals',
+      createdAt: 100,
+      status: 'complete',
+      proposals: [
+        { id: 'p1', kind: 'recommend-pathway', summary: 'Bind pathway', payload: {}, status: 'pending' },
+        { id: 'p2', kind: 'refine-goal', summary: 'Refine goal', payload: {}, status: 'pending' }
+      ]
+    }
+    const afterP1: ChatMessage = {
+      ...baseMsg,
+      proposals: [
+        { ...baseMsg.proposals![0], status: 'applied', resultSummary: 'Pathway bound' },
+        baseMsg.proposals![1]
+      ]
+    }
+    const afterP2Dismissed: ChatMessage = {
+      ...baseMsg,
+      proposals: [
+        { ...baseMsg.proposals![0], status: 'applied', resultSummary: 'Pathway bound' },
+        { ...baseMsg.proposals![1], status: 'dismissed' }
+      ]
+    }
+    const followUpMsg: ChatMessage = {
+      id: 'm-followup',
+      scopeId: CHAT_WORKSPACE_SCOPE,
+      conversationId: convId,
+      role: 'assistant',
+      content: 'Continuing with next step',
+      createdAt: 200,
+      status: 'complete'
+    }
+
+    const continueMock = vi.fn(async () => followUpMsg)
+    const bridge = {
+      executeChatAction: vi.fn(async () => afterP1),
+      dismissChatAction: vi.fn(async () => afterP2Dismissed),
+      continueChatAfterAction: continueMock
+    } as unknown as PreloadBridge
+
+    const chatStore = createChatStore(() => bridge)
+    chatStore.getState().applyChatEvent({
+      kind: 'chat-message-upsert',
+      campaignId: CHAT_WORKSPACE_SCOPE,
+      scopeId: CHAT_WORKSPACE_SCOPE,
+      conversationId: convId,
+      message: baseMsg
+    })
+
+    const continueOpts = {
+      context: { view: 'hosts' as const, campaignId: null, projectId: 'proj-1' },
+      locale: 'zh-CN' as const,
+      useTools: true
+    }
+
+    // Executing p1 while p2 is still pending must NOT trigger continuation yet
+    await chatStore.getState().executeAction(CHAT_WORKSPACE_SCOPE, baseMsg.id, 'p1', convId, continueOpts)
+    expect(continueMock).not.toHaveBeenCalled()
+
+    // Dismissing the last pending proposal (p2) after p1 was applied triggers continuation
+    await chatStore.getState().dismissAction(CHAT_WORKSPACE_SCOPE, baseMsg.id, 'p2', convId, continueOpts)
+    expect(continueMock).toHaveBeenCalledTimes(1)
+    expect(continueMock).toHaveBeenCalledWith({
+      scopeId: CHAT_WORKSPACE_SCOPE,
+      messageId: baseMsg.id,
+      conversationId: convId,
+      context: continueOpts.context,
+      locale: 'zh-CN',
+      useTools: true
+    })
+    expect(chatStore.getState().messagesByConversation[convId]?.map((m) => m.id)).toEqual([
+      'm-latest',
+      'm-followup'
+    ])
+    expect(chatStore.getState().streamStatusByConversation[convId]?.phase).toBe('idle')
   })
 })

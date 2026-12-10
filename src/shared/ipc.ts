@@ -51,6 +51,7 @@ import type {
   ChatMessage,
   ChatStreamPhase,
   ChatToolTrace,
+  ContinueChatAfterActionInput,
   ListChatConversationsOptions,
   SendChatMessageInput,
   UpdateChatConversationInput
@@ -439,6 +440,7 @@ export interface IpcApi {
   clearChatMessages(scopeId: string, conversationId?: string): Promise<void>
   executeChatAction(scopeId: string, messageId: string, proposalId: string, conversationId?: string): Promise<ChatMessage>
   dismissChatAction(scopeId: string, messageId: string, proposalId: string, conversationId?: string): Promise<ChatMessage>
+  continueChatAfterAction(input: ContinueChatAfterActionInput): Promise<ChatMessage | null>
 }
 
 export type IpcApiChannel = keyof IpcApi

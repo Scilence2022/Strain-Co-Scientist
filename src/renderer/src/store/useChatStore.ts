@@ -98,6 +98,35 @@ export function isConversationStreaming(
   return Boolean(msgs?.some((m) => m.status === 'streaming'))
 }
 
+export interface ChatActionContinueOptions {
+  context: ChatViewContext
+  locale?: UiLocale
+  useTools?: boolean
+  effort?: AssistantEffort
+}
+
+function shouldContinueAfterAction(
+  updated: ChatMessage,
+  conversationMessages: ChatMessage[],
+  streamStatus: ChatStreamStatus | undefined,
+  actedProposalId: string,
+  trigger: 'execute' | 'dismiss'
+): boolean {
+  const proposals = updated.proposals
+  if (!proposals?.length) return false
+  if (proposals.some((p) => p.status === 'pending')) return false
+  if (!proposals.some((p) => p.status === 'applied')) return false
+  if (trigger === 'execute') {
+    const acted = proposals.find((p) => p.id === actedProposalId)
+    if (!acted || acted.status !== 'applied') return false
+  }
+  const latest = conversationMessages[conversationMessages.length - 1]
+  if (latest && latest.id !== updated.id) return false
+  if (streamStatus && streamStatus.phase !== 'idle') return false
+  if (conversationMessages.some((m) => m.status === 'streaming')) return false
+  return true
+}
+
 export interface ChatStoreState {
   open: boolean
   width: number
@@ -155,13 +184,15 @@ export interface ChatStoreState {
     scopeId: string,
     messageId: string,
     proposalId: string,
-    conversationId?: string
+    conversationId?: string,
+    continueOpts?: ChatActionContinueOptions
   ) => Promise<void>
   dismissAction: (
     scopeId: string,
     messageId: string,
     proposalId: string,
-    conversationId?: string
+    conversationId?: string,
+    continueOpts?: ChatActionContinueOptions
   ) => Promise<void>
   applyChatEvent: (event: ChatEngineEvent) => void
 }
@@ -184,7 +215,62 @@ export function createChatStore(bridge: () => PreloadBridge) {
       ? initialWidthRaw
       : 420
 
-  return create<ChatStoreState>((set, get) => ({
+  return create<ChatStoreState>((set, get) => {
+    const runContinueAfterAction = async (
+      scopeId: string,
+      messageId: string,
+      convId: string,
+      continueOpts: ChatActionContinueOptions
+    ): Promise<void> => {
+      set((state) => ({
+        streamStatusByConversation: {
+          ...state.streamStatusByConversation,
+          [convId]: { phase: 'planning' }
+        }
+      }))
+      try {
+        const finalMsg = await bridge().continueChatAfterAction({
+          scopeId,
+          messageId,
+          conversationId: convId,
+          context: continueOpts.context,
+          locale: continueOpts.locale,
+          useTools: continueOpts.useTools,
+          ...(continueOpts.effort ? { effort: continueOpts.effort } : {})
+        })
+        if (finalMsg) {
+          const resolvedConvId = finalMsg.conversationId || convId
+          set((state) => ({
+            messagesByConversation: {
+              ...state.messagesByConversation,
+              [resolvedConvId]: upsertMessage(state.messagesByConversation[resolvedConvId] ?? [], finalMsg)
+            },
+            loadedConversations: { ...state.loadedConversations, [resolvedConvId]: true },
+            streamStatusByConversation: {
+              ...state.streamStatusByConversation,
+              [resolvedConvId]: { phase: 'idle' }
+            }
+          }))
+        } else {
+          set((state) => ({
+            streamStatusByConversation: {
+              ...state.streamStatusByConversation,
+              [convId]: { phase: 'idle' }
+            }
+          }))
+        }
+      } catch (err) {
+        set((state) => ({
+          error: messageOf(err),
+          streamStatusByConversation: {
+            ...state.streamStatusByConversation,
+            [convId]: { phase: 'idle' }
+          }
+        }))
+      }
+    }
+
+    return {
     open: readStorage(CHAT_OPEN_KEY) === 'true',
     width: initialWidth,
     viewContext: null,
@@ -525,21 +611,25 @@ export function createChatStore(bridge: () => PreloadBridge) {
       }
     },
 
-    executeAction: async (scopeId, messageId, proposalId, conversationId) => {
+    executeAction: async (scopeId, messageId, proposalId, conversationId, continueOpts) => {
       const key = `${messageId}:${proposalId}`
       if (get().busyActions[key]) return
       set((state) => ({
         busyActions: { ...state.busyActions, [key]: true },
         error: null
       }))
+      let updated: ChatMessage | undefined
+      let convId: string | undefined
       try {
-        const updated = await bridge().executeChatAction(scopeId, messageId, proposalId, conversationId)
-        const convId = updated.conversationId || conversationId
+        updated = await bridge().executeChatAction(scopeId, messageId, proposalId, conversationId)
+        convId = updated.conversationId || conversationId
         if (convId) {
+          const resolvedConvId = convId
+          const updatedMsg = updated
           set((state) => ({
             messagesByConversation: {
               ...state.messagesByConversation,
-              [convId]: upsertMessage(state.messagesByConversation[convId] ?? [], updated)
+              [resolvedConvId]: upsertMessage(state.messagesByConversation[resolvedConvId] ?? [], updatedMsg)
             }
           }))
         }
@@ -552,23 +642,43 @@ export function createChatStore(bridge: () => PreloadBridge) {
           return { busyActions: next }
         })
       }
+
+      if (
+        updated &&
+        convId &&
+        continueOpts &&
+        typeof bridge().continueChatAfterAction === 'function' &&
+        shouldContinueAfterAction(
+          updated,
+          get().messagesByConversation[convId] ?? [],
+          get().streamStatusByConversation[convId],
+          proposalId,
+          'execute'
+        )
+      ) {
+        await runContinueAfterAction(scopeId, messageId, convId, continueOpts)
+      }
     },
 
-    dismissAction: async (scopeId, messageId, proposalId, conversationId) => {
+    dismissAction: async (scopeId, messageId, proposalId, conversationId, continueOpts) => {
       const key = `${messageId}:${proposalId}`
       if (get().busyActions[key]) return
       set((state) => ({
         busyActions: { ...state.busyActions, [key]: true },
         error: null
       }))
+      let updated: ChatMessage | undefined
+      let convId: string | undefined
       try {
-        const updated = await bridge().dismissChatAction(scopeId, messageId, proposalId, conversationId)
-        const convId = updated.conversationId || conversationId
+        updated = await bridge().dismissChatAction(scopeId, messageId, proposalId, conversationId)
+        convId = updated.conversationId || conversationId
         if (convId) {
+          const resolvedConvId = convId
+          const updatedMsg = updated
           set((state) => ({
             messagesByConversation: {
               ...state.messagesByConversation,
-              [convId]: upsertMessage(state.messagesByConversation[convId] ?? [], updated)
+              [resolvedConvId]: upsertMessage(state.messagesByConversation[resolvedConvId] ?? [], updatedMsg)
             }
           }))
         }
@@ -580,6 +690,22 @@ export function createChatStore(bridge: () => PreloadBridge) {
           delete next[key]
           return { busyActions: next }
         })
+      }
+
+      if (
+        updated &&
+        convId &&
+        continueOpts &&
+        typeof bridge().continueChatAfterAction === 'function' &&
+        shouldContinueAfterAction(
+          updated,
+          get().messagesByConversation[convId] ?? [],
+          get().streamStatusByConversation[convId],
+          proposalId,
+          'dismiss'
+        )
+      ) {
+        await runContinueAfterAction(scopeId, messageId, convId, continueOpts)
       }
     },
 
@@ -700,7 +826,8 @@ export function createChatStore(bridge: () => PreloadBridge) {
           break
       }
     }
-  }))
+    }
+  })
 }
 
 export const useChatStore = createChatStore(() => window.api)

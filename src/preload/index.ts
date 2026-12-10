@@ -119,6 +119,7 @@ const api: PreloadBridge = {
     ipcRenderer.invoke('executeChatAction', scopeId, messageId, proposalId, conversationId),
   dismissChatAction: (scopeId, messageId, proposalId, conversationId) =>
     ipcRenderer.invoke('dismissChatAction', scopeId, messageId, proposalId, conversationId),
+  continueChatAfterAction: (input) => ipcRenderer.invoke('continueChatAfterAction', input),
 
   onEngineEvent: (handler: (event: EngineEvent) => void) => {
     const listener = (_e: unknown, event: EngineEvent): void => handler(event)
