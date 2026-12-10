@@ -2030,6 +2030,10 @@ export const en = {
   'chat.tool.get_roadmap_and_critiques.desc': 'Read synthesized roadmap phases, open gaps, and critique patterns.',
 
   'workspace.lookupReference': 'Looking up database records',
+  'workspace.searchLiterature': 'Searching literature',
+  'workspace.collectLiterature': 'Collecting literature',
+  'workspace.addLiterature': 'Adding literature to the project',
+  'workspace.importLiterature': 'Importing literature files',
 
   'yield.estimated': 'estimated',
   'yield.reported': 'reported',

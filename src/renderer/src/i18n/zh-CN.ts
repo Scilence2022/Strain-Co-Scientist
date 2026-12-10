@@ -2030,6 +2030,10 @@ export const zhCN = {
   'chat.tool.get_roadmap_and_critiques.desc': '读取阶段性路线图、证据缺口与高频审稿意见。',
 
   'workspace.lookupReference': '正在查询数据库记录',
+  'workspace.searchLiterature': '正在搜索文献',
+  'workspace.collectLiterature': '正在收集文献',
+  'workspace.addLiterature': '正在将文献加入项目',
+  'workspace.importLiterature': '正在导入文献文件',
 
   'yield.estimated': '估算值',
   'yield.reported': '已报道值',
