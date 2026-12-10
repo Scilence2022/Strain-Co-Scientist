@@ -336,4 +336,38 @@ describe('workspace tasks', () => {
     store.getState().openAssets('strains')
     expect(store.getState().assetTab).toBe('strains')
   })
+
+  it('auto-selects a project study when switching to a study-scoped view after the first study arrives via campaign-upsert', async () => {
+    const emptyProj = project('proj-empty')
+    const newStudy = {
+      ...campaign('study-first'),
+      projectId: 'proj-empty',
+      title: 'First Study',
+      status: 'running' as const
+    }
+    const { store, api, emit } = setup()
+    api.listCampaigns.mockResolvedValueOnce([])
+    ;(api as Record<string, unknown>).listProjects = vi.fn().mockResolvedValueOnce([emptyProj])
+    api.getSnapshot.mockImplementation(async (id: string) =>
+      id === 'study-first' ? { ...snapshot('study-first'), campaign: newStudy } : null
+    )
+
+    await store.getState().init()
+    expect(store.getState().selectedProjectId).toBe('proj-empty')
+    expect(store.getState().selectedId).toBeNull()
+
+    // AI assistant creates and starts the first study in proj-empty
+    emit({ kind: 'campaign-upsert', campaignId: newStudy.id, campaign: newStudy })
+    expect(store.getState().campaigns.map((c) => c.id)).toEqual(['study-first'])
+    // Staying on Project Info keeps selectedId null so active workspace chat doesn't switch scope mid-stream
+    expect(store.getState().selectedId).toBeNull()
+
+    // Switching to Monitor automatically selects and loads the running study
+    store.getState().setView('monitor')
+    await vi.waitFor(() => {
+      expect(store.getState().selectedId).toBe('study-first')
+      expect(store.getState().snapshot?.campaign.id).toBe('study-first')
+    })
+    expect(api.getSnapshot).toHaveBeenCalledWith('study-first')
+  })
 })

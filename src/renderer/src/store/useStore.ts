@@ -41,6 +41,19 @@ const knowledgeSourceViews = {
   literature: 'literature', design: 'designs', result: 'experiments', roadmap: 'overview', entry: 'knowledge'
 } as const satisfies Record<KnowledgeKind, ViewKey>
 
+const studyScopedViews = new Set<ViewKey>([
+  'dashboard',
+  'monitor',
+  'literature-research',
+  'designs',
+  'tournament',
+  'proximity',
+  'overview',
+  'experiments',
+  'expert',
+  'log'
+])
+
 type WorkspaceTask = {
   view: ViewKey
   campaignId?: string
@@ -305,10 +318,19 @@ export function createAppStore(bridge: () => PreloadBridge) {
       },
       clearError: () => set({ error: null }),
       reportError: (error) => set({ error: messageOf(error) }),
-      setView: (view) => set((state) => ({
-        view, sourceRecordId: null,
-        knowledgeTab: view === 'knowledge' && state.view !== 'knowledge' ? 'search' : state.knowledgeTab
-      })),
+      setView: (view) => {
+        set((state) => ({
+          view, sourceRecordId: null,
+          knowledgeTab: view === 'knowledge' && state.view !== 'knowledge' ? 'search' : state.knowledgeTab
+        }))
+        if (!studyScopedViews.has(view)) return
+        const { selectedId, selectedProjectId, campaigns } = get()
+        if (selectedId || !selectedProjectId) return
+        const projectStudies = studiesOfProject(campaigns, selectedProjectId)
+        if (!projectStudies.length) return
+        const preferred = projectStudies.find((s) => s.status === 'running') ?? projectStudies[0]
+        void loadSnapshot(preferred.id, true)
+      },
       selectProject: async (projectId) => {
         set({ selectedProjectId: projectId })
         if (!projectId) {
