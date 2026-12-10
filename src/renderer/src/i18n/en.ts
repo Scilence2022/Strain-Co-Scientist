@@ -1637,6 +1637,8 @@ export const en = {
   'settings.tierModels': 'Tier models',
   'settings.uiStyle': 'UI style',
   'settings.unsavedChanges': 'Unsaved changes',
+  'settings.close': 'Close settings',
+  'settings.confirmDiscardChanges': 'Close settings and discard unsaved changes?',
   'settings.useNamedTierDefault': 'Use tier default · {tier}',
   'settings.workerConcurrency': 'Worker concurrency limit',
   'settings.workerDraft.aboveConcurrencyCount': '{current} configured (target {target})',

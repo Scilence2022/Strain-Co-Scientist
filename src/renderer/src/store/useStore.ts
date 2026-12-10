@@ -4,7 +4,8 @@ import type {
   AppSettings,
   Campaign,
   CampaignSnapshot,
-  Project
+  Project,
+  UiTheme
 } from '@shared/domain'
 import type { PlanningStage } from '@shared/engineering'
 import type { EngineEvent, GlobalSearchHit, PreloadBridge } from '@shared/ipc'
@@ -91,7 +92,10 @@ interface State {
   snapshot: CampaignSnapshot | null
   view: ViewKey
   settingsTab: SettingsTabKey
+  settingsThemePreview: UiTheme | null
+  setSettingsThemePreview: (theme: UiTheme) => void
   openSettings: (tab?: SettingsTabKey) => void
+  closeSettings: () => void
   selectedDesignId: string | null
   /** Study creation is requested with the parent a sub-study should build on, if any. */
   pendingCreateModal: { kind: 'project' } | { kind: 'study'; projectId?: string; parentStudyId?: string } | null
@@ -136,6 +140,7 @@ export function createAppStore(bridge: () => PreloadBridge) {
   let requestVersion = 0
   let pending: { id: string; events: EngineEvent[] } | null = null
   let starting: EngineEvent[] | null = null
+  let viewBeforeSettings: Exclude<ViewKey, 'settings'> = 'dashboard'
 
   return create<State>((set, get) => {
     const setSuggestion = (id: string, stage: PlanningStage, suggestion: PlanningSuggestion) =>
@@ -256,12 +261,22 @@ export function createAppStore(bridge: () => PreloadBridge) {
       },
       selectKnowledgeTab: (knowledgeTab) => set({ view: 'knowledge', sourceRecordId: null, knowledgeTab }),
       settingsTab: 'engine',
-      openSettings: (tab) => set((state) => ({
-        view: 'settings',
-        sourceRecordId: null,
-        selectedDesignId: null,
-        settingsTab: tab ?? state.settingsTab
-      })),
+      settingsThemePreview: null,
+      setSettingsThemePreview: (settingsThemePreview) => set({ settingsThemePreview }),
+      openSettings: (tab) => {
+        const { view, settingsTab } = get()
+        if (view !== 'settings') viewBeforeSettings = view
+        set({
+          view: 'settings',
+          sourceRecordId: null,
+          selectedDesignId: null,
+          settingsTab: tab ?? settingsTab,
+          ...(view !== 'settings' ? { settingsThemePreview: null } : {})
+        })
+      },
+      closeSettings: () => {
+        if (get().view === 'settings') set({ view: viewBeforeSettings, settingsThemePreview: null })
+      },
       selectedDesignId: null,
       workspaceTasks: new Map(),
       referenceLookup: { query: '' },
@@ -343,6 +358,10 @@ export function createAppStore(bridge: () => PreloadBridge) {
       clearError: () => set({ error: null }),
       reportError: (error) => set({ error: messageOf(error) }),
       setView: (view) => {
+        if (view === 'settings') {
+          get().openSettings()
+          return
+        }
         set((state) => ({
           view, sourceRecordId: null,
           knowledgeTab: view === 'knowledge' && state.view !== 'knowledge' ? 'search' : state.knowledgeTab

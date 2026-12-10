@@ -33,6 +33,7 @@ export default function App(): JSX.Element {
     view,
     init,
     settings,
+    settingsThemePreview,
     error,
     clearError,
     loadingSnapshot,
@@ -98,11 +99,12 @@ export default function App(): JSX.Element {
     return () => window.removeEventListener('unhandledrejection', onError)
   }, [init])
 
-  // Apply the selected colour theme to the document root.
+  const theme = (view === 'settings' ? settingsThemePreview : null) ?? settings?.ui.theme
   useEffect(() => {
-    const theme = settings?.ui.theme ?? 'dark'
+    if (!theme) return
     document.documentElement.setAttribute('data-theme', theme)
-  }, [settings?.ui.theme])
+    void window.api.setNativeTheme(theme).catch(useStore.getState().reportError)
+  }, [theme])
 
   // Restore the saved interface language once settings load. Unsaved changes
   // made in the Settings tab stay in effect until settings are saved again.

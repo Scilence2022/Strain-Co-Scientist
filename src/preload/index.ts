@@ -8,6 +8,7 @@ import { ENGINE_EVENT_CHANNEL, type EngineEvent, type PreloadBridge } from '@sha
 const api: PreloadBridge = {
   getSettings: () => ipcRenderer.invoke('getSettings'),
   saveSettings: (settings) => ipcRenderer.invoke('saveSettings', settings),
+  setNativeTheme: (theme) => ipcRenderer.invoke('setNativeTheme', theme),
   getSystemStatus: () => ipcRenderer.invoke('getSystemStatus'),
   getMcpServerStatus: () => ipcRenderer.invoke('getMcpServerStatus'),
   openDataDirectory: () => ipcRenderer.invoke('openDataDirectory'),

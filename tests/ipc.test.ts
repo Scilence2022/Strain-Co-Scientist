@@ -1,8 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Engine } from '../src/main/engine/Engine'
 
-const state = vi.hoisted(() => ({ handlers: new Map<string, (...args: any[]) => Promise<unknown>>() }))
-vi.mock('electron', () => ({ ipcMain: { handle: (name: string, handler: (...args: any[]) => Promise<unknown>) => state.handlers.set(name, handler) }, BrowserWindow: {}, dialog: {} }))
+const state = vi.hoisted(() => ({
+  handlers: new Map<string, (...args: any[]) => Promise<unknown>>(),
+  nativeTheme: { themeSource: 'dark' }
+}))
+vi.mock('electron', () => ({
+  ipcMain: { handle: (name: string, handler: (...args: any[]) => Promise<unknown>) => state.handlers.set(name, handler) },
+  BrowserWindow: {},
+  dialog: {},
+  nativeTheme: state.nativeTheme
+}))
 import { registerIpc } from '../src/main/ipc'
 
 describe('privileged IPC boundary', () => {
@@ -11,6 +19,22 @@ describe('privileged IPC boundary', () => {
     registerIpc({ getSettings } as unknown as Engine, () => false)
     await expect(state.handlers.get('getSettings')!({})).rejects.toThrow('Untrusted IPC sender')
     expect(getSettings).not.toHaveBeenCalled()
+  })
+
+  it('updates the native theme only for a trusted request with a supported theme', async () => {
+    state.nativeTheme.themeSource = 'dark'
+    registerIpc({} as Engine, () => false)
+    await expect(state.handlers.get('setNativeTheme')!({}, 'light')).rejects.toThrow('Untrusted IPC sender')
+    expect(state.nativeTheme.themeSource).toBe('dark')
+
+    registerIpc({} as Engine, () => true)
+    const setNativeTheme = state.handlers.get('setNativeTheme')!
+    await expect(setNativeTheme({}, 'system')).rejects.toThrow('Invalid setNativeTheme request')
+    expect(state.nativeTheme.themeSource).toBe('dark')
+    await setNativeTheme({}, 'light')
+    expect(state.nativeTheme.themeSource).toBe('light')
+    await setNativeTheme({}, 'dark')
+    expect(state.nativeTheme.themeSource).toBe('dark')
   })
 
   it('accepts the default or a bounded integer limit for automatic literature collection', async () => {
