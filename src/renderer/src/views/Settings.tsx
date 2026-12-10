@@ -44,8 +44,10 @@ import {
   type UiTheme
 } from '@shared/domain'
 import { HOST_PRESETS } from '@shared/hosts'
+import { GEM_MODEL_HOSTS, GEM_MODELS, type DownloadableGemHost } from '@shared/gemModels'
 import type {
   CompactStorageResult,
+  GemModelDownloadResult,
   LlmPingResult,
   McpTestResult,
   McpTool,
@@ -902,15 +904,7 @@ function StorageTab({
   )
 }
 
-const SIMULATION_HOSTS: HostPresetId[] = [
-  'ecoli',
-  'scerevisiae',
-  'cglutamicum',
-  'bsubtilis',
-  'pputida',
-  'ppastoris',
-  'custom'
-]
+const SIMULATION_HOSTS = [...GEM_MODEL_HOSTS, 'custom'] as const
 
 function SimulationSettingsSection({
   draft,
@@ -926,6 +920,7 @@ function SimulationSettingsSection({
   onInstall: () => void
 }): JSX.Element {
   const { t } = useI18n()
+  const [downloads, setDownloads] = useState<Partial<Record<DownloadableGemHost, GemModelDownloadResult | 'loading'>>>({})
   const sim = draft.simulation ?? { enabled: false }
   const modelPaths = sim.modelPaths ?? {}
   const busy = testResult === 'loading' || testResult === 'installing'
@@ -944,6 +939,22 @@ function SimulationSettingsSection({
       s.modelPaths ??= {}
       s.modelPaths[hostId] = picked
     })
+  }
+
+  const downloadModel = async (hostId: DownloadableGemHost, originalPath: string) => {
+    setDownloads((current) => ({ ...current, [hostId]: 'loading' }))
+    const result = await window.api.downloadSimulationModel(hostId).catch((err: unknown): GemModelDownloadResult => ({
+      ok: false,
+      message: err instanceof Error ? err.message : String(err)
+    }))
+    if (result.ok) {
+      mutateSim((s) => {
+        if ((s.modelPaths?.[hostId] ?? '') !== originalPath) return
+        s.modelPaths ??= {}
+        s.modelPaths[hostId] = result.path
+      })
+    }
+    setDownloads((current) => ({ ...current, [hostId]: result }))
   }
 
   const browsePython = async () => {
@@ -1021,47 +1032,73 @@ function SimulationSettingsSection({
           <p className="hint" style={{ margin: '2px 0 0' }}>{t('settings.simulationModelPathsHint')}</p>
         </div>
         {SIMULATION_HOSTS.map((hostId) => {
-          const preset = HOST_PRESETS[hostId]
-          const label = preset?.name ?? hostId
           const value = modelPaths[hostId] ?? ''
+          const model = hostId === 'custom' ? undefined : GEM_MODELS[hostId]
+          const download = hostId === 'custom' ? undefined : downloads[hostId]
+          const downloadMessage = download && download !== 'loading'
+            ? download.ok
+              ? value === download.path && t('settings.simulationModelDownloaded')
+              : t('settings.simulationModelDownloadFailed', { error: download.message })
+            : undefined
           return (
-            <div key={hostId} className="row wrap gap-sm" style={{ alignItems: 'center' }}>
-              <label htmlFor={`settings-sim-model-${hostId}`} style={{ width: 170, fontSize: 'var(--fs-sm)' }}>
-                {label}
-              </label>
-              <input
-                id={`settings-sim-model-${hostId}`}
-                style={{ flex: 1, minWidth: 200 }}
-                value={value}
-                placeholder="/path/to/model.xml"
-                disabled={!sim.enabled}
-                onChange={(e) => {
-                  const nextVal = e.target.value
-                  mutateSim((s) => {
-                    s.modelPaths ??= {}
-                    if (nextVal) s.modelPaths[hostId] = nextVal
-                    else delete s.modelPaths[hostId]
-                  })
-                }}
-              />
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={!sim.enabled}
-                onClick={() => void browseModel(hostId)}
-              >
-                {t('settings.simulationBrowse')}
-              </button>
-              {value && (
+            <div key={hostId} className="col gap-xs">
+              <div className="row wrap gap-sm" style={{ alignItems: 'center' }}>
+                <div className="col" style={{ width: 170, fontSize: 'var(--fs-sm)' }}>
+                  <label htmlFor={`settings-sim-model-${hostId}`}>{HOST_PRESETS[hostId].name}</label>
+                  {model && (
+                    <span className="hint">
+                      <a href={model.sourceUrl} target="_blank" rel="noreferrer">{model.name}</a>
+                      {model.strain && ` · ${model.strain}`}
+                    </span>
+                  )}
+                </div>
+                <input
+                  id={`settings-sim-model-${hostId}`}
+                  style={{ flex: 1, minWidth: 180 }}
+                  value={value}
+                  placeholder="/path/to/model.xml"
+                  disabled={!sim.enabled}
+                  onChange={(e) => {
+                    const nextVal = e.target.value
+                    mutateSim((s) => {
+                      s.modelPaths ??= {}
+                      if (nextVal) s.modelPaths[hostId] = nextVal
+                      else delete s.modelPaths[hostId]
+                    })
+                  }}
+                />
+                {hostId !== 'custom' && model && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={download === 'loading'}
+                    aria-busy={download === 'loading'}
+                    aria-label={t('settings.simulationDownloadModelLabel', { model: model.name })}
+                    onClick={() => void downloadModel(hostId, value)}
+                  >
+                    {download === 'loading' ? t('settings.simulationDownloadingModel') : t('settings.simulationDownloadModel')}
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="btn btn-sm btn-ghost"
+                  className="btn btn-sm"
                   disabled={!sim.enabled}
-                  onClick={() => mutateSim((s) => { delete s.modelPaths?.[hostId] })}
+                  onClick={() => void browseModel(hostId)}
                 >
-                  {t('settings.simulationClear')}
+                  {t('settings.simulationBrowse')}
                 </button>
-              )}
+                {value && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    disabled={!sim.enabled}
+                    onClick={() => mutateSim((s) => { delete s.modelPaths?.[hostId] })}
+                  >
+                    {t('settings.simulationClear')}
+                  </button>
+                )}
+              </div>
+              {downloadMessage && <div role="status" className="hint">{downloadMessage}</div>}
             </div>
           )
         })}

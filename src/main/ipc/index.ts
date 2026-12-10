@@ -1,12 +1,13 @@
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { readFile, writeFile } from 'node:fs/promises'
-import type { ExportFileInput, ExportFileResult, IpcApiChannel } from '@shared/ipc'
+import type { ExportFileInput, ExportFileResult, GemModelDownloadResult, IpcApiChannel } from '@shared/ipc'
 import type { CitationReviewInput } from '@shared/citationReview'
 import type { Engine } from '../engine/Engine'
 import { ipcArguments } from '@shared/validation'
 import type { IpcMainInvokeEvent } from 'electron'
 import { lookupMetabolicReference, searchMetabolicDatabase } from '../reference/metabolicReference'
 import { runCitationReview } from '../reference/citationReview'
+import { downloadGemModel } from '../simulation/GemModelDownload'
 
 /** Show a native save dialog and write the supplied contents to disk. */
 async function exportFile(input: ExportFileInput): Promise<ExportFileResult> {
@@ -47,6 +48,13 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     compactStorage: () => engine.compactStorage(),
     testSimulationSidecar: (draft) => engine.testSimulationSidecar(draft),
     installSimulationSidecar: (draft) => engine.installSimulationSidecar(draft),
+    downloadSimulationModel: async (host): Promise<GemModelDownloadResult> => {
+      try {
+        return { ok: true, path: await downloadGemModel(engine.dataDirectory, host) }
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : String(err) }
+      }
+    },
     pickSimulationModelFile: async () => {
       const options = {
         properties: ['openFile'] as Array<'openFile'>,

@@ -1,6 +1,7 @@
 import type { EngineeringDecision, MetabolicTargetDraft, PlanningStage } from './engineering'
 import type { MetabolicReference, MetabolicSearchHit } from './metabolicReference'
 import type { CitationReviewInput, CitationReviewResult } from './citationReview'
+import type { DownloadableGemHost } from './gemModels'
 import type { KnowledgeEntry, KnowledgeEntryInput, KnowledgeProposal } from './knowledge'
 import type {
   LiteratureCandidate, LiteratureCollection, LiteratureEdit, LiteratureFullTextResult, LiteratureImport,
@@ -295,6 +296,8 @@ export interface SimulationSidecarTestResult {
   checkedModels?: Record<string, { path: string; ok: boolean; detail: string }>
 }
 
+export type GemModelDownloadResult = { ok: true; path: string } | { ok: false; message: string }
+
 /** Invoke channels: renderer → main, request/response. */
 export interface IpcApi {
   // Settings
@@ -307,6 +310,7 @@ export interface IpcApi {
   compactStorage(): Promise<CompactStorageResult>
   testSimulationSidecar(draft?: AppSettings['simulation']): Promise<SimulationSidecarTestResult>
   installSimulationSidecar(draft?: AppSettings['simulation']): Promise<SimulationSidecarTestResult>
+  downloadSimulationModel(host: DownloadableGemHost): Promise<GemModelDownloadResult>
   pickSimulationModelFile(): Promise<string | null>
   pickSimulationPythonFile(): Promise<string | null>
   testMcp(server: 'deepResearch' | 'codexomics', draft?: McpServerConfig): Promise<McpTestResult>
