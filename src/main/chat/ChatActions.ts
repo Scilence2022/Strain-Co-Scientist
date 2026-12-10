@@ -419,7 +419,12 @@ function validateProposalPayload(
       const sourceCampaignId = parsed.data.sourceCampaignId ?? activeCampaignId ?? undefined
       if (sourceCampaignId && !store.getCampaign(sourceCampaignId)) return null
       const source = sourceCampaignId ? store.getCampaign(sourceCampaignId) : undefined
-      const projectId = parsed.data.projectId ?? source?.projectId ?? active?.projectId
+      const projectId =
+        parsed.data.projectId ??
+        (source ? projectIdOf(source) : undefined) ??
+        (active ? projectIdOf(active) : undefined) ??
+        activeProjectId ??
+        undefined
       if (parsed.data.projectId && !store.getProject(parsed.data.projectId)) return null
       // A follow-up is filed under its parent in the project tree, so they share a project.
       if (source && projectId && projectIdOf(source) !== projectId) return null

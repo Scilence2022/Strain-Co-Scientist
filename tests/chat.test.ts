@@ -1867,4 +1867,68 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     ])
     expect(chatStore.getState().streamStatusByConversation[convId]?.phase).toBe('idle')
   })
+
+  it('binds start-new-study to the active project in view when the project has no studies yet and payload omits projectId', async () => {
+    const root = await makeRoot()
+    const events: EngineEvent[] = []
+    const engine = new Engine((e) => events.push(e), root)
+    cleanup.engines.push(engine)
+
+    const proj = await engine.createProject({
+      title: 'L-Lysine Strain Project',
+      productTarget: 'L-lysine'
+    })
+    await engine.updateEngineeringPlan(proj.id, {
+      action: 'set-host',
+      host: { preset: 'cglutamicum', strainBackground: 'ATCC 13032' }
+    })
+    await engine.updateEngineeringPlan(proj.id, {
+      action: 'add-pathway-option',
+      pathway: {
+        title: 'Native aspartate-family L-lysine pathway',
+        summary: 'Oxaloacetate to L-lysine via DAP.',
+        evidence: 'unknown',
+        limitations: 'Feedback inhibition at lysC.'
+      },
+      source: 'model',
+      select: true
+    })
+
+    vi.spyOn((engine as any).llm, 'completeWithModel').mockResolvedValueOnce({
+      text: `Let's launch the first study under this project.
+
+\`\`\`action-proposal
+{"kind":"start-new-study","summary":"Start first L-lysine study","payload":{"title":"First DBTL Study","goal":"Improve L-lysine titer","productTarget":"L-lysine","objective":"increase-titer","maxCycles":4,"startNow":false}}
+\`\`\``,
+      usage: { inputTokens: 30, outputTokens: 60 },
+      model: 'deepseek-v4-pro'
+    })
+
+    const reply = await engine.chat.sendMessage({
+      content: 'Start the first study for this project',
+      context: { view: 'campaigns', campaignId: null, projectId: proj.id },
+      useTools: false
+    })
+
+    expect(reply.proposals).toHaveLength(1)
+    expect(reply.proposals?.[0].kind).toBe('start-new-study')
+    expect(reply.proposals?.[0].payload.projectId).toBe(proj.id)
+
+    const applied = await engine.chat.executeAction(
+      CHAT_WORKSPACE_SCOPE,
+      reply.id,
+      reply.proposals![0].id,
+      reply.conversationId
+    )
+    expect(applied.proposals?.[0].status).toBe('applied')
+
+    // Must NOT create an orphan project; study must belong to proj.id and inherit its host & pathway
+    expect(engine.listProjects().map((p) => p.id)).toEqual([proj.id])
+    const studies = engine.listCampaigns()
+    expect(studies).toHaveLength(1)
+    expect(studies[0].projectId).toBe(proj.id)
+    expect(studies[0].title).toBe('First DBTL Study')
+    expect(studies[0].engineering?.selectedHostId).toBeTruthy()
+    expect(studies[0].engineering?.selectedPathwayId).toBeTruthy()
+  })
 })
