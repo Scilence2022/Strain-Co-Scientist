@@ -1,7 +1,7 @@
 import { isLocale, LOCALES, useI18n, type MessageKey } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { useStore, type SettingsTabKey } from '../store/useStore'
-import { IconCheck, IconCopy, IconPlus, IconRefresh, IconTrash } from '../components/Icons'
+import { IconCheck, IconClose, IconCopy, IconPlus, IconRefresh, IconTrash } from '../components/Icons'
 import {
   cleanMcpServerDraft,
   createNewMcpServer,
@@ -89,8 +89,9 @@ function sameConnection(id: LLMProvider, a?: ProviderProfileConfig, b?: Provider
 }
 
 export function Settings(): JSX.Element {
-  const { t } = useI18n()
-  const { settings, setSettings, settingsTab: tab, openSettings } = useStore()
+  const { t, locale, setLocale } = useI18n()
+  const { settings, setSettings, settingsTab: tab, openSettings, closeSettings } = useStore()
+  const initialLocale = useRef(locale)
   const [draft, setDraft] = useState<AppSettings | null>(() => settings ? migrateLegacyWorkerDrafts(settings) : null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -390,6 +391,12 @@ export function Settings(): JSX.Element {
     document.getElementById(`settings-tab-${next}`)?.focus()
   }
 
+  const close = () => {
+    if (dirty && !window.confirm(t('settings.confirmDiscardChanges'))) return
+    if (dirty) setLocale(settings?.ui.locale ?? initialLocale.current)
+    closeSettings()
+  }
+
   return (
     <div className="page settings-page col gap-lg">
       <div className="row wrap gap-sm">
@@ -400,6 +407,16 @@ export function Settings(): JSX.Element {
         )}
         <button className="btn btn-primary" onClick={save} disabled={!dirty || saving}>
           {saving ? t('common.saving') : t('common.saveChanges')}
+        </button>
+        <button
+          type="button"
+          className="btn btn-icon btn-ghost"
+          onClick={close}
+          disabled={saving}
+          aria-label={t('settings.close')}
+          title={t('settings.close')}
+        >
+          <IconClose size={18} />
         </button>
       </div>
 
@@ -544,6 +561,7 @@ function AppearanceTab({
   patch: (fn: (d: AppSettings) => void) => void
 }): JSX.Element {
   const { t, locale, setLocale } = useI18n()
+  const setSettingsThemePreview = useStore((state) => state.setSettingsThemePreview)
   return (
     <div className="card pad-lg">
       <div className="card-title" style={{ marginBottom: 6 }}>{t('settings.appearance')}</div>
@@ -574,7 +592,7 @@ function AppearanceTab({
               className={`btn${draft.ui.theme === opt.value ? ' btn-primary' : ''}`}
               onClick={() => {
                 patch((d) => (d.ui.theme = opt.value))
-                document.documentElement.setAttribute('data-theme', opt.value)
+                setSettingsThemePreview(opt.value)
               }}
             >
               {t(opt.label)}

@@ -79,7 +79,6 @@ function startPrimaryInstance(): void {
   })
 
   void app.whenReady().then(() => {
-    nativeTheme.themeSource = 'dark'
     if (process.platform === 'darwin' && app.dock) {
       const iconPath = resolveAppIconPath()
       if (iconPath) {
@@ -88,6 +87,7 @@ function startPrimaryInstance(): void {
       }
     }
     engine = new Engine(emitEngineEvent)
+    nativeTheme.themeSource = engine.getSettings().ui.theme
     registerIpc(engine, (event) => {
       return event.sender === mainWindow?.webContents &&
         event.senderFrame === event.sender.mainFrame &&

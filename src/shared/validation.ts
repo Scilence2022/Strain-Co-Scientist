@@ -122,6 +122,8 @@ export const mcpExposureSettingsSchema = z.object({
   allowWrite: z.boolean()
 })
 
+const uiTheme = z.enum(['dark', 'light'])
+
 export const settingsSchema = z.object({
   llm: z.object({
     provider,
@@ -151,7 +153,7 @@ export const settingsSchema = z.object({
   safety: z.object({ enforceBiosafety: z.boolean() }),
   simulation: simulationSettingsSchema.optional(),
   storage: z.object({ workspaceRoot: z.string().trim().max(1000).optional() }).optional(),
-  ui: z.object({ theme: z.enum(['dark', 'light']), locale: z.enum(['en', 'zh-CN']).optional() })
+  ui: z.object({ theme: uiTheme, locale: z.enum(['en', 'zh-CN']).optional() })
 })
 
 export const labContextSchema = z.object({
@@ -307,6 +309,7 @@ const result = z.object({
 /** Validate every renderer request at the privileged-process boundary. */
 export const ipcArguments = {
   getSettings: z.tuple([]), saveSettings: z.tuple([settingsSchema]),
+  setNativeTheme: z.tuple([uiTheme]),
   getSystemStatus: z.tuple([]),
   getMcpServerStatus: z.tuple([]),
   openDataDirectory: z.tuple([]),

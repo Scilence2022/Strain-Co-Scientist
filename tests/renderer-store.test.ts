@@ -254,6 +254,24 @@ describe('renderer synchronization', () => {
     expect(store.getState().view).toBe('settings')
     expect(store.getState().settingsTab).toBe('storage')
   })
+
+  it('returns to the previous view and clears an unsaved theme preview when closing settings', () => {
+    const { store } = setup()
+    const { setView, openSettings, closeSettings, setSettingsThemePreview } = store.getState()
+    setView('literature')
+    setView('settings')
+    setSettingsThemePreview('light')
+    openSettings('appearance')
+    expect(store.getState().settingsThemePreview).toBe('light')
+    closeSettings()
+    expect(store.getState().view).toBe('literature')
+    expect(store.getState().settingsThemePreview).toBeNull()
+
+    setView('knowledge')
+    openSettings('storage')
+    closeSettings()
+    expect(store.getState().view).toBe('knowledge')
+  })
 })
 
 describe('workspace tasks', () => {

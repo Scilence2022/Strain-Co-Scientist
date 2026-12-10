@@ -303,6 +303,7 @@ export interface IpcApi {
   // Settings
   getSettings(): Promise<AppSettings>
   saveSettings(settings: AppSettings): Promise<AppSettings>
+  setNativeTheme(theme: AppSettings['ui']['theme']): Promise<void>
   getSystemStatus(): Promise<SystemStatus>
   getMcpServerStatus(): Promise<McpServerStatus>
   openDataDirectory(): Promise<void>

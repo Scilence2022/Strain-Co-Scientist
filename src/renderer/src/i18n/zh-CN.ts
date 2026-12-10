@@ -1637,6 +1637,8 @@ export const zhCN = {
   'settings.tierModels': '分档模型',
   'settings.uiStyle': '界面样式',
   'settings.unsavedChanges': '有未保存的修改',
+  'settings.close': '关闭设置',
+  'settings.confirmDiscardChanges': '关闭设置并放弃未保存的修改？',
   'settings.useNamedTierDefault': '使用档位默认值 · {tier}',
   'settings.workerConcurrency': '并发工作数上限限制',
   'settings.workerDraft.aboveConcurrencyCount': '已配置 {current} 个（目标 {target} 个）',
