@@ -2020,6 +2020,8 @@ export const en = {
   'chat.tool.generate_doe_plan.desc': 'Build single-factor deconvolution, Plackett-Burman, or Promoter×RBS matrices.',
   'chat.tool.inspect_build_pack.label': 'Inspect host molecular build-pack',
   'chat.tool.inspect_build_pack.desc': 'Check host editing rules, homology arms, and sgRNA/primer specs.',
+  'chat.tool.summarize_project_research.label': 'Summarize project research',
+  'chat.tool.summarize_project_research.desc': 'Synthesize every study in the current project: goals, round progress, top designs, wet-lab results, roadmap gaps, and recent activity.',
   'chat.tool.list_campaigns.label': 'List workspace projects',
   'chat.tool.list_campaigns.desc': 'Summarize all research campaigns across the workspace.',
   'chat.tool.get_experiments_and_calibration.label': 'Experiments & calibration',

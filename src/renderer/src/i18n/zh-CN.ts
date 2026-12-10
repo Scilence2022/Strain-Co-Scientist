@@ -2020,6 +2020,8 @@ export const zhCN = {
   'chat.tool.generate_doe_plan.desc': '为候选方案生成单因素拆解、Plackett-Burman 或启动子/RBS 网格。',
   'chat.tool.inspect_build_pack.label': '检查宿主分子构建包',
   'chat.tool.inspect_build_pack.desc': '读取宿主编辑规则、同源臂要求及 sgRNA/引物设计规范。',
+  'chat.tool.summarize_project_research.label': '总结项目研究进展',
+  'chat.tool.summarize_project_research.desc': '汇总当前项目的全部研究：目标、轮次进度、顶尖方案、湿实验结果、路线图缺口与近期动态。',
   'chat.tool.list_campaigns.label': '列出工作区研究项目',
   'chat.tool.list_campaigns.desc': '汇总工作区中所有研究项目的状态、底盘与产出统计。',
   'chat.tool.get_experiments_and_calibration.label': '实验结果与预测校准',

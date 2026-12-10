@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { CHAT_BUILTIN_TOOLS, CHAT_TOOL_CATEGORIES } from '../src/shared/chat'
 import { createI18n, LOCALES, resolveLocale, type MessageKey } from '../src/renderer/src/i18n/locale'
 import { groundingText } from '../src/renderer/src/i18n/display'
 
@@ -50,6 +51,17 @@ describe('interface localization', () => {
         const templates = typeof translated === 'string' ? [translated] : Object.values(translated)
         for (const template of templates) expect(placeholders(template), `${locale}: ${key}`).toEqual(expected)
       }
+    }
+  })
+
+  it('names every built-in chat tool in every language', () => {
+    // The assistant settings build these keys dynamically, so a missing message is not caught by the type checker.
+    const keys = [
+      ...CHAT_TOOL_CATEGORIES.map((category) => `chat.toolCategory.${category}`),
+      ...CHAT_BUILTIN_TOOLS.flatMap((tool) => [`chat.tool.${tool.name}.label`, `chat.tool.${tool.name}.desc`])
+    ]
+    for (const [locale, { messages }] of Object.entries(LOCALES)) {
+      for (const key of keys) expect(messages[key as MessageKey], `${locale}: ${key}`).toBeTruthy()
     }
   })
 })
