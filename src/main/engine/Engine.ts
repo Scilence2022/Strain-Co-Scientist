@@ -35,6 +35,7 @@ import type {
   ExpertDesignInput,
   ExpertReviewInput,
   GlobalSearchHit,
+  GlobalSearchOptions,
   McpTestResult,
   McpServerStatus,
   LlmPingResult,
@@ -48,6 +49,7 @@ import type {
   SimulationSidecarTestResult,
   CompactStorageResult,
   StudyParameters,
+  StudyRecords,
   SystemStatus,
   UpdateProjectInput
 } from '@shared/ipc'
@@ -276,10 +278,7 @@ export class Engine {
   }
 
   async rebuildSearchIndex(): Promise<RebuildSearchIndexResult> {
-    return this.store.rebuildSearchIndex(
-      (campaignId) => this.knowledge.list(campaignId),
-      () => this.knowledge.listShared()
-    )
+    return this.store.rebuildSearchIndex()
   }
 
   async compactStorage(): Promise<CompactStorageResult> {
@@ -336,8 +335,12 @@ export class Engine {
     return this.mcp.testRegistryServer(server)
   }
 
-  searchGlobalKnowledge(query: string, opts?: { campaignId?: string; limit?: number }): GlobalSearchHit[] {
+  searchGlobalKnowledge(query: string, opts?: GlobalSearchOptions): GlobalSearchHit[] {
     return this.store.searchGlobal(query, opts)
+  }
+
+  listStudyRecords(projectId: string): StudyRecords[] {
+    return this.store.listStudyRecords(projectId)
   }
 
   async exportProjectArchive(campaignId: string): Promise<{ filename: string; contents: string }> {

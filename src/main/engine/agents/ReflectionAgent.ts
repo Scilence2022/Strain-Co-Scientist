@@ -2,7 +2,7 @@ import type { Campaign, Review, ReviewType, StrainDesign, CriterionKey } from '@
 import { CRITERIA_KEYS } from '@shared/domain'
 import { effectiveHost } from '@shared/engineering'
 import { evidenceSummaryForDesign } from '@shared/evidenceGraph'
-import { knowledgeProposalSchema, type KnowledgeProposalInput } from '@shared/knowledge'
+import { knowledgeKey, knowledgeProposalSchema, normalizeKnowledgeText, type KnowledgeProposalInput } from '@shared/knowledge'
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
 import { knowledgeQueries, reviewPrompt, SYSTEM_PREAMBLE } from '../prompts'
@@ -60,6 +60,7 @@ export class ReflectionAgent {
         pathwayId: design.engineeringScope?.pathway?.id
       }, proposals)
       if (added?.length) {
+        this.ctx.emit({ kind: 'knowledge-proposals-changed', campaignId: campaign.id })
         this.ctx.log(campaign.id, 'reflection', 'info',
           `Calibration review of "${design.title}" proposed ${added.length} knowledge ${added.length === 1 ? 'entry' : 'entries'} for confirmation`,
           { designId: design.id, reviewId: review.id, proposals: added.map(({ statement }) => statement) })
@@ -218,11 +219,14 @@ function proposalsFrom(output: unknown): KnowledgeProposalInput[] {
   for (const item of output) {
     const parsed = knowledgeProposalSchema.safeParse(item)
     if (!parsed.success) continue
-    const key = parsed.data.statement.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
-    if (!key || seen.has(key)) continue
+    const key = knowledgeKey(parsed.data)
+    if (seen.has(key)) continue
     seen.add(key)
-    distinct.push(parsed.data)
-    if (distinct.length === PROPOSAL_LIMIT) break
+    const statement = normalizeKnowledgeText(parsed.data.statement)
+    const same = distinct.findIndex((entry) => normalizeKnowledgeText(entry.statement) === statement &&
+      (!entry.scope?.trim() || !parsed.data.scope?.trim()))
+    if (same === -1) distinct.push(parsed.data)
+    else if (parsed.data.scope?.trim()) distinct[same] = parsed.data
   }
-  return distinct
+  return distinct.slice(0, PROPOSAL_LIMIT)
 }

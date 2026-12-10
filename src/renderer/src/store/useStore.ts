@@ -56,6 +56,8 @@ const studyScopedViews = new Set<ViewKey>([
   'log'
 ])
 
+export type KnowledgeTab = 'search' | 'entries' | 'shared'
+
 type WorkspaceTask = {
   view: ViewKey
   campaignId?: string
@@ -77,11 +79,20 @@ interface State {
   experimentSection: ExperimentSection
   openExperiments: (section: ExperimentSection) => void
   sourceRecordId: string | null
-  knowledgeTab: 'search' | 'entries'
-  openKnowledgeSource: (kind: KnowledgeKind, id: string) => void
+  knowledgeTab: KnowledgeTab
+  openKnowledgeSource: (kind: KnowledgeKind, id: string, studyId?: string) => void
+  /** Open shared chassis/lab knowledge on one of its entries. */
+  openSharedKnowledgeEntry: (entryId: string | null) => void
+  openProjectKnowledgeEntry: (projectId: string, entryId: string) => Promise<void>
   openGlobalKnowledgeHit: (hit: GlobalSearchHit) => Promise<void>
   /** Open the knowledge base on one of its tabs, clearing a focused record. */
-  selectKnowledgeTab: (tab: 'search' | 'entries') => void
+  selectKnowledgeTab: (tab: KnowledgeTab) => void
+  /**
+   * Advances after a burst of study record changes, when the persisted search
+   * index and the project-wide records can be refreshed together.
+   */
+  studyRecordsRevision: number
+  knowledgeRevision: number
   ready: boolean
   error: string | null
   loadingSnapshot: boolean
@@ -143,6 +154,12 @@ export function createAppStore(bridge: () => PreloadBridge) {
   let pending: { id: string; events: EngineEvent[] } | null = null
   let starting: EngineEvent[] | null = null
   let viewBeforeSettings: Exclude<ViewKey, 'settings'> = 'dashboard'
+  let recordsTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** Events through which a study gains or changes the records the knowledge base searches. */
+  const RECORD_EVENTS = new Set<EngineEvent['kind']>([
+    'design-upsert', 'review-added', 'meta-review', 'result-added', 'campaign-upsert'
+  ])
 
   return create<State>((set, get) => {
     const setSuggestion = (id: string, stage: PlanningStage, suggestion: PlanningSuggestion) =>
@@ -230,24 +247,36 @@ export function createAppStore(bridge: () => PreloadBridge) {
       openExperiments: (experimentSection) => set({ view: 'experiments', experimentSection, sourceRecordId: null }),
       sourceRecordId: null,
       knowledgeTab: 'search',
-      openKnowledgeSource: (kind, id) => set({
-        view: knowledgeSourceViews[kind],
-        sourceRecordId: kind === 'design' ? null : id,
-        selectedDesignId: kind === 'design' ? id : null,
-        ...(kind === 'result' ? { experimentSection: 'notebook' as const } : {}),
-        ...(kind === 'entry' ? { knowledgeTab: 'entries' as const } : {})
+      openKnowledgeSource: (kind, id, studyId) => {
+        const open = () => set({
+          view: knowledgeSourceViews[kind],
+          sourceRecordId: kind === 'design' ? null : id,
+          selectedDesignId: kind === 'design' ? id : null,
+          ...(kind === 'result' ? { experimentSection: 'notebook' as const } : {}),
+          ...(kind === 'entry' ? { knowledgeTab: 'entries' as const } : {})
+        })
+        if (studyId && get().snapshot?.campaign.id !== studyId) {
+          void get().selectCampaign(studyId).then(() => {
+            if (get().snapshot?.campaign.id === studyId) open()
+          })
+        } else open()
+      },
+      openSharedKnowledgeEntry: (entryId) => set({
+        view: 'knowledge', knowledgeTab: 'shared', sourceRecordId: entryId, selectedDesignId: null
       }),
+      openProjectKnowledgeEntry: async (projectId, entryId) => {
+        if (!get().projects.some((project) => project.id === projectId)) return
+        if (get().selectedProjectId !== projectId) await get().selectProject(projectId)
+        if (get().selectedProjectId === projectId) get().openKnowledgeSource('entry', entryId)
+      },
       openGlobalKnowledgeHit: async (hit) => {
         const { owner, kind, recordId } = hit
         if (owner.kind === 'shared') {
-          set({ view: 'knowledge', knowledgeTab: 'entries', sourceRecordId: null })
+          get().openSharedKnowledgeEntry(recordId)
           return
         }
         if (owner.kind === 'project') {
-          if (!get().projects.some((project) => project.id === owner.id)) return
-          if (get().selectedProjectId !== owner.id) await get().selectProject(owner.id)
-          if (get().selectedProjectId === owner.id) get().openKnowledgeSource('entry', recordId)
-          return
+          return get().openProjectKnowledgeEntry(owner.id, recordId)
         }
         if (get().snapshot?.campaign.id !== owner.id) await get().selectCampaign(owner.id)
         const { snapshot } = get()
@@ -261,6 +290,8 @@ export function createAppStore(bridge: () => PreloadBridge) {
         }
       },
       selectKnowledgeTab: (knowledgeTab) => set({ view: 'knowledge', sourceRecordId: null, knowledgeTab }),
+      studyRecordsRevision: 0,
+      knowledgeRevision: 0,
       settingsTab: 'engine',
       settingsThemePreview: null,
       setSettingsThemePreview: (settingsThemePreview) => set({ settingsThemePreview }),
@@ -296,7 +327,7 @@ export function createAppStore(bridge: () => PreloadBridge) {
           })
           return true
         } catch (error) {
-          const message = messageOf(error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+          const message = ipcMessage(error)
           set(({ workspaceTasks }) => ({
             workspaceTasks: new Map(workspaceTasks).set(key, { ...task, status: 'failed', message })
           }))
@@ -355,6 +386,8 @@ export function createAppStore(bridge: () => PreloadBridge) {
         starting = null
         pending = null
         requestVersion++
+        if (recordsTimer) clearTimeout(recordsTimer)
+        recordsTimer = null
       },
       clearError: () => set({ error: null }),
       reportError: (error) => set({ error: messageOf(error) }),
@@ -453,6 +486,14 @@ export function createAppStore(bridge: () => PreloadBridge) {
           }))
           return
         }
+        if (event.kind === 'knowledge-proposals-changed') {
+          const { campaigns, selectedProjectId } = get()
+          const campaign = campaigns.find(({ id }) => id === event.campaignId)
+          if ((campaign?.projectId ?? event.campaignId) === selectedProjectId) {
+            set((state) => ({ knowledgeRevision: state.knowledgeRevision + 1 }))
+          }
+          return
+        }
         if (event.kind === 'project-deleted') {
           useChatStore.getState().detachProject(event.projectId)
           set((state) => {
@@ -496,12 +537,24 @@ export function createAppStore(bridge: () => PreloadBridge) {
               : state.snapshot
           }
         })
+        if (RECORD_EVENTS.has(event.kind) && !recordsTimer) {
+          recordsTimer = setTimeout(() => {
+            recordsTimer = null
+            set((state) => ({ studyRecordsRevision: state.studyRecordsRevision + 1 }))
+          }, 500)
+        }
       }
     }
   })
 }
 
 export const useStore = createAppStore(() => window.api)
+
+/** A failed request as the user should read it, without Electron's remote-method wrapper. */
+export function ipcMessage(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error))
+    .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+}
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -524,6 +577,7 @@ function patchSnapshot(snap: CampaignSnapshot, event: EngineEvent): CampaignSnap
     }
     case 'design-upsert': return { ...snap, designs: upsert(snap.designs, event.design) }
     case 'review-added': return { ...snap, reviews: upsert(snap.reviews, event.review) }
+    case 'knowledge-proposals-changed': return snap
     case 'match-added': return { ...snap, matches: upsert(snap.matches, event.match) }
     case 'meta-review': return { ...snap, metaReviews: upsert(snap.metaReviews, event.metaReview) }
     case 'task-upsert': return { ...snap, tasks: upsert(snap.tasks, event.task) }

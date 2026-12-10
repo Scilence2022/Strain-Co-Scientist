@@ -153,7 +153,7 @@ export function knowledgeQueries(campaign: Campaign, targets: string[] = [], tit
   ].map((query) => query.trim()).filter(Boolean))]
 }
 
-export const KNOWLEDGE_BLOCK = 'PROJECT KNOWLEDGE (what this project has already recorded: scientist-maintained conclusions and attached literature). Treat it as priors to build on or to challenge explicitly — never as measurements of the design at hand — and say so when a proposal contradicts a recorded result:'
+export const KNOWLEDGE_BLOCK = 'PROJECT KNOWLEDGE (what this project and its lab have already recorded: scientist-maintained conclusions and attached literature; entries marked chassis or lab are inherited from shared knowledge). Treat it as priors to build on or to challenge explicitly — never as measurements of the design at hand — and say so when a proposal contradicts a recorded result:'
 
 const DESIGN_JSON_SCHEMA = `Return STRICT JSON (no prose outside the JSON) shaped as:
 {

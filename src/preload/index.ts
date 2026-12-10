@@ -44,6 +44,7 @@ const api: PreloadBridge = {
   promoteKnowledgeEntry: (...args) => ipcRenderer.invoke('promoteKnowledgeEntry', ...args),
   searchGlobalKnowledge: (...args) => ipcRenderer.invoke('searchGlobalKnowledge', ...args),
   listKnowledgeProposals: (...args) => ipcRenderer.invoke('listKnowledgeProposals', ...args),
+  acceptKnowledgeProposal: (...args) => ipcRenderer.invoke('acceptKnowledgeProposal', ...args),
   removeKnowledgeProposal: (...args) => ipcRenderer.invoke('removeKnowledgeProposal', ...args),
   exportProjectArchive: (campaignId) => ipcRenderer.invoke('exportProjectArchive', campaignId),
   importProjectArchive: (...args) => ipcRenderer.invoke('importProjectArchive', ...args),
@@ -67,6 +68,7 @@ const api: PreloadBridge = {
   deleteCampaign: (id) => ipcRenderer.invoke('deleteCampaign', id),
   updateStudyParent: (studyId, parentStudyId) => ipcRenderer.invoke('updateStudyParent', studyId, parentStudyId),
   getSnapshot: (id) => ipcRenderer.invoke('getSnapshot', id),
+  listStudyRecords: (...args) => ipcRenderer.invoke('listStudyRecords', ...args),
   updateTournamentConfig: (id, config) => ipcRenderer.invoke('updateTournamentConfig', id, config),
 
   suggestEngineeringOptions: (id, stage) => ipcRenderer.invoke('suggestEngineeringOptions', id, stage),

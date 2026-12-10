@@ -224,7 +224,10 @@ export async function executeChatTool(
           if (retrieved?.text) ctxBlock = retrieved.text
         }
         const ftsText = ftsHits.length
-          ? ftsHits.map((h) => `- [${h.kind}/${h.recordId}] (${h.campaignTitle}) ${h.title}: ${clip(h.snippet, 180)}`).join('\n')
+          ? ftsHits.map((h) => {
+            const details = [h.campaignTitle, h.knowledgeTier, h.knowledgeStatus].filter(Boolean).join(' · ')
+            return `- [${h.kind}/${h.recordId}] (${details}) ${h.title}: ${clip(h.snippet, 180)}`
+          }).join('\n')
           : ''
         const combined = [ctxBlock, ftsText].filter(Boolean).join('\n\n') || 'No matching knowledge records.'
         return finish('ok', 'builtin', `Found ${ftsHits.length} knowledge hit(s)`, combined)
@@ -374,12 +377,14 @@ export async function executeChatTool(
         } else {
           lines.push(`# Project Research Summary (${studies.length} study/studies)`)
         }
+        // Only active conclusions are priors; refuted and retired entries are history.
+        const activeKnowledge = projectKnowledge.filter((entry) => entry.status === 'active')
         lines.push(
-          `Shared Assets: ${litRecords.length} literature record(s), ${projectKnowledge.length} project knowledge entry/entries, ${sharedKnowledge.length} shared chassis/lab entry/entries.`
+          `Shared Assets: ${litRecords.length} literature record(s), ${activeKnowledge.length} active project knowledge entry/entries (${projectKnowledge.length} saved), ${sharedKnowledge.filter((entry) => entry.status === 'active').length} active shared chassis/lab entry/entries.`
         )
-        if (projectKnowledge.length) {
+        if (activeKnowledge.length) {
           lines.push(
-            `Key Project Knowledge: ${projectKnowledge
+            `Key Project Knowledge: ${activeKnowledge
               .slice(0, 5)
               .map((k) => `[${k.kind}] ${clip(k.statement, 120)}`)
               .join(' | ')}`

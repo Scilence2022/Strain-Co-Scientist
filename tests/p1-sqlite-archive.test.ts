@@ -1,4 +1,5 @@
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -24,6 +25,52 @@ afterEach(async () => {
 })
 
 describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', () => {
+  it('migrates an older search index and reconciles knowledge files on reopen', async () => {
+    const root = await makeRoot()
+    const initial = new Store(root)
+    cleanup.stores.push(initial)
+    initial.upsertCampaign(campaign('study'))
+    initial.upsertDesign({ ...design('record-01', 'study'), title: '质量校验记录', summary: '这是秋季样本。' })
+    initial.upsertDesign({ ...design('record-02', 'study'), title: '质量校准与准验记录' })
+    await initial.flush()
+    const knowledge = new KnowledgeEntries(initial)
+    const [saved] = await knowledge.save('study', {
+      statement: 'Calibration record', kind: 'finding', status: 'refuted', refutation: 'Superseded', sources: []
+    })
+    await knowledge.saveShared({ statement: 'Legacy copy', kind: 'lesson', status: 'active', tier: 'lab', sources: [] })
+    await initial.close()
+
+    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite')
+    const db = new DatabaseSync(join(root, 'strain-co-scientist.db'))
+    try {
+      db.exec(`
+        DROP TABLE search_fts;
+        CREATE VIRTUAL TABLE search_fts USING fts5(record_id UNINDEXED, kind UNINDEXED, campaign_id UNINDEXED,
+          campaign_title UNINDEXED, title, body, tokenize='unicode61');
+        PRAGMA user_version = 0;
+      `)
+    } finally {
+      db.close()
+    }
+    await writeFile(join(root, 'campaigns', 'study', 'knowledge', 'entries.json'),
+      JSON.stringify([{ ...saved, statement: 'Calibration 质量校验' }]))
+    await rm(join(root, 'shared-knowledge', 'entries.json'))
+
+    const reopened = new Store(root)
+    cleanup.stores.push(reopened)
+    expect(reopened.searchGlobal('质量校验')).toHaveLength(2)
+    expect(reopened.searchGlobal('校准验')).toEqual([])
+    expect(reopened.searchGlobal('record-01')).toMatchObject([{ recordId: 'record-01' }])
+    expect(reopened.searchGlobal('秋季样本')).toMatchObject([{ snippet: '这是[秋季样本]。' }])
+    expect(reopened.searchGlobal('质量校验', { kind: 'knowledge', limit: 1 })).toMatchObject([
+      { recordId: saved.id, knowledgeStatus: 'refuted', knowledgeTier: 'project' }
+    ])
+    expect(reopened.searchGlobal('Legacy copy')).toEqual([])
+    await writeFile(join(root, 'campaigns', 'study', 'knowledge', 'entries.json'), '{')
+    await expect(reopened.rebuildSearchIndex()).rejects.toThrow('Could not read knowledge entries')
+    expect(reopened.searchGlobal('质量校验')).toHaveLength(2)
+  })
+
   it('persists campaigns in SQLite, survives snapshot.json removal, and supports cross-project FTS5 search', async () => {
     const root = await makeRoot()
     const store = new Store(root)
@@ -73,10 +120,7 @@ describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', ()
     expect(stats.diskUsage.sqliteBytes).toBeGreaterThan(0)
     expect(stats.diskUsage.totalBytes).toBeGreaterThanOrEqual(stats.diskUsage.sqliteBytes)
 
-    const rebuilt = await store.rebuildSearchIndex(
-      (cid) => entries.list(cid),
-      () => entries.listShared()
-    )
+    const rebuilt = await store.rebuildSearchIndex()
     expect(rebuilt.ok).toBe(true)
     expect(rebuilt.campaignsIndexed).toBe(2)
     expect(rebuilt.knowledgeEntriesIndexed).toBe(1)

@@ -4,9 +4,13 @@
  */
 export type KnowledgeExcerpt = { parts: { text: string; match: boolean }[] }
 
+/** The words of a text after Unicode normalization: Han runs, or runs of other letters, digits and marks. */
+function wordsOf(text: string): string[] {
+  return text.normalize('NFKC').match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}\p{M}])+/gu) ?? []
+}
+
 export function tokenize(text: string): string[] {
-  const words = text.normalize('NFKC').match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}\p{M}])+/gu) ?? []
-  return words.flatMap((word) => {
+  return wordsOf(text).flatMap((word) => {
     if (!/^\p{Script=Han}/u.test(word)) return [word]
     const characters = Array.from(word)
     // Keep single-character queries and use adjacent pairs for longer matches.
@@ -23,6 +27,7 @@ export function prefixSearch(term: string, index: number, terms: string[]): bool
 const EXCERPT_BEFORE = 60
 const EXCERPT_AFTER = 120
 const EXCERPT_TRIM = 20
+const SNIPPET_MAX_CHARS = 320
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -40,16 +45,28 @@ export function excerptOf(text: string, terms: string[]): KnowledgeExcerpt | und
     .map(({ 0: value, index }) => ({ value, index, term: value.toLowerCase() }))
   if (!matches.length) return
 
-  const window = (match: typeof matches[number]) => [match.index - EXCERPT_BEFORE, match.index + match.value.length + EXCERPT_AFTER] as const
-  const depth = (match: typeof matches[number]) =>
-    new Set(matches.filter((other) => {
-      const [from, to] = window(match)
-      return other.index >= from && other.index + other.value.length <= to
-    }).map(({ term }) => term)).size
+  const depth = (index: number) => {
+    const { value, index: at } = matches[index]
+    const from = at - EXCERPT_BEFORE
+    const to = at + value.length + EXCERPT_AFTER
+    const terms = new Set<string>()
+    let first = index
+    while (first > 0 && matches[first - 1].index >= from) first--
+    for (let i = first; i < matches.length && matches[i].index < to; i++) {
+      const match = matches[i]
+      if (match.index + match.value.length <= to) terms.add(match.term)
+    }
+    return terms.size
+  }
   let anchor = matches[0]
-  for (const match of matches) {
-    const ranking = depth(match) - depth(anchor) || match.value.length - anchor.value.length
-    if (ranking > 0) anchor = match
+  let bestDepth = depth(0)
+  for (let i = 1; i < matches.length; i++) {
+    const match = matches[i]
+    const candidateDepth = depth(i)
+    if (candidateDepth > bestDepth || candidateDepth === bestDepth && match.value.length > anchor.value.length) {
+      anchor = match
+      bestDepth = candidateDepth
+    }
   }
 
   const lineStart = body.lastIndexOf('\n', anchor.index - 1) + 1
@@ -83,8 +100,67 @@ export function excerptOf(text: string, terms: string[]): KnowledgeExcerpt | und
   }
 }
 
+/** `excerptOf` as one string that marks the matched words with `[...]`, bounded in length. */
+export function markedExcerpt(text: string, terms: string[]): string | undefined {
+  const excerpt = excerptOf(text, terms)
+  if (!excerpt) return
+  const parts: string[] = []
+  let length = 0
+  for (const part of excerpt.parts) {
+    const piece = part.match ? `[${part.text}]` : part.text
+    if (parts.length && length + piece.length > SNIPPET_MAX_CHARS) return `${parts.join('')}…`
+    parts.push(piece)
+    length += piece.length
+  }
+  return parts.join('')
+}
+
 /** Longest passage fed to an index: short enough to score like a record field. */
 export const PASSAGE_MAX_CHARS = 1200
+
+/*
+ * Cross-project search runs on SQLite FTS5, whose tokenizer treats a run of Han
+ * characters as a single word: a Chinese query would then only match from the
+ * start of such a run. Index Han characters in their original order and query
+ * them as a phrase. A separator keeps a phrase inside its original run.
+ */
+
+/** Indexed form of a text: its tokens separated by spaces. */
+export function ftsDocumentText(text: string): string {
+  return wordsOf(text).map((word) => /^\p{Script=Han}/u.test(word)
+    ? `${Array.from(word).join(' ')} qzhanboundaryzq`
+    : word).join(' ')
+}
+
+// Function words carry nothing to match. Negations are kept: "does not grow"
+// must not retrieve a record saying the strain grows.
+const QUERY_STOPWORDS = new Set([
+  'a', 'an', 'the', 'and', 'or', 'of', 'for', 'with', 'from', 'to', 'in', 'on', 'at', 'by',
+  'that', 'this', 'these', 'those', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
+  'has', 'have', 'had', 'do', 'does', 'did', 'will', 'would', 'should', 'could',
+  'it', 'its', 'as', 'into', 'but', 'when', 'where', 'which', 'who', 'how'
+])
+
+/** Unique normalized words for matching and marking the original text. */
+export function ftsQueryTokens(raw: string): string[] {
+  const words = [...new Set(wordsOf(raw).map((word) => word.toLowerCase()))]
+  const terms = words.filter((word) => !QUERY_STOPWORDS.has(word))
+  // Keep a label typed on its own, such as an A or B batch.
+  return (terms.length ? terms : words).slice(0, 40)
+}
+
+/**
+ * An FTS5 phrase per query token, all of which a record must contain, with
+ * Latin words completed as a prefix. Every token is quoted, so user text never
+ * becomes FTS5 syntax. Empty when nothing in the query can be matched.
+ */
+export function buildFtsQuery(raw: string): string {
+  return ftsQueryTokens(raw)
+    .map((token) => /^\p{Script=Han}/u.test(token)
+      ? `"${Array.from(token).join(' ')}"`
+      : `"${token}"${token.length > 1 && !QUERY_STOPWORDS.has(token) ? '*' : ''}`)
+    .join(' ')
+}
 
 // A sentence ends after ".", "?", "!" or "…" (plus closing quotes) when the next
 // word starts a sentence, and always after a CJK full stop.

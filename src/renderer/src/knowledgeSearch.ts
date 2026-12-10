@@ -1,7 +1,9 @@
 import MiniSearch from 'minisearch'
 import type { Campaign, CampaignSnapshot, ExperimentalResult, Review, StrainDesign } from '@shared/domain'
-import type { KnowledgeEntry, KnowledgeEntryKind, KnowledgeEntryStatus } from '@shared/knowledge'
-import { knowledgeScope } from '@shared/knowledge'
+import {
+  knowledgeScope,
+  type KnowledgeEntry, type KnowledgeEntryKind, type KnowledgeEntryStatus, type KnowledgeEntryTier
+} from '@shared/knowledge'
 import type { LiteratureFullTextResult, LiteraturePassageMatch, LiteratureRecord } from '@shared/literature'
 import { excerptOf, prefixSearch, tokenize, type KnowledgeExcerpt } from '@shared/knowledgeText'
 import type { Translate } from './i18n/locale'
@@ -12,6 +14,9 @@ export type { KnowledgeExcerpt }
 export const knowledgeKinds = ['literature', 'design', 'result', 'roadmap', 'entry'] as const
 export type KnowledgeKind = (typeof knowledgeKinds)[number]
 
+/** The records of one study that the knowledge base searches. */
+export type StudySource = Pick<CampaignSnapshot, 'campaign' | 'designs' | 'results' | 'reviews' | 'metaReviews'>
+
 export type KnowledgeRecord = {
   sourceId: string
   title: string
@@ -19,11 +24,13 @@ export type KnowledgeRecord = {
   /** Indexed record content, also the source of the passage shown for a match. */
   text: string
   date: number
+  /** The study a project record belongs to; shown when the project has several. */
+  study?: { id: string; title: string }
 } & (
   { kind: 'literature' | 'roadmap' } |
   { kind: 'design'; status: StrainDesign['status']; evidence: StrainDesign['evidence'] } |
   { kind: 'result'; outcome: ExperimentalResult['outcome']; status: ExperimentalResult['status'] } |
-  { kind: 'entry'; entryKind: KnowledgeEntryKind; status: KnowledgeEntryStatus }
+  { kind: 'entry'; entryKind: KnowledgeEntryKind; status: KnowledgeEntryStatus; tier?: KnowledgeEntryTier }
 )
 
 /** A passage of an attached full text that matched, with its source file. */
@@ -35,22 +42,27 @@ function lines(parts: (string | undefined)[]): string {
 }
 
 export function knowledgeRecords(
-  { campaign, designs, results, reviews, metaReviews }: Pick<CampaignSnapshot, 'designs' | 'results' | 'reviews' | 'metaReviews'> &
-    { campaign: Pick<Campaign, 'id' | 'engineering'> },
+  source: StudySource & { campaign: Pick<Campaign, 'id' | 'engineering'> },
   literature: readonly LiteratureRecord[],
   entries: readonly KnowledgeEntry[],
   t: Translate
 ): KnowledgeRecord[] {
+  return [...assetRecords(source.campaign, literature, entries, [], t), ...studyRecords(source, t)]
+}
+
+/**
+ * Project assets and applicable shared records. Each saved version stays
+ * searchable with its own status, scope and source.
+ */
+export function assetRecords(
+  project: Pick<Campaign, 'engineering'>,
+  literature: readonly LiteratureRecord[],
+  entries: readonly KnowledgeEntry[],
+  inherited: readonly KnowledgeEntry[],
+  t: Translate
+): KnowledgeRecord[] {
   const records: KnowledgeRecord[] = []
-  const designTitles = new Map<string, string>()
-  const pathwayTitles = new Map(campaign.engineering?.pathways.map(({ id, title }) => [id, title]))
-  const reviewsByDesign = new Map<string, Review[]>()
-  for (const review of reviews) {
-    if (review.campaignId !== campaign.id) continue
-    const group = reviewsByDesign.get(review.designId)
-    if (group) group.push(review)
-    else reviewsByDesign.set(review.designId, [review])
-  }
+  const pathwayTitles = new Map(project.engineering?.pathways.map(({ id, title }) => [id, title]))
 
   for (const paper of literature) {
     records.push({
@@ -59,21 +71,38 @@ export function knowledgeRecords(
     })
   }
 
-  for (const entry of entries) {
+  for (const entry of [...entries, ...inherited]) {
     const pathway = entry.pathwayId ? pathwayTitles.get(entry.pathwayId) ?? t('knowledge.pathwayUnavailable') : undefined
     records.push({
       kind: 'entry', sourceId: entry.id, title: entry.statement, date: entry.updatedAt,
       details: [t(`knowledge.entryKind.${entry.kind}`), knowledgeScope(entry, pathway), entry.author].filter(Boolean).join(' · '),
       entryKind: entry.kind, status: entry.status,
+      ...(entry.tier === 'chassis' || entry.tier === 'lab' ? { tier: entry.tier } : {}),
       text: lines([entry.hostName, entry.scope, entry.notes, entry.refutation, ...entry.sources.map(({ note }) => note)])
     })
+  }
+  return records
+}
+
+/** The designs with their reviews, recorded results and roadmaps of one study. */
+export function studyRecords(source: StudySource, t: Translate): KnowledgeRecord[] {
+  const { campaign, designs, results, reviews, metaReviews } = source
+  const records: KnowledgeRecord[] = []
+  const study = { id: campaign.id, title: campaign.title }
+  const designTitles = new Map<string, string>()
+  const reviewsByDesign = new Map<string, Review[]>()
+  for (const review of reviews) {
+    if (review.campaignId !== campaign.id) continue
+    const group = reviewsByDesign.get(review.designId)
+    if (group) group.push(review)
+    else reviewsByDesign.set(review.designId, [review])
   }
 
   for (const design of designs) {
     if (design.campaignId !== campaign.id) continue
     designTitles.set(design.id, design.title)
     records.push({
-      kind: 'design', sourceId: design.id, title: design.title, date: design.createdAt,
+      kind: 'design', sourceId: design.id, title: design.title, date: design.createdAt, study,
       details: [design.chassis, design.engineeringScope?.pathway?.title].filter(Boolean).join(' · '),
       status: design.status, evidence: design.evidence,
       text: lines([
@@ -93,7 +122,7 @@ export function knowledgeRecords(
     if (result.campaignId !== campaign.id) continue
     records.push({
       kind: 'result', sourceId: result.id, title: result.runLabel || t('notebook.record', { id: result.id }),
-      date: result.createdAt, details: [designTitles.get(result.designId), result.author].filter(Boolean).join(' · '),
+      date: result.createdAt, study, details: [designTitles.get(result.designId), result.author].filter(Boolean).join(' · '),
       outcome: result.outcome, status: result.status,
       text: lines([
         result.observations, result.conditions, result.assay, result.samplingPoint,
@@ -108,7 +137,8 @@ export function knowledgeRecords(
     if (!(summary.trim() || areas.length || meta.critiquePatterns.length || openGaps?.length)) continue
     records.push({
       kind: 'roadmap', sourceId: meta.id, title: t('knowledge.roadmapCycle', { cycle: meta.cycle }),
-      date: meta.createdAt, details: areas.map(({ phaseLabel, title }) => phaseLabel ? `${phaseLabel}: ${title}` : title).join(' · '),
+      date: meta.createdAt, study,
+      details: areas.map(({ phaseLabel, title }) => phaseLabel ? `${phaseLabel}: ${title}` : title).join(' · '),
       text: lines([
         summary, ...(openGaps ?? []), ...meta.critiquePatterns,
         ...areas.flatMap(({ phaseLabel, justification, dependsOn, decisionRule, readouts, exampleExperiments }) => [
@@ -124,7 +154,9 @@ export function knowledgeRecords(
 
 export function createKnowledgeSearch(records: KnowledgeRecord[]) {
   const sorted = [...records].sort((a, b) => b.date - a.date || a.title.localeCompare(b.title))
-  const byId = new Map(sorted.map((record) => [`${record.kind}:${record.sourceId}`, record]))
+  const byId = new Map(sorted.map((record) => [
+    `${record.study?.id ?? (record.kind === 'entry' ? record.tier ?? 'project' : 'project')}:${record.kind}:${record.sourceId}`, record
+  ]))
   const index = new MiniSearch({
     fields: ['title', 'details', 'text', 'sourceId'],
     storeFields: ['kind'],

@@ -80,10 +80,12 @@ import {
 import type {
   CreateProjectInput,
   GlobalSearchHit,
+  GlobalSearchOptions,
   ProjectFolderSummary,
+  StudyRecords,
   UpdateProjectInput
 } from '@shared/ipc'
-import type { KnowledgeEntry } from '@shared/knowledge'
+import { knowledgeEntryRecordSchema, type KnowledgeEntry } from '@shared/knowledge'
 import {
   adoptPlan,
   mirrorPlan,
@@ -295,17 +297,15 @@ export class Store {
     })
   }
 
-  async rebuildSearchIndex(
-    loadProjectEntries: (campaignId: string) => Promise<KnowledgeEntry[]>,
-    loadSharedEntries: () => Promise<KnowledgeEntry[]>
-  ): Promise<{
+  async rebuildSearchIndex(): Promise<{
     ok: boolean
     campaignsIndexed: number
     knowledgeEntriesIndexed: number
     totalIndexedRows: number
     message: string
   }> {
-    if (!this.sqlite) {
+    const sqlite = this.sqlite
+    if (!sqlite) {
       return {
         ok: false,
         campaignsIndexed: 0,
@@ -315,39 +315,22 @@ export class Store {
       }
     }
     await this.flush()
-    const snapshots = Array.from(this.cache.values())
-    const allProjects = this.listProjects()
-    const projectEntryLists = await Promise.all(
-      allProjects.map(async (project) => ({
-        project,
-        entries: await loadProjectEntries(project.id).catch(() => [] as KnowledgeEntry[])
-      }))
-    )
-    const sharedEntries = await loadSharedEntries().catch(() => [] as KnowledgeEntry[])
-
     return this.enqueue(async () => {
-      this.sqlite!.clearSearchIndex()
-      let knowledgeEntriesIndexed = 0
-      for (const snap of snapshots) {
-        this.sqlite!.upsertCampaignSnapshot(snap)
-      }
-      for (const { project, entries } of projectEntryLists) {
-        if (entries.length) {
-          this.sqlite!.syncKnowledgeEntries('project', project.id, project.title, entries)
-          knowledgeEntriesIndexed += entries.length
-        }
-      }
-      if (sharedEntries.length) {
-        this.sqlite!.syncKnowledgeEntries('shared', '__shared__', 'Shared knowledge', sharedEntries)
-        knowledgeEntriesIndexed += sharedEntries.length
-      }
-      const totalIndexedRows = this.sqlite!.ftsRowCount()
+      const snapshots = [...this.cache.values()]
+      const projects = this.listProjects().map((project) => {
+        if (this.explicitProjectIds.has(project.id)) this.requireProjectManifest(project)
+        return { project, entries: readKnowledgeFile(join(project.folderPath, 'knowledge', 'entries.json')) }
+      })
+      const shared = readKnowledgeFile(join(this.root, 'shared-knowledge', 'entries.json'))
+      sqlite.rebuildSearchIndex(snapshots, projects, shared)
+      const knowledgeEntriesIndexed = projects.reduce((total, { entries }) => total + entries.length, shared.length)
+      const totalIndexedRows = sqlite.ftsRowCount()
       return {
         ok: true,
         campaignsIndexed: snapshots.length,
         knowledgeEntriesIndexed,
         totalIndexedRows,
-        message: `Rebuilt FTS5 index across ${allProjects.length} project(s), ${snapshots.length} study/studies, and ${knowledgeEntriesIndexed} knowledge entries (${totalIndexedRows} indexed rows).`
+        message: `Rebuilt FTS5 index across ${projects.length} project(s), ${snapshots.length} study/studies, and ${knowledgeEntriesIndexed} knowledge entries (${totalIndexedRows} indexed rows).`
       }
     })
   }
@@ -555,6 +538,11 @@ export class Store {
       }
       this.mirrorProjectStudies(project)
     }
+
+    // A project's knowledge file is the record and the search index only caches
+    // it, so bring the index in line with every file, whatever wrote it last.
+    for (const project of this.projects.values()) this.indexProjectKnowledge(project)
+    this.indexKnowledgeFile(join(this.root, 'shared-knowledge', 'entries.json'), 'shared', '__shared__')
   }
 
   private readLegacySnapshots(projectId: string): CampaignSnapshot[] {
@@ -919,7 +907,7 @@ export class Store {
       // Studies of the folder that were loaded earlier follow the project's plan as well.
       this.mirrorProjectStudies(project)
 
-      this.indexAttachedKnowledge(project)
+      this.indexProjectKnowledge(project)
       if (existingProject && !previousFolder) this.scheduleFlush()
 
       return { project: structuredClone(project), studiesLoaded }
@@ -954,18 +942,27 @@ export class Store {
     }
     this.adoptProjectPlan(project, snapshots.map(({ campaign }) => campaign))
     this.mirrorProjectStudies(project)
-    this.indexAttachedKnowledge(project)
+    this.indexProjectKnowledge(project)
     return { project: structuredClone(project), studiesLoaded: snapshots.length }
   }
 
-  private indexAttachedKnowledge(project: Project): void {
-    const knowledgeFile = join(project.folderPath, 'knowledge', 'entries.json')
-    if (!existsSync(knowledgeFile)) return
+  /** Mirror a project folder's saved knowledge entries into the SQLite search index. */
+  private indexProjectKnowledge(project: Project): void {
     try {
-      const entries: unknown = JSON.parse(readFileSync(knowledgeFile, 'utf8'))
-      if (Array.isArray(entries)) this.syncKnowledgeIndex('project', project.id, entries)
+      if (!lstatSync(project.folderPath, { throwIfNoEntry: false })?.isDirectory()) return
     } catch (error) {
-      console.warn('Could not read knowledge from the attached project', error)
+      console.warn(`Could not access the knowledge folder of ${project.id}`, error)
+      return
+    }
+    this.indexKnowledgeFile(join(project.folderPath, 'knowledge', 'entries.json'), 'project', project.id)
+  }
+
+  private indexKnowledgeFile(file: string, scope: 'project' | 'shared', ownerId: string): void {
+    if (!this.sqlite) return
+    try {
+      this.syncKnowledgeIndex(scope, ownerId, readKnowledgeFile(file))
+    } catch (error) {
+      console.warn(`Could not index the knowledge of ${ownerId}`, error)
     }
   }
 
@@ -1046,6 +1043,17 @@ export class Store {
   getSnapshot(campaignId: string): CampaignSnapshot | null {
     const snap = this.cache.get(campaignId)
     return snap ? structuredClone(snap) : null
+  }
+
+  /**
+   * The records of every study in a project, without the matches, tasks,
+   * events and telemetry that its knowledge base does not search.
+   */
+  listStudyRecords(idOrProjectId: string): StudyRecords[] {
+    const projectId = this.resolveProjectId(idOrProjectId)
+    return Array.from(this.cache.values())
+      .filter((snap) => projectIdOf(snap.campaign) === projectId)
+      .map(({ campaign, designs, reviews, results, metaReviews }) => structuredClone({ campaign, designs, reviews, results, metaReviews }))
   }
 
   /** Live (non-cloned) campaign reference for internal engine use. */
@@ -1188,12 +1196,24 @@ export class Store {
   withSharedKnowledgeDirectory<T>(
     operation: (directory: string, write: (name: string, value: unknown) => Promise<void>) => Promise<T>
   ): Promise<T> {
-    return this.enqueue(async () => {
-      const directory = join(this.root, 'shared-knowledge')
-      return operation(directory, async (name, value) => {
-        await fs.mkdir(directory, { recursive: true, mode: 0o700 })
-        await this.atomicWrite(join(directory, name), value)
-      })
+    return this.enqueue(() => this.accessSharedKnowledgeDirectory(operation))
+  }
+
+  withKnowledgePromotion<T>(
+    id: string,
+    operation: (projectDirectory: string, sharedDirectory: string, write: (name: string, value: unknown) => Promise<void>) => Promise<T>
+  ): Promise<T> {
+    return this.withKnowledgeDirectory(id, (projectDirectory) =>
+      this.accessSharedKnowledgeDirectory((sharedDirectory, write) => operation(projectDirectory, sharedDirectory, write)))
+  }
+
+  private accessSharedKnowledgeDirectory<T>(
+    operation: (directory: string, write: (name: string, value: unknown) => Promise<void>) => Promise<T>
+  ): Promise<T> {
+    const directory = join(this.root, 'shared-knowledge')
+    return operation(directory, async (name, value) => {
+      await fs.mkdir(directory, { recursive: true, mode: 0o700 })
+      await this.atomicWrite(join(directory, name), value)
     })
   }
 
@@ -1219,13 +1239,13 @@ export class Store {
   }
 
   /** Cross-project full-text search via SQLite FTS5 (falls back to in-memory scan). */
-  searchGlobal(query: string, opts: { campaignId?: string; limit?: number } = {}): GlobalSearchHit[] {
+  searchGlobal(query: string, opts: GlobalSearchOptions = {}): GlobalSearchHit[] {
     if (this.sqlite) {
       const campaign = opts.campaignId ? this.getCampaign(opts.campaignId) : undefined
       return this.sqlite.searchGlobal(query, { ...opts, projectId: campaign ? projectIdOf(campaign) : undefined })
     }
     const needle = query.trim().toLowerCase()
-    if (!needle) return []
+    if (!needle || (opts.kind && opts.kind !== 'design')) return []
     const limit = Math.max(1, Math.min(100, opts.limit ?? 30))
     const hits: GlobalSearchHit[] = []
     for (const snap of this.cache.values()) {
@@ -2212,4 +2232,15 @@ function formatBytesShort(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function readKnowledgeFile(file: string): KnowledgeEntry[] {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    if (!Array.isArray(raw)) throw new Error('Expected a list of knowledge entries')
+    return raw.map((entry) => knowledgeEntryRecordSchema.parse(entry))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw new Error(`Could not read knowledge entries at ${file}`, { cause: error })
+  }
 }

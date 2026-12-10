@@ -1,14 +1,15 @@
 import {
-  knowledgeAppliesTo, type KnowledgeEntry, type KnowledgeEntryHost, type KnowledgeProposal,
+  inheritedKnowledge, knowledgeAppliesTo, knowledgeKey,
+  type KnowledgeEntry, type KnowledgeEntryHost, type KnowledgeProposal,
   type KnowledgeProposalInput, type KnowledgeSource
 } from '@shared/knowledge'
 import type { Store } from '../memory/Store'
 import { genId } from '../util/id'
-import { readJson } from './KnowledgeEntries'
+import { readEntries, readJson } from './KnowledgeEntries'
 
 const FILE = 'proposals.json'
 
-const normalize = (statement: string) => statement.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+type StructuredScope = Pick<KnowledgeEntry, 'host' | 'hostName' | 'pathwayId'>
 
 /** Where a proposal came from: the review, the design it interpreted, its recorded results, and the host they were built in. */
 export type KnowledgeProposalOrigin = {
@@ -28,7 +29,10 @@ export type KnowledgeProposalOrigin = {
 export class KnowledgeProposals {
   constructor(
     private readonly store: Store,
-    private readonly entries: { list(projectId: string): Promise<Pick<KnowledgeEntry, 'statement' | 'host' | 'hostName' | 'pathwayId'>[]> }
+    private readonly entries: {
+      /** Cross-project chassis and lab entries, which the project inherits. */
+      listShared(): Promise<KnowledgeEntry[]>
+    }
   ) {}
 
   list(projectId: string): Promise<KnowledgeProposal[]> {
@@ -36,22 +40,28 @@ export class KnowledgeProposals {
   }
 
   /**
-   * Record new proposals, skipping ones whose statement an existing entry or a
-   * pending proposal already carries, so repeated calibration reviews of the
-   * same results do not pile up duplicates. Returns the proposals that were added.
+   * Record new proposals, skipping ones whose statement an entry the project
+   * has or inherits, or a pending proposal, already carries within its scope,
+   * so repeated calibration reviews of the same results do not pile up
+   * duplicates. Returns the proposals that were added.
    */
   async add(
     projectId: string, origin: KnowledgeProposalOrigin, proposals: KnowledgeProposalInput[]
   ): Promise<KnowledgeProposal[]> {
     const host = origin.host ? { preset: origin.host, customName: origin.hostName } : undefined
-    const applies = (item: Pick<KnowledgeEntry, 'host' | 'hostName' | 'pathwayId'>) => knowledgeAppliesTo(item, host, origin.pathwayId)
-    const known = new Set((await this.entries.list(projectId)).filter(applies).map(({ statement }) => normalize(statement)))
+    const applies = (item: StructuredScope) => (!item.host || !!host) && knowledgeAppliesTo(item, host, origin.pathwayId)
+    const shared = await this.entries.listShared().catch(() => [])
     return this.store.withKnowledgeDirectory(projectId, async (directory, write) => {
       const existing = await readJson<KnowledgeProposal>(directory, FILE)
-      for (const proposal of existing.filter(applies)) known.add(normalize(proposal.statement))
+      const entries = await readEntries(directory)
+      const known = new Set([
+        ...[...entries.filter(applies), ...inheritedKnowledge(shared, host)]
+          .filter(({ status }) => status === 'active').map(knowledgeKey),
+        ...existing.filter(applies).map(knowledgeKey)
+      ])
       const added = proposals.flatMap(({ statement, kind, scope, notes }) => {
-        const key = normalize(statement)
-        if (!key || known.has(key)) return []
+        const key = knowledgeKey({ statement, scope })
+        if (!statement.trim() || known.has(key)) return []
         known.add(key)
         return [{
           id: genId(12), createdAt: Date.now(), statement, kind,

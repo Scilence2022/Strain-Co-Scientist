@@ -76,6 +76,7 @@ export const knowledgeEntryRecordSchema = knowledgeEntryInputSchema.safeExtend({
   updatedAt: z.number().nonnegative(),
   author: text(300),
   originProjectTitle: z.string().optional(),
+  origin: z.object({ projectId: recordId, entryId: recordId }).optional(),
   // Persisted cross-references can predate the stricter input identifier rules.
   sources: z.array(z.object({
     kind: z.enum(knowledgeSourceKinds), id: z.string().min(1), note: z.string().optional()
@@ -95,6 +96,7 @@ export type KnowledgeEntry = {
   tier?: KnowledgeEntryTier
   /** Title of the source project when an entry was promoted into shared knowledge. */
   originProjectTitle?: string
+  origin?: { projectId: string; entryId: string }
   host?: KnowledgeEntryHost
   hostName?: string
   pathwayId?: string
@@ -105,6 +107,24 @@ export type KnowledgeEntry = {
   notes?: string
   /** Why the entry no longer holds; present unless active. */
   refutation?: string
+}
+
+/** The editable content of a stored entry, ready to be saved again. */
+export function knowledgeEntryInput(entry: KnowledgeEntry): KnowledgeEntryInput {
+  return {
+    statement: entry.statement,
+    kind: entry.kind,
+    status: entry.status,
+    tier: entry.tier,
+    host: entry.host,
+    hostName: entry.hostName,
+    pathwayId: entry.pathwayId,
+    scope: entry.scope,
+    sources: entry.sources,
+    notes: entry.notes,
+    refutation: entry.refutation,
+    author: entry.author
+  }
 }
 
 /** What a calibration review suggests the project should remember from its results. */
@@ -136,11 +156,28 @@ export type KnowledgeProposal = {
   sources: KnowledgeSource[]
 }
 
-const normalized = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
-
 const sameCustomHost = (entry: string | undefined, host: string | undefined) => {
-  const a = normalized(entry ?? ''), b = normalized(host ?? '')
+  const a = normalizeKnowledgeText(entry ?? ''), b = normalizeKnowledgeText(host ?? '')
   return !!a && !!b && (a.includes(b) || b.includes(a))
+}
+
+/** Normalize formatting while preserving meaningful word boundaries and numerical punctuation. */
+export function normalizeKnowledgeText(value: string): string {
+  return value.normalize('NFKC').toLowerCase().trim().replace(/[.!?。！？]+$/u, '').trim().replace(/\s+/g, ' ')
+}
+
+/**
+ * Identity of a conclusion and its written conditions after normalizing formatting.
+ */
+export function knowledgeKey(entry: Pick<KnowledgeEntry, 'statement' | 'scope'>): string {
+  return `${normalizeKnowledgeText(entry.statement)}\u0000${normalizeKnowledgeText(entry.scope ?? '')}`
+}
+
+/** Whether two records state the same conclusion under the same conditions. */
+export function sameKnowledge(
+  a: Pick<KnowledgeEntry, 'statement' | 'scope'>, b: Pick<KnowledgeEntry, 'statement' | 'scope'>
+): boolean {
+  return knowledgeKey(a) === knowledgeKey(b)
 }
 
 /** Whether an entry's structured scope covers the selected host and pathway. */
@@ -151,6 +188,30 @@ export function knowledgeAppliesTo(
   if (!entry.host || !host || host.preset === 'agnostic') return true
   if (entry.host !== host.preset) return false
   return entry.host !== 'custom' || sameCustomHost(entry.hostName, host.customName)
+}
+
+/**
+ * The shared entries a project inherits for a host: every lab entry, and the
+ * chassis entries established in the selected host.
+ */
+export function inheritedKnowledge(shared: readonly KnowledgeEntry[], host: HostContext | undefined): KnowledgeEntry[] {
+  return shared.filter((entry) => entry.tier === 'lab' || !!entry.host && !!host &&
+    entry.host === host.preset && (entry.host !== 'custom' ||
+      normalizeKnowledgeText(entry.hostName ?? '') === normalizeKnowledgeText(host.customName ?? '')))
+}
+
+/**
+ * The shared copy of a project entry's conclusion, if it was promoted. Its
+ * status may since have departed from the project entry's.
+ */
+export function sharedTwin(
+  entry: KnowledgeEntry, shared: readonly KnowledgeEntry[], projectId: string, projectHost: HostContext | undefined
+): KnowledgeEntry | undefined {
+  const originMatches = shared.filter(({ origin }) => origin?.projectId === projectId && origin.entryId === entry.id)
+  if (originMatches.length) return originMatches.find(({ tier }) => tier === 'lab') ?? originMatches[0]
+  const host = entry.host ? { preset: entry.host, customName: entry.hostName } : projectHost
+  const comparable = inheritedKnowledge(shared, host).filter((candidate) => sameKnowledge(candidate, entry))
+  return comparable.find(({ tier }) => tier === 'lab') ?? comparable[0]
 }
 
 /** Display the host, pathway title and conditions as one scope line. */

@@ -123,6 +123,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     promoteKnowledgeEntry: (id, entryId, tier) => engine.knowledge.promoteToShared(id, entryId, tier),
     searchGlobalKnowledge: (query, opts) => engine.searchGlobalKnowledge(query, opts),
     listKnowledgeProposals: (id) => engine.knowledgeProposals.list(id),
+    acceptKnowledgeProposal: (id, proposalId, input) => engine.knowledge.acceptProposal(id, proposalId, input),
     removeKnowledgeProposal: (id, proposalId) => engine.knowledgeProposals.remove(id, proposalId),
 
     exportProjectArchive: async (id) => {
@@ -200,6 +201,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     deleteCampaign: (id) => engine.deleteCampaign(id),
     updateStudyParent: (studyId, parentStudyId) => engine.updateStudyParent(studyId, parentStudyId),
     getSnapshot: (id) => engine.getSnapshot(id),
+    listStudyRecords: (id) => engine.listStudyRecords(id),
     updateTournamentConfig: (id, config) => engine.updateTournamentConfig(id, config),
 
     suggestEngineeringOptions: (id, stage) => engine.suggestEngineeringOptions(id, stage),

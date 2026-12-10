@@ -81,6 +81,26 @@ describe('renderer synchronization', () => {
     else expect(api.getSnapshot).not.toHaveBeenCalled()
   })
 
+  it('switches to a sibling study before focusing its record and opens shared hits independently', async () => {
+    const { store, api } = setup()
+    await store.getState().init()
+    const sibling = { ...campaign('sibling'), projectId: 'campaign1' }
+    store.setState({ campaigns: [...store.getState().campaigns, sibling] })
+    api.getSnapshot.mockResolvedValue({ ...snapshot(sibling.id), campaign: sibling })
+
+    store.getState().openKnowledgeSource('result', 'sibling-record', sibling.id)
+    await vi.waitFor(() => expect(store.getState()).toMatchObject({
+      selectedProjectId: 'campaign1', selectedId: sibling.id, view: 'experiments',
+      sourceRecordId: 'sibling-record', experimentSection: 'notebook'
+    }))
+
+    await store.getState().openGlobalKnowledgeHit({
+      recordId: 'shared-entry', kind: 'knowledge', owner: { kind: 'shared' },
+      campaignId: '__shared__', campaignTitle: 'Lab knowledge', title: 'Fixture entry', snippet: '', score: 1
+    })
+    expect(store.getState()).toMatchObject({ view: 'knowledge', knowledgeTab: 'shared', sourceRecordId: 'shared-entry' })
+  })
+
   it('initializes once and has one subscription under StrictMode', async () => {
     const { store, api, unsubscribe } = setup()
     await Promise.all([store.getState().init(), store.getState().init()])
