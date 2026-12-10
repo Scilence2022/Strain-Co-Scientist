@@ -1,11 +1,12 @@
 import { z } from 'zod'
 import type { AssistantEffort, UiLocale } from './domain'
 
-/** Scope ID used when no research campaign is selected in the UI. */
+/** Scope ID used when neither a study nor a project is selected. */
 export const CHAT_WORKSPACE_SCOPE = '__workspace__'
 
 /** Virtual scope ID used to list historical conversations across all campaigns and workspace. */
 export const CHAT_ALL_SCOPES = '__all__'
+const CHAT_PROJECT_PREFIX = 'project.'
 
 export const CHAT_TOOL_CATEGORIES = ['designs', 'literature', 'molecular', 'workspace'] as const
 export type ChatToolCategory = (typeof CHAT_TOOL_CATEGORIES)[number]
@@ -218,6 +219,8 @@ export type ChatStreamPhase = 'idle' | 'planning' | 'tool-call' | 'streaming' | 
 export interface ChatConversation {
   id: string
   scopeId: string
+  /** The owning project when the conversation belongs to one. */
+  projectId?: string
   title: string
   createdAt: number
   updatedAt: number
@@ -278,7 +281,10 @@ export interface ContinueChatAfterActionInput {
 const idSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/, 'Invalid identifier')
 const optionalNullableId = idSchema.nullable().optional()
 
-export const chatScopeIdSchema = z.union([z.literal(CHAT_WORKSPACE_SCOPE), idSchema])
+export const chatScopeIdSchema = z.union([
+  idSchema.refine((id) => id !== CHAT_ALL_SCOPES),
+  z.string().refine((scopeId) => idSchema.safeParse(projectIdFromChatScope(scopeId)).success, 'Invalid project chat scope')
+])
 export const chatListScopeIdSchema = z.union([z.literal(CHAT_ALL_SCOPES), chatScopeIdSchema])
 export const chatConversationIdSchema = idSchema
 
@@ -338,8 +344,32 @@ export const continueChatAfterActionInputSchema = z.object({
   effort: z.enum(['low', 'medium', 'high', 'max']).optional()
 })
 
-export function chatScopeForCampaign(campaignId: string | null | undefined): string {
-  return campaignId && campaignId.trim() ? campaignId : CHAT_WORKSPACE_SCOPE
+export function chatScopeForProject(projectId: string): string {
+  return `${CHAT_PROJECT_PREFIX}${projectId}`
+}
+
+export function projectIdFromChatScope(scopeId: string): string | undefined {
+  return scopeId.startsWith(CHAT_PROJECT_PREFIX) ? scopeId.slice(CHAT_PROJECT_PREFIX.length) : undefined
+}
+
+export function chatScopeForContext(context: Pick<ChatViewContext, 'campaignId' | 'projectId'>): string {
+  if (context.campaignId) return context.campaignId
+  return context.projectId ? chatScopeForProject(context.projectId) : CHAT_WORKSPACE_SCOPE
+}
+
+export function conversationMatchesScope(conversation: ChatConversation, scopeId: string): boolean {
+  if (scopeId === CHAT_ALL_SCOPES) return true
+  if (scopeId === CHAT_WORKSPACE_SCOPE) {
+    return conversation.scopeId === CHAT_WORKSPACE_SCOPE && !conversation.projectId
+  }
+  const projectId = projectIdFromChatScope(scopeId)
+  return conversation.scopeId === scopeId || Boolean(projectId && conversation.projectId === projectId)
+}
+
+export function threadScopeForConversation(conversation: ChatConversation): string {
+  return conversation.scopeId === CHAT_WORKSPACE_SCOPE && conversation.projectId
+    ? chatScopeForProject(conversation.projectId)
+    : conversation.scopeId
 }
 
 export function deriveConversationTitle(content: string, maxLength = 48): string {

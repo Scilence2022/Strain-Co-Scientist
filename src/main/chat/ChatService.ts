@@ -1,7 +1,9 @@
 import {
   CHAT_WORKSPACE_SCOPE,
-  chatScopeForCampaign,
+  chatScopeForContext,
+  threadScopeForConversation,
   deriveConversationTitle,
+  projectIdFromChatScope,
   type ChatActionProposal,
   type ChatConversation,
   type ChatMessage,
@@ -297,7 +299,12 @@ function previewOf(content: string): string | undefined {
 }
 
 export class ChatService {
-  private activeRuns = new Map<string, { controller: AbortController; scopeId: string }>()
+  private activeRuns = new Map<string, {
+    controller: AbortController
+    scopeId: string
+    messageId: string
+    discard: boolean
+  }>()
 
   constructor(private readonly deps: ChatServiceDeps) {}
 
@@ -307,7 +314,7 @@ export class ChatService {
 
   async createConversation(scopeId: string, title?: string): Promise<ChatConversation> {
     const now = Date.now()
-    const conversation: ChatConversation = {
+    const conversation = this.deps.store.withChatProject({
       id: genId(12),
       scopeId,
       title: title?.trim() ?? '',
@@ -316,7 +323,7 @@ export class ChatService {
       pinned: false,
       archived: false,
       messageCount: 0
-    }
+    })
     await this.deps.store.upsertChatConversation(conversation)
     this.emitConversationUpsert(conversation)
     return conversation
@@ -341,8 +348,8 @@ export class ChatService {
 
   async deleteConversation(conversationId: string): Promise<void> {
     const existing = this.deps.store.getChatConversation(conversationId)
-    this.cancelStream(existing?.scopeId ?? CHAT_WORKSPACE_SCOPE, conversationId)
     if (!existing) return
+    this.cancelStream(existing.scopeId, conversationId, true)
     await this.deps.store.deleteChatConversation(conversationId)
     this.deps.emit({
       kind: 'chat-conversation-deleted',
@@ -380,6 +387,7 @@ export class ChatService {
     const newConversation: ChatConversation = {
       id: newId,
       scopeId: source.scopeId,
+      projectId: source.projectId,
       title: baseTitle ? `${baseTitle} (Branch)` : '',
       createdAt: now,
       updatedAt: now,
@@ -399,38 +407,38 @@ export class ChatService {
   }
 
   listMessages(scopeId: string, conversationId?: string): ChatMessage[] {
-    return this.deps.store.listChatMessages(scopeId, 200, conversationId)
+    return this.deps.store.listChatMessages(scopeId, 200, conversationId).map((message) => {
+      const run = message.conversationId ? this.activeRuns.get(message.conversationId) : undefined
+      return message.status === 'streaming' && run?.messageId !== message.id
+        ? { ...message, status: 'cancelled' }
+        : message
+    })
   }
 
   async clearMessages(scopeId: string, conversationId?: string): Promise<void> {
-    this.cancelStream(scopeId, conversationId)
+    this.cancelStream(scopeId, conversationId, true)
     await this.deps.store.clearChatMessages(scopeId, conversationId)
-    this.deps.emit({
-      kind: 'chat-cleared',
-      campaignId: scopeId,
-      scopeId,
-      ...(conversationId ? { conversationId } : {})
-    })
+    this.emitCleared(scopeId, conversationId)
     if (conversationId) {
       const updated = this.deps.store.getChatConversation(conversationId)
       if (updated) this.emitConversationUpsert(updated)
     }
   }
 
-  cancelStream(scopeId: string, conversationId?: string): void {
-    if (conversationId) {
-      const run = this.activeRuns.get(conversationId)
-      if (run) {
-        run.controller.abort(new Error('Cancelled by user'))
-        this.activeRuns.delete(conversationId)
-      }
-      return
-    }
-    for (const [convId, run] of Array.from(this.activeRuns.entries())) {
-      if (run.scopeId === scopeId) {
-        run.controller.abort(new Error('Cancelled by user'))
-        this.activeRuns.delete(convId)
-      }
+  emitCleared(scopeId: string, conversationId?: string): void {
+    this.deps.emit({
+      kind: 'chat-cleared',
+      campaignId: scopeId,
+      scopeId,
+      ...(conversationId ? { conversationId } : {})
+    })
+  }
+
+  cancelStream(scopeId: string, conversationId?: string, discard = false): void {
+    for (const [id, run] of this.activeRuns) {
+      if (conversationId ? id !== conversationId : run.scopeId !== scopeId) continue
+      run.discard ||= discard
+      run.controller.abort(new Error('Cancelled by user'))
     }
   }
 
@@ -442,45 +450,18 @@ export class ChatService {
   }
 
   async sendMessage(input: SendChatMessageInput): Promise<ChatMessage> {
-    const scopeId = chatScopeForCampaign(input.context.campaignId)
-    const campaignId = scopeId === CHAT_WORKSPACE_SCOPE ? null : scopeId
-
+    const scopeId = chatScopeForContext(input.context)
     const now = Date.now()
     let conversation: ChatConversation
     if (input.conversationId) {
       const existing = this.deps.store.getChatConversation(input.conversationId)
-      if (existing) {
-        conversation = existing
-      } else {
-        conversation = {
-          id: input.conversationId,
-          scopeId,
-          title: deriveConversationTitle(input.content),
-          createdAt: now,
-          updatedAt: now,
-          pinned: false,
-          archived: false,
-          messageCount: 0
-        }
-        await this.deps.store.upsertChatConversation(conversation)
-      }
+      if (!existing) throw new Error('Chat conversation not found')
+      if (threadScopeForConversation(existing) !== scopeId) throw new Error('Chat conversation belongs to a different scope')
+      conversation = existing
     } else {
-      const existingList = this.deps.store.listChatConversations(scopeId)
-      if (existingList.length > 0) {
-        conversation = existingList[0]
-      } else {
-        conversation = {
-          id: genId(12),
-          scopeId,
-          title: deriveConversationTitle(input.content),
-          createdAt: now,
-          updatedAt: now,
-          pinned: false,
-          archived: false,
-          messageCount: 0
-        }
-        await this.deps.store.upsertChatConversation(conversation)
-      }
+      conversation = this.deps.store.listChatConversations(scopeId)
+        .find((item) => threadScopeForConversation(item) === scopeId)
+        ?? await this.createConversation(scopeId, deriveConversationTitle(input.content))
     }
 
     return this.runAssistantTurn({
@@ -551,17 +532,20 @@ export class ChatService {
     const campaignId = context.campaignId
     const conversationId = conversation.id
     const effectiveScopeId = conversation.scopeId
-    const effectiveCampaignId = effectiveScopeId === CHAT_WORKSPACE_SCOPE ? null : effectiveScopeId
+    const effectiveCampaignId = effectiveScopeId === CHAT_WORKSPACE_SCOPE || projectIdFromChatScope(effectiveScopeId)
+      ? null
+      : effectiveScopeId
     // The host and pathway belong to the project in view, so the assistant can
     // discuss them before any study is selected.
     const scopedStudy = effectiveCampaignId ? this.deps.store.getCampaign(effectiveCampaignId) : undefined
-    const viewedProjectId = context.projectId ?? (scopedStudy ? projectIdOf(scopedStudy) : null)
+    const viewedProjectId = context.projectId ?? conversation.projectId ?? (scopedStudy ? projectIdOf(scopedStudy) : null)
     const activeProjectId = viewedProjectId && this.deps.store.getProject(viewedProjectId) ? viewedProjectId : null
 
     // Cancel any existing in-flight run for THIS conversation only; other conversations run in parallel.
     this.cancelStream(effectiveScopeId, conversationId)
     const controller = new AbortController()
-    this.activeRuns.set(conversationId, { controller, scopeId: effectiveScopeId })
+    const run = { controller, scopeId: effectiveScopeId, messageId: genId(12), discard: false }
+    this.activeRuns.set(conversationId, run)
 
     const settings = this.deps.getSettings()
     const assistant = resolveAssistantSettings(settings)
@@ -569,23 +553,8 @@ export class ChatService {
     const priorMessages = this.deps.store.listChatMessages(effectiveScopeId, 200, conversationId)
     const history = buildConversationHistory(priorMessages, assistant.maxHistoryMessages)
 
-    if (persistUserMessage) {
-      const userMessage: ChatMessage = {
-        id: genId(12),
-        scopeId: effectiveScopeId,
-        conversationId,
-        role: 'user',
-        content: promptContent,
-        createdAt: now,
-        status: 'complete',
-        context
-      }
-      await this.deps.store.upsertChatMessage(userMessage)
-      this.emitUpsert(effectiveScopeId, conversationId, userMessage)
-    }
-
     const assistantMessage: ChatMessage = {
-      id: genId(12),
+      id: run.messageId,
       scopeId: effectiveScopeId,
       conversationId,
       role: 'assistant',
@@ -594,25 +563,47 @@ export class ChatService {
       status: 'streaming',
       context
     }
-    await this.deps.store.upsertChatMessage(assistantMessage)
-    this.emitUpsert(effectiveScopeId, conversationId, assistantMessage)
 
-    conversation = {
-      ...conversation,
-      title: conversation.title.trim()
-        ? conversation.title
-        : persistUserMessage
-          ? deriveConversationTitle(promptContent)
-          : conversation.title,
-      archived: false,
-      updatedAt: now + 1,
-      messageCount: priorMessages.length + (persistUserMessage ? 2 : 1),
-      ...(persistUserMessage ? { lastMessagePreview: previewOf(promptContent) } : {})
-    }
-    await this.deps.store.upsertChatConversation(conversation)
-    this.emitConversationUpsert(conversation)
-
+    let turnStarted = false
     try {
+      if (persistUserMessage) {
+        const userMessage: ChatMessage = {
+          id: genId(12),
+          scopeId: effectiveScopeId,
+          conversationId,
+          role: 'user',
+          content: promptContent,
+          createdAt: now,
+          status: 'complete',
+          context
+        }
+        await this.deps.store.upsertChatMessage(userMessage)
+        if (!run.discard) this.emitUpsert(effectiveScopeId, conversationId, userMessage)
+      }
+
+      if (run.discard) controller.signal.throwIfAborted()
+      await this.deps.store.upsertChatMessage(assistantMessage)
+      if (run.discard) controller.signal.throwIfAborted()
+      this.emitUpsert(effectiveScopeId, conversationId, assistantMessage)
+
+      conversation = {
+        ...conversation,
+        title: conversation.title.trim()
+          ? conversation.title
+          : persistUserMessage
+            ? deriveConversationTitle(promptContent)
+            : conversation.title,
+        archived: false,
+        updatedAt: now + 1,
+        messageCount: this.deps.store.countChatMessages(effectiveScopeId, conversationId),
+        ...(persistUserMessage ? { lastMessagePreview: previewOf(promptContent) } : {})
+      }
+      await this.deps.store.upsertChatConversation(conversation)
+      if (run.discard) controller.signal.throwIfAborted()
+      this.emitConversationUpsert(conversation)
+
+      turnStarted = true
+
       const contextBlock = await assembleChatContext(context, {
         store: this.deps.store,
         literature: this.deps.literature,
@@ -716,13 +707,13 @@ export class ChatService {
         if (checks.length) assistantMessage.citations = checks
       }
 
+      controller.signal.throwIfAborted()
       assistantMessage.status = 'complete'
-      await this.deps.store.upsertChatMessage(assistantMessage)
-      this.emitUpsert(effectiveScopeId, conversationId, assistantMessage)
-      await this.refreshConversationMeta(conversationId, assistantMessage)
-      this.emitStatus(effectiveScopeId, conversationId, assistantMessage.id, 'idle')
-      return assistantMessage
     } catch (err) {
+      if (!turnStarted && !run.discard) {
+        if (this.activeRuns.get(conversationId) === run) this.activeRuns.delete(conversationId)
+        throw err
+      }
       if (controller.signal.aborted) {
         assistantMessage.status = 'cancelled'
       } else {
@@ -730,15 +721,24 @@ export class ChatService {
         assistantMessage.status = 'error'
         assistantMessage.error = redactError(rawMsg, settings, chatRef)
       }
-      await this.deps.store.upsertChatMessage(assistantMessage)
-      this.emitUpsert(effectiveScopeId, conversationId, assistantMessage)
-      await this.refreshConversationMeta(conversationId, assistantMessage)
-      this.emitStatus(effectiveScopeId, conversationId, assistantMessage.id, 'idle')
+    }
+
+    try {
+      if (!run.discard) {
+        await this.deps.store.upsertChatMessage(assistantMessage)
+        if (!run.discard) {
+          this.emitUpsert(effectiveScopeId, conversationId, assistantMessage)
+          if (this.activeRuns.get(conversationId) === run) {
+            await this.refreshConversationMeta(conversationId, assistantMessage)
+          }
+          if (!run.discard && this.activeRuns.get(conversationId) === run) {
+            this.emitStatus(effectiveScopeId, conversationId, assistantMessage.id, 'idle')
+          }
+        }
+      }
       return assistantMessage
     } finally {
-      if (this.activeRuns.get(conversationId)?.controller === controller) {
-        this.activeRuns.delete(conversationId)
-      }
+      if (this.activeRuns.get(conversationId) === run) this.activeRuns.delete(conversationId)
     }
   }
 
@@ -920,7 +920,7 @@ Return STRICT JSON ONLY:
       kind: 'chat-conversation-upsert',
       campaignId: conversation.scopeId,
       scopeId: conversation.scopeId,
-      conversation: structuredClone(conversation)
+      conversation: this.deps.store.withChatProject(conversation)
     })
   }
 

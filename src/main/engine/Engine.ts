@@ -20,6 +20,7 @@ import type {
 import { compareDesigns, DEFAULT_COMPUTE_BUDGET, DEFAULT_TOURNAMENT_CONFIG, evidenceGradeFor, type TournamentConfig } from '@shared/domain'
 import { formatGenotypeSummary, type SaveStrainInstanceInput } from '@shared/strainLineage'
 import { projectIdOf, studiesOfProject, wouldLoopStudyTree } from '@shared/studyTree'
+import { chatScopeForProject } from '@shared/chat'
 import { hostDisplayName } from '@shared/hosts'
 import { effectiveHost, engineeringScope, engineeringScopeId, formatHost, hostKey, inEngineeringScope, resultScopeLabel,
   type EngineeringDecision, type EngineeringPlan, type PlanningStage } from '@shared/engineering'
@@ -414,10 +415,11 @@ export class Engine {
 
   async deleteProject(projectId: string, deleteFiles = false): Promise<void> {
     const studies = this.store.listCampaigns().filter((c) => (c.projectId ?? c.id) === projectId)
+    const chatScopes = [chatScopeForProject(projectId), ...studies.map((study) => study.id)]
     for (const study of studies) {
       this.deleting.add(study.id)
-      this.chat.cancelStream(study.id)
     }
+    for (const scopeId of chatScopes) this.chat.cancelStream(scopeId)
     // Planning requests are made per project, the plan being the project's.
     this.planning.get(projectId)?.abort()
     this.fullText.forget(projectId)
@@ -426,6 +428,10 @@ export class Engine {
         await this.stopCampaign(study.id)
       }
       await this.store.deleteProject(projectId, deleteFiles)
+      for (const scopeId of chatScopes) {
+        this.chat.cancelStream(scopeId, undefined, true)
+        this.chat.emitCleared(scopeId)
+      }
       this.emit({ kind: 'project-deleted', projectId })
     } finally {
       for (const study of studies) {
@@ -511,6 +517,8 @@ export class Engine {
     try {
       await this.stopCampaign(id)
       const { grafted } = await this.store.deleteCampaign(id)
+      this.chat.cancelStream(id, undefined, true)
+      this.chat.emitCleared(id)
       for (const child of grafted) this.emit({ kind: 'campaign-upsert', campaignId: child.id, campaign: child })
     } finally {
       this.deleting.delete(id)
