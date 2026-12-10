@@ -63,6 +63,7 @@ const api: PreloadBridge = {
 
   listCampaigns: () => ipcRenderer.invoke('listCampaigns'),
   createCampaign: (input) => ipcRenderer.invoke('createCampaign', input),
+  updateStudyParameters: (studyId, parameters) => ipcRenderer.invoke('updateStudyParameters', studyId, parameters),
   deleteCampaign: (id) => ipcRenderer.invoke('deleteCampaign', id),
   updateStudyParent: (studyId, parentStudyId) => ipcRenderer.invoke('updateStudyParent', studyId, parentStudyId),
   getSnapshot: (id) => ipcRenderer.invoke('getSnapshot', id),

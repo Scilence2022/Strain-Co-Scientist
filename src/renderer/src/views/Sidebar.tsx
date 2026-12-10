@@ -6,6 +6,7 @@ import { useStore, type ViewKey } from '../store/useStore'
 import {
   destinations,
   projectNavigation,
+  projectStudiesDestination,
   studyAnalysisNavigation,
   studyWorkflowNavigation,
   type Destination
@@ -155,7 +156,7 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
     setTip(null)
     openDesign(null)
     await selectCampaign(studyId)
-    if (view === 'campaigns') setView('dashboard')
+    if (view === 'campaigns' || view === 'studies') setView('dashboard')
   }
 
   const toggleLabel = t(compact ? 'navigation.expandSidebar' : 'navigation.collapseSidebar')
@@ -220,12 +221,12 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
         </div>
 
         {/* 3. Studies inside the Active Project */}
-        {!compact && activeProject && (
-          <div className="nav-group nav-studies" role="group" aria-label={t('sidebar.studies')}>
+        <div className="nav-group nav-studies" role="group" aria-label={t('sidebar.studies')}>
+          {!compact && (
             <div className="nav-section nav-section-with-action">
               <span>{t('sidebar.studies')}</span>
               <span className="nav-section-line" aria-hidden="true" />
-              <button
+              {activeProject && <button
                 type="button"
                 className="sidebar-mini-btn"
                 onClick={() => requestCreateStudy(activeProject.id)}
@@ -233,9 +234,11 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
                 aria-label={t('projects.newStudy')}
               >
                 <IconPlus size={13} />
-              </button>
+              </button>}
             </div>
-            {projectStudies.length === 0 ? (
+          )}
+          {renderNavItem(projectStudiesDestination)}
+          {!compact && activeProject && (projectStudies.length === 0 ? (
               <button
                 type="button"
                 className="nav-study-empty"
@@ -285,9 +288,8 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
                   )
                 })}
               </div>
-            )}
-          </div>
-        )}
+          ))}
+        </div>
 
         {/* 4. Current Study DBTL Workflow */}
         <div className="nav-group" role="group" aria-label={t('navigation.labWorkflow')}>

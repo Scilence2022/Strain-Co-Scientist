@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { CreateCampaignInput, EngineEvent } from '../src/shared/ipc'
+import type { CreateCampaignInput, EngineEvent, StudyParameters } from '../src/shared/ipc'
 import { effectiveHost } from '../src/shared/engineering'
 import { campaign } from './fixtures'
+import { campaignInputSchema, studyParametersSchema } from '../src/shared/validation'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 import { Engine } from '../src/main/engine/Engine'
@@ -131,6 +132,54 @@ describe('study tree', () => {
     await engine.deleteCampaign(a.id)
     expect(engine.getSnapshot(c.id)!.campaign.parentStudyId).toBeUndefined()
     expect(engine.listCampaigns().map((study) => study.id)).toEqual([c.id])
+  })
+
+  it('saves parameters in place and preserves the study folder, lineage and records', async () => {
+    const { engine, events, project, root } = await setup()
+    const parent = engine.createCampaign(brief(project.id, 'Parent'))
+    const study = engine.createCampaign(brief(project.id, 'Follow-up', { parentStudyId: parent.id }))
+    const folder = study.studyFolderName
+    await engine.updateEngineeringPlan(study.id, { action: 'set-host', host: { preset: 'ecoli' } })
+    const plan = engine.getSnapshot(study.id)!.campaign.engineering
+    engine.submitExpertDesign({
+      campaignId: study.id,
+      title: 'Saved candidate',
+      summary: 'Candidate summary',
+      chassis: '',
+      mechanism: 'Candidate mechanism',
+      predictedEffect: 'Candidate effect',
+      interventions: []
+    })
+    const parameters: StudyParameters = {
+      title: 'Revised title',
+      productTarget: study.productTarget,
+      objective: study.objective,
+      goal: 'Revised goal',
+      labContext: { metric: 'titer', unit: 'g/L', baselineValue: 2, targetValue: 4 },
+      constraints: { ...study.constraints, regulatoryNotes: 'Existing notes' },
+      preferences: 'Revised preferences',
+      tournamentConfig: study.tournamentConfig,
+      computeBudget: { ...study.computeBudget, maxCycles: 140, maxTotalTokens: 120_000_000 }
+    }
+    expect(studyParametersSchema.safeParse(parameters).success).toBe(true)
+    expect(campaignInputSchema.safeParse(parameters).success).toBe(false)
+
+    await engine.updateStudyParameters(study.id, parameters)
+    expect(events).toContainEqual(expect.objectContaining({
+      kind: 'campaign-upsert', campaignId: study.id, campaign: expect.objectContaining({ title: 'Revised title' })
+    }))
+    await engine.shutdown()
+    const reopened = new Engine(() => {}, root)
+    active.at(-1)!.engine = reopened
+    const saved = reopened.getSnapshot(study.id)!
+    expect(saved.campaign).toMatchObject({
+      ...parameters, id: study.id, projectId: project.id, parentStudyId: parent.id,
+      studyFolderName: folder, status: 'draft'
+    })
+    expect(saved.campaign.engineering).toEqual(plan)
+    expect(effectiveHost(saved.campaign).preset).toBe('ecoli')
+    expect(saved.designs.map((design) => design.title)).toEqual(['Saved candidate'])
+    expect(reopened.getSnapshot(parent.id)?.campaign.title).toBe('Parent')
   })
 
   it('files an assistant follow-up under the study it builds on, with that study’s findings first', async () => {

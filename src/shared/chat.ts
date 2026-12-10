@@ -123,6 +123,7 @@ export const CHAT_VIEW_KEYS = [
   'dashboard',
   'monitor',
   'campaigns',
+  'studies',
   'literature',
   'knowledge',
   'literature-research',

@@ -196,6 +196,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
 
     listCampaigns: () => engine.listCampaigns(),
     createCampaign: (input) => engine.createCampaign(input),
+    updateStudyParameters: (studyId, parameters) => engine.updateStudyParameters(studyId, parameters),
     deleteCampaign: (id) => engine.deleteCampaign(id),
     updateStudyParent: (studyId, parentStudyId) => engine.updateStudyParent(studyId, parentStudyId),
     getSnapshot: (id) => engine.getSnapshot(id),

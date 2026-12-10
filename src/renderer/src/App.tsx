@@ -7,6 +7,9 @@ import { Sidebar } from './views/Sidebar'
 import { TopBar } from './views/TopBar'
 import { Dashboard } from './views/Dashboard'
 import { Campaigns } from './views/Campaigns'
+import { ProjectStudies } from './views/ProjectStudies'
+import { StudyForm } from './components/StudyForm'
+import { projectIdOf } from '@shared/studyTree'
 import { LiteratureWorkspace } from './views/LiteratureWorkspace'
 import { KnowledgeBase } from './views/KnowledgeBase'
 import { StrainsPlasmidsView } from './views/StrainsPlasmidsView'
@@ -150,7 +153,7 @@ export default function App(): JSX.Element {
           </div>
         )}
         <div hidden={view !== 'literature'}><LiteratureWorkspace active={view === 'literature'} /></div>
-        {view !== 'literature' && (loadingSnapshot ? (
+        {view === 'studies' ? <ProjectStudies /> : view !== 'literature' && (loadingSnapshot ? (
           <div className="empty" role="status">{t('navigation.loadingProject')}</div>
         ) : (
           <div key={selectedId}>{renderView(view)}</div>
@@ -204,6 +207,7 @@ export default function App(): JSX.Element {
       {selected && !loadingSnapshot && (
         <DesignDrawer key={selected.id} design={selected} onClose={() => openDesign(null)} />
       )}
+      <StudyEditor />
       {!compact && (
         <div
           className="splitter"
@@ -243,7 +247,26 @@ export default function App(): JSX.Element {
   )
 }
 
-function renderView(view: Exclude<ViewKey, 'literature'>): JSX.Element {
+function StudyEditor(): JSX.Element | null {
+  const { pendingEditor, projects, campaigns, closeEditor } = useStore()
+  if (!pendingEditor || pendingEditor.kind === 'project') return null
+  if (pendingEditor.kind === 'edit-study') {
+    const study = campaigns.find((entry) => entry.id === pendingEditor.studyId)
+    const project = study && projects.find((entry) => entry.id === projectIdOf(study))
+    return study && project
+      ? <StudyForm key={study.id} project={project} study={study} onClose={closeEditor} />
+      : null
+  }
+  const project = projects.find((entry) => entry.id === pendingEditor.projectId)
+  const parent = campaigns.find((study) =>
+    study.id === pendingEditor.parentStudyId && projectIdOf(study) === pendingEditor.projectId
+  )
+  return project && (!pendingEditor.parentStudyId || parent)
+    ? <StudyForm key={parent ? `new-${parent.id}` : `new-${project.id}`} project={project} parent={parent} onClose={closeEditor} />
+    : null
+}
+
+function renderView(view: Exclude<ViewKey, 'literature' | 'studies'>): JSX.Element {
   switch (view) {
     case 'dashboard':
       return <Workbench />

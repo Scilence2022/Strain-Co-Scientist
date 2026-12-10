@@ -16,12 +16,13 @@ import {
 } from '@shared/workbench'
 import { Empty, EvidenceBadge, CampaignStatusPill } from '../components/ui'
 import { ExportButton } from '../components/ExportButton'
+import { IconEdit } from '../components/Icons'
 import { KnowledgeCoverage } from './KnowledgeCoverage'
 import { useAiContext } from '../hooks/useAiContext'
 
 export function Workbench(): JSX.Element {
   const { t, locale, number } = useI18n()
-  const { snapshot, projects, selectedProjectId, settings, setView, openDesign, openExperiments, requestCreateStudy } = useStore()
+  const { snapshot, projects, selectedProjectId, settings, setView, openDesign, openExperiments, requestCreateStudy, requestEditStudy } = useStore()
   const activeProject = projects.find((p) => p.id === selectedProjectId) ?? null
   const [editingReference, setEditingReference] = useState(false)
   useAiContext(
@@ -131,7 +132,18 @@ export function Workbench(): JSX.Element {
             {pathway && ` · ${pathway.title} · ${t(`pathwayEvidence.${pathway.evidence}`)}`}
           </p>
         </div>
-        <CampaignStatusPill status={campaign.status} />
+        <div className="row gap-sm wrap">
+          <CampaignStatusPill status={campaign.status} />
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={campaign.status === 'running'}
+            title={campaign.status === 'running' ? t('studies.pauseToEdit') : undefined}
+            onClick={() => requestEditStudy(campaign.id)}
+          >
+            <IconEdit size={14} />{' '}{t('studies.editParameters')}
+          </button>
+        </div>
       </div>
       <div className="workflow-strip">
         {([

@@ -48,7 +48,7 @@ export function TopBar({ showProjectPicker }: { showProjectPicker: boolean }): J
 
   const title = t(destinations.find((item) => item.key === view)?.label ?? 'common.settings')
   const activeProject = projects.find((p) => p.id === selectedProjectId) ?? null
-  const showBreadcrumb = !showProjectPicker && activeProject && campaign && view !== 'campaigns' && view !== 'settings'
+  const showBreadcrumb = !showProjectPicker && activeProject && campaign && !['campaigns', 'studies', 'settings'].includes(view)
 
   const onStart = () => (selectedId ? window.api.startCampaign(selectedId) : undefined)
   const onPause = () => (selectedId ? window.api.pauseCampaign(selectedId) : undefined)

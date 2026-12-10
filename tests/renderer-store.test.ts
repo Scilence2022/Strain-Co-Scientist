@@ -358,14 +358,23 @@ describe('workspace tasks', () => {
     const { store } = setup()
     store.getState().requestCreateStudy('proj-1', 'study-a')
     expect(store.getState()).toMatchObject({
-      view: 'campaigns',
-      pendingCreateModal: { kind: 'study', projectId: 'proj-1', parentStudyId: 'study-a' }
+      view: 'dashboard',
+      pendingEditor: { kind: 'new-study', projectId: 'proj-1', parentStudyId: 'study-a' }
     })
-    store.getState().clearPendingCreateModal()
+    store.getState().closeEditor()
 
     store.getState().requestCreateStudy('proj-1')
-    expect(store.getState().pendingCreateModal).toEqual({ kind: 'study', projectId: 'proj-1' })
-    store.getState().clearPendingCreateModal()
+    expect(store.getState().pendingEditor).toEqual({ kind: 'new-study', projectId: 'proj-1' })
+    store.getState().closeEditor()
+    expect(store.getState().pendingEditor).toBeNull()
+
+    store.getState().setView('studies')
+    store.getState().requestEditStudy('study-a')
+    expect(store.getState()).toMatchObject({
+      view: 'studies',
+      pendingEditor: { kind: 'edit-study', studyId: 'study-a' }
+    })
+    store.getState().closeEditor()
 
     store.getState().openKnowledgeSource('entry', 'lesson')
     store.getState().openAssets('plasmids')

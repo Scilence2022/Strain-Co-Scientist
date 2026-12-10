@@ -257,11 +257,14 @@ export const projectUpdateSchema = z.object({
   description: text.optional()
 })
 
-export const campaignInputSchema = z.object({
-  projectId: id.optional(),
-  /** The study this one builds on; the engine requires it to be in the same project. */
-  parentStudyId: id.optional(),
-  inheritParentContext: z.boolean().optional(),
+const computeBudgetShape = {
+  initialGeneration: integer(1, 20),
+  targetDesigns: integer(1, 120)
+}
+const validBudget = (budget: { initialGeneration: number; targetDesigns: number }) =>
+  budget.initialGeneration <= budget.targetDesigns
+
+export const studyParametersSchema = z.object({
   // No host: a study shares the engineering plan of its project.
   title: text.trim(), productTarget: required, goal: required,
   objective: z.enum(Object.keys(OBJECTIVE_LABELS) as [string, ...string[]]),
@@ -270,12 +273,24 @@ export const campaignInputSchema = z.object({
   labContext: labContextSchema.optional(),
   tournamentConfig: tournamentConfigSchema,
   computeBudget: z.object({
-    initialGeneration: integer(1, 20),
-    targetDesigns: integer(1, 120),
+    ...computeBudgetShape,
+    // Continuing a study can grow its cumulative budget past the creation limits.
+    maxCycles: integer(1, Number.MAX_SAFE_INTEGER),
+    maxTotalTokens: integer(1_000, Number.MAX_SAFE_INTEGER).optional()
+  })
+    .refine(validBudget, 'Initial generation cannot exceed target designs')
+})
+
+export const campaignInputSchema = studyParametersSchema.extend({
+  computeBudget: z.object({
+    ...computeBudgetShape,
     maxCycles: integer(1, 120),
     maxTotalTokens: integer(1_000, 100_000_000).optional()
-  })
-    .refine((budget) => budget.initialGeneration <= budget.targetDesigns, 'Initial generation cannot exceed target designs')
+  }).refine(validBudget, 'Initial generation cannot exceed target designs'),
+  projectId: id.optional(),
+  /** The study this one builds on; the engine requires it to be in the same project. */
+  parentStudyId: id.optional(),
+  inheritParentContext: z.boolean().optional()
 })
 
 const interventionSchema = z.object({
@@ -363,6 +378,7 @@ export const ipcArguments = {
   pickProjectDirectory: z.tuple([]),
   attachProjectFolder: z.union([z.tuple([]), z.tuple([z.string().trim().max(1000).optional()])]),
   listCampaigns: z.tuple([]), createCampaign: z.tuple([campaignInputSchema]), deleteCampaign: z.tuple([id]), getSnapshot: z.tuple([id]),
+  updateStudyParameters: z.tuple([id, studyParametersSchema]),
   updateStudyParent: z.tuple([id, id.nullable()]),
   updateTournamentConfig: z.tuple([id, tournamentConfigSchema]),
   suggestEngineeringOptions: z.tuple([id, z.enum(['hosts', 'pathways'])]),
