@@ -1923,7 +1923,7 @@ export const en = {
   'chat.history.noRunning': 'No conversations are currently running.',
   'chat.history.noArchived': 'No archived conversations.',
   'chat.history.empty': 'No conversations yet. Start a new chat to begin.',
-  'chat.history.tab.current': 'Current',
+  'chat.history.tab.current': 'Current project',
   'chat.history.tab.running': 'Running',
   'chat.history.tab.all': 'All History',
   'chat.history.tab.archived': 'Archived',

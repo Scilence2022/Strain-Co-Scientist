@@ -22,6 +22,8 @@ import {
   CHAT_ALL_SCOPES,
   CHAT_BUILTIN_TOOLS,
   CHAT_WORKSPACE_SCOPE,
+  chatScopeForContext,
+  chatScopeForProject,
   type ChatConversation,
   type ChatMessage
 } from '../src/shared/chat'
@@ -37,6 +39,7 @@ import {
 import { settingsSchema } from '../src/shared/validation'
 import type { EngineEvent, PreloadBridge } from '../src/shared/ipc'
 import { Store } from '../src/main/memory/Store'
+import { SqliteStorage } from '../src/main/memory/SqliteStorage'
 import { OpenAICompatibleClient } from '../src/main/llm/OpenAICompatibleClient'
 import { assembleChatContext } from '../src/main/chat/ContextAssembler'
 import { extractActionProposals, verifyChatCitations } from '../src/main/chat/ChatActions'
@@ -75,6 +78,86 @@ afterEach(async () => {
 })
 
 describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
+  it.each(['SQLite', 'JSON'])('recovers and searches project conversation history in %s', async (backend) => {
+    if (backend === 'JSON') vi.spyOn(SqliteStorage, 'open').mockReturnValue(null)
+    const root = await makeRoot()
+    const original = new Store(root)
+    cleanup.stores.push(original)
+    const project = await original.createProject({ title: 'First project', productTarget: 'First target' })
+    const other = await original.createProject({ title: 'Other project', productTarget: 'Other target' })
+    const parent = original.upsertCampaign({ ...campaign('first-study'), title: 'First study', projectId: project.id })
+    const child = original.upsertCampaign({ ...campaign('child-study'), title: 'Child study', projectId: project.id, parentStudyId: parent.id })
+    const projectScope = chatScopeForContext({ campaignId: null, projectId: project.id })
+    const otherScope = chatScopeForProject(other.id)
+
+    const save = async (id: string, scopeId: string, context?: ChatMessage['context'], archived = false) => {
+      await original.upsertChatConversation({ id, scopeId, title: id, createdAt: 1, updatedAt: 2, messageCount: 1, archived })
+      await original.upsertChatMessage({
+        id: `${id}-message`, conversationId: id, scopeId, role: 'user', status: 'complete', createdAt: 1,
+        content: id === 'recovered' ? 'A 10% variation' : 'A note', context
+      })
+    }
+    await save('first-thread', parent.id)
+    await save('child-thread', child.id)
+    await save('project-thread', projectScope)
+    await save('other-thread', otherScope)
+    await save('archived-thread', parent.id, undefined, true)
+    await save('recovered', CHAT_WORKSPACE_SCOPE, { view: 'settings', campaignId: null, projectId: project.id })
+    await save('mixed', CHAT_WORKSPACE_SCOPE, { view: 'settings', campaignId: null, projectId: project.id })
+    await original.upsertChatMessage({
+      id: 'mixed-other', conversationId: 'mixed', scopeId: CHAT_WORKSPACE_SCOPE, role: 'user',
+      content: 'An unrelated note', createdAt: 2, status: 'complete',
+      context: { view: 'settings', campaignId: null, projectId: other.id }
+    })
+    await save('workspace-thread', CHAT_WORKSPACE_SCOPE)
+    await original.close()
+
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    expect(store.sqliteEnabled).toBe(backend === 'SQLite')
+    const ids = (scopeId: string, opts?: Parameters<Store['listChatConversations']>[1]) =>
+      store.listChatConversations(scopeId, opts).map((conversation) => conversation.id).sort()
+
+    expect(ids(projectScope)).toEqual(['child-thread', 'first-thread', 'project-thread', 'recovered'])
+    expect(ids(projectScope, { includeArchived: true })).toContain('archived-thread')
+    expect(ids(parent.id)).toEqual(['first-thread'])
+    expect(ids(otherScope)).toEqual(['other-thread'])
+    expect(ids(CHAT_WORKSPACE_SCOPE)).toEqual(['mixed', 'workspace-thread'])
+    expect(ids(projectScope, { query: '%' })).toEqual(['recovered'])
+    expect(ids(projectScope, { query: 'settings' })).toEqual([])
+    expect(store.getChatConversation('recovered')).toMatchObject({ scopeId: CHAT_WORKSPACE_SCOPE, projectId: project.id })
+    expect(store.listChatMessages(CHAT_WORKSPACE_SCOPE, 200, 'recovered')[0].content).toBe('A 10% variation')
+
+    await store.deleteProject(project.id)
+    expect(ids(projectScope, { includeArchived: true })).toEqual([])
+    expect(ids(otherScope)).toEqual(['other-thread'])
+    expect(ids(CHAT_WORKSPACE_SCOPE)).toEqual(['mixed', 'recovered', 'workspace-thread'])
+  })
+
+  it('reconciles history snapshots without overwriting live updates or resurrecting deleted search hits', async () => {
+    const first: ChatConversation = { id: 'first', scopeId: 'study', title: 'First', createdAt: 1, updatedAt: 2, messageCount: 0 }
+    const removed = { ...first, id: 'removed' }
+    const stale = { ...first, id: 'stale' }
+    const list = vi.fn<PreloadBridge['listChatConversations']>()
+      .mockResolvedValueOnce([first, removed, stale])
+    const chat = createChatStore(() => ({ listChatConversations: list }) as unknown as PreloadBridge).getState
+    await chat().loadConversations('study', { includeArchived: true })
+
+    let finishRefresh!: (value: ChatConversation[]) => void
+    list.mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve }))
+    const refresh = chat().loadConversations('study', { force: true, includeArchived: true })
+    chat().applyChatEvent({ kind: 'chat-conversation-upsert', campaignId: 'study', scopeId: 'study', conversation: { ...first, title: 'Renamed' } })
+    chat().applyChatEvent({ kind: 'chat-conversation-deleted', campaignId: 'study', scopeId: 'study', conversationId: removed.id })
+    finishRefresh([first, removed])
+    await refresh
+
+    expect(Object.keys(chat().conversationsById)).toEqual(['first'])
+    expect(chat().conversationsById.first.title).toBe('Renamed')
+    list.mockResolvedValueOnce([removed])
+    expect(await chat().loadConversations('study', { query: 'removed' })).toEqual([removed])
+    expect(chat().conversationsById[removed.id]).toBeUndefined()
+  })
+
   it('persists chat messages per scope in SQLite, preserves order, clears, and cascades on campaign delete', async () => {
     const root = await makeRoot()
     const store = new Store(root)
@@ -1464,6 +1547,28 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     expect(store.getChatConversation(branch.id)).toBeNull()
     expect(service.listMessages(c1.id, branch.id)).toEqual([])
 
+    const inFlight = await service.createConversation(c1.id, 'In flight')
+    let markStarted!: () => void
+    const started = new Promise<void>((resolve) => { markStarted = resolve })
+    let finishReply!: () => void
+    llm.completeWithModel.mockImplementationOnce(async () => {
+      markStarted()
+      await new Promise<void>((resolve) => { finishReply = resolve })
+      return { text: 'Late response', usage: { inputTokens: 1, outputTokens: 2 }, model: 'model-b' }
+    })
+    const running = service.sendMessage({
+      content: 'Pending question',
+      context: { view: 'designs', campaignId: c1.id },
+      conversationId: inFlight.id,
+      useTools: false
+    })
+    await started
+    await service.deleteConversation(inFlight.id)
+    finishReply()
+    expect((await running).status).toBe('cancelled')
+    expect(store.getChatConversation(inFlight.id)).toBeNull()
+    expect(service.listMessages(c1.id, inFlight.id)).toEqual([])
+
     // Campaign delete cascades to conversations & messages
     await store.deleteCampaign(c1.id)
     expect(service.listConversations(c1.id, { includeArchived: true })).toEqual([])
@@ -1702,12 +1807,15 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
       context: { view: 'hosts', campaignId: null, projectId: proj.id },
       useTools: false
     })
+    expect(firstReply.scopeId).toBe(chatScopeForProject(proj.id))
+    expect(engine.chat.listConversations(firstReply.scopeId).map((c) => c.id)).toEqual([firstReply.conversationId])
+    expect(engine.chat.listConversations(CHAT_WORKSPACE_SCOPE)).toEqual([])
     expect(firstReply.proposals).toHaveLength(1)
     expect(firstReply.proposals?.[0].kind).toBe('recommend-pathway')
 
     // Before confirmation, continueAfterAction must return null (proposal still pending)
     const premature = await engine.chat.continueAfterAction({
-      scopeId: CHAT_WORKSPACE_SCOPE,
+      scopeId: firstReply.scopeId,
       messageId: firstReply.id,
       conversationId: firstReply.conversationId,
       context: { view: 'hosts', campaignId: null, projectId: proj.id },
@@ -1717,7 +1825,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
 
     // Confirm and execute the pathway proposal
     const afterApply = await engine.chat.executeAction(
-      CHAT_WORKSPACE_SCOPE,
+      firstReply.scopeId,
       firstReply.id,
       firstReply.proposals![0].id,
       firstReply.conversationId
@@ -1737,7 +1845,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     })
 
     const followUp = await engine.chat.continueAfterAction({
-      scopeId: CHAT_WORKSPACE_SCOPE,
+      scopeId: firstReply.scopeId,
       messageId: firstReply.id,
       conversationId: firstReply.conversationId,
       context: { view: 'hosts', campaignId: null, projectId: proj.id },
@@ -1751,7 +1859,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     expect(followUp?.proposals?.[0].kind).toBe('start-new-study')
 
     // No synthetic user bubble was persisted; stored messages are [user, assistant#1, assistant#2]
-    const storedMsgs = engine.chat.listMessages(CHAT_WORKSPACE_SCOPE, firstReply.conversationId)
+    const storedMsgs = engine.chat.listMessages(firstReply.scopeId, firstReply.conversationId)
     expect(storedMsgs.map((m) => m.role)).toEqual(['user', 'assistant', 'assistant'])
 
     // Verify the continuation LLM call received the refreshed pathway context & applied proposal summary
@@ -1915,7 +2023,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     expect(reply.proposals?.[0].payload.projectId).toBe(proj.id)
 
     const applied = await engine.chat.executeAction(
-      CHAT_WORKSPACE_SCOPE,
+      reply.scopeId,
       reply.id,
       reply.proposals![0].id,
       reply.conversationId

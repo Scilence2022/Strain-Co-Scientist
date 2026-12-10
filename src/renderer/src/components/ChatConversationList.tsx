@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   CHAT_ALL_SCOPES,
-  CHAT_WORKSPACE_SCOPE,
+  conversationMatchesScope,
+  projectIdFromChatScope,
   type ChatConversation
 } from '@shared/chat'
 import { useI18n, type MessageKey } from '../i18n'
@@ -87,11 +88,14 @@ export function ChatConversationList({
 }: Props): JSX.Element {
   const { t, locale } = useI18n()
   const campaigns = useStore((s) => s.campaigns)
+  const projects = useStore((s) => s.projects)
   const {
     conversationsById,
     messagesByConversation,
     streamStatusByConversation,
     unreadConversations,
+    error,
+    clearError,
     loadConversations,
     updateConversation,
     deleteConversation,
@@ -102,8 +106,7 @@ export function ChatConversationList({
 
   const [tab, setTab] = useState<HistoryFilterTab>('current')
   const [query, setQuery] = useState('')
-  const [searchResults, setSearchResults] = useState<ChatConversation[] | null>(null)
-  const [searching, setSearching] = useState(false)
+  const [searchResults, setSearchResults] = useState<{ key: string; ids: string[] } | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -113,35 +116,26 @@ export function ChatConversationList({
     for (const c of campaigns) map.set(c.id, c.title)
     return map
   }, [campaigns])
+  const targetScope = tab === 'current' ? scopeId : CHAT_ALL_SCOPES
+  const includeArchived = tab === 'archived' || tab === 'running'
+  const trimmedQuery = query.trim()
+  const searchKey = trimmedQuery ? JSON.stringify([trimmedQuery, tab, targetScope]) : ''
+  const searching = Boolean(searchKey && searchResults?.key !== searchKey)
 
-  // Load conversations whenever tab changes
   useEffect(() => {
-    if (tab === 'current') {
-      void loadConversations(scopeId, { force: true })
-    } else if (tab === 'all' || tab === 'running') {
-      void loadConversations(CHAT_ALL_SCOPES, { force: true })
-    } else if (tab === 'archived') {
-      void loadConversations(CHAT_ALL_SCOPES, { includeArchived: true, force: true })
-    }
-  }, [tab, scopeId, loadConversations])
+    void loadConversations(targetScope, { includeArchived, force: true })
+  }, [tab, targetScope, includeArchived, loadConversations])
 
-  // Debounced full-text search across titles and message contents
   useEffect(() => {
-    const trimmed = query.trim()
-    if (!trimmed) {
+    if (!searchKey) {
       setSearchResults(null)
-      setSearching(false)
       return
     }
     let cancelled = false
-    setSearching(true)
     const timer = setTimeout(() => {
-      const targetScope = tab === 'current' ? scopeId : CHAT_ALL_SCOPES
-      const includeArchived = tab === 'archived' || tab === 'all'
-      void loadConversations(targetScope, { includeArchived, query: trimmed }).then((res) => {
+      void loadConversations(targetScope, { includeArchived, query: trimmedQuery }).then((res) => {
         if (!cancelled) {
-          setSearchResults(res)
-          setSearching(false)
+          setSearchResults({ key: searchKey, ids: res.map((conversation) => conversation.id) })
         }
       })
     }, 180)
@@ -149,7 +143,7 @@ export function ChatConversationList({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [query, tab, scopeId, loadConversations])
+  }, [searchKey, targetScope, includeArchived, trimmedQuery, loadConversations, conversationsById])
 
   const runningIds = useMemo(() => {
     const set = new Set<string>()
@@ -163,15 +157,17 @@ export function ChatConversationList({
   }, [streamStatusByConversation, messagesByConversation])
 
   const visibleList = useMemo(() => {
-    const base = searchResults ?? Object.values(conversationsById)
+    const base = searchKey
+      ? (searchResults?.key === searchKey ? searchResults.ids.flatMap((id) => conversationsById[id] ?? []) : [])
+      : Object.values(conversationsById)
     const filtered = base.filter((c) => {
       if (tab === 'running') return runningIds.has(c.id)
       if (tab === 'archived') return Boolean(c.archived)
-      if (tab === 'current') return c.scopeId === scopeId && !c.archived
+      if (tab === 'current') return conversationMatchesScope(c, scopeId) && !c.archived
       return !c.archived
     })
     return sortConversations(filtered)
-  }, [searchResults, conversationsById, tab, scopeId, runningIds])
+  }, [searchKey, searchResults, conversationsById, tab, scopeId, runningIds])
 
   const grouped = useMemo(() => {
     const now = new Date()
@@ -201,9 +197,11 @@ export function ChatConversationList({
     await updateConversation(convId, { title: trimmed })
   }
 
-  const scopeLabel = (convScopeId: string): string => {
-    if (convScopeId === CHAT_WORKSPACE_SCOPE) return t('chat.workspaceScope')
-    return campaignNameById.get(convScopeId) ?? convScopeId
+  const scopeLabel = (conversation: ChatConversation): string => {
+    const projectId = conversation.projectId ?? projectIdFromChatScope(conversation.scopeId)
+    return campaignNameById.get(conversation.scopeId)
+      ?? projects.find((project) => project.id === projectId)?.title
+      ?? t('chat.workspaceScope')
   }
 
   return (
@@ -232,6 +230,15 @@ export function ChatConversationList({
           </button>
         </div>
       </div>
+
+      {error && (
+        <div className="chat-error-banner" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={clearError}>
+            {t('common.dismiss')}
+          </button>
+        </div>
+      )}
 
       {runningIds.size > 0 && (
         <div className="chat-parallel-summary">
@@ -273,7 +280,7 @@ export function ChatConversationList({
       <div className="chat-history-tabs" role="tablist">
         {(
           [
-            { id: 'current', label: t('chat.history.tab.current') },
+            { id: 'current', label: projectIdFromChatScope(scopeId) ? t('chat.history.tab.current') : t('chat.workspaceScope') },
             { id: 'running', label: t('chat.history.tab.running'), count: runningIds.size },
             { id: 'all', label: t('chat.history.tab.all') },
             { id: 'archived', label: t('chat.history.tab.archived') }
@@ -297,7 +304,7 @@ export function ChatConversationList({
 
       <div className="chat-history-list">
         {searching && <div className="chat-history-empty muted">{t('chat.history.searching')}</div>}
-        {!searching && grouped.length === 0 && (
+        {!searching && !error && grouped.length === 0 && (
           <div className="chat-history-empty muted">
             {query.trim()
               ? t('chat.history.noSearchResults')
@@ -395,9 +402,9 @@ export function ChatConversationList({
                         <div className="chat-history-item-meta">
                           <span>{t('chat.history.messageCount', { count: conv.messageCount })}</span>
                           {conv.lastModel && <span className="chat-history-model-tag">{conv.lastModel}</span>}
-                          {tab !== 'current' && (
-                            <span className="chat-history-scope-tag" title={scopeLabel(conv.scopeId)}>
-                              {scopeLabel(conv.scopeId)}
+                          {(tab !== 'current' || projectIdFromChatScope(scopeId)) && (
+                            <span className="chat-history-scope-tag" title={scopeLabel(conv)}>
+                              {scopeLabel(conv)}
                             </span>
                           )}
                         </div>

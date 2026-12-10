@@ -15,7 +15,7 @@ import {
 } from '@shared/pathwayAnalysis'
 import type { MetabolicReference as MetabolicReferenceData, ReferenceReaction } from '@shared/metabolicReference'
 import { getProvider, getProviderProfile } from '@shared/providers'
-import { chatScopeForCampaign, type ChatViewContext } from '@shared/chat'
+import { chatScopeForContext, type ChatViewContext } from '@shared/chat'
 import { studiesOfProject } from '@shared/studyTree'
 import { useStore, type PlanningSuggestion } from '../store/useStore'
 import { useChatStore } from '../store/useChatStore'
@@ -228,14 +228,6 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
 
     // The plan is the project's; the conversation stays with the study in view, when there is one.
     const studyId = snapshot?.campaign.id ?? null
-    const scopeId = chatScopeForCampaign(studyId)
-    const activeConvId = chat.activeConversationIdByScope[scopeId]
-    const activeStatus = activeConvId ? chat.streamStatusByConversation[activeConvId] : undefined
-    const activeMsgs = activeConvId ? (chat.messagesByConversation[activeConvId] ?? []) : []
-    const activeBusy = Boolean(
-      (activeStatus && activeStatus.phase !== 'idle') || activeMsgs.some((m) => m.status === 'streaming')
-    )
-
     const ctx: ChatViewContext = {
       view: targetStage,
       campaignId: studyId,
@@ -248,6 +240,13 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
           ? `Host selection (${formatHost(host)})`
           : `Pathways (${currentPathwayOpt?.title ?? 'none selected'})`
     }
+    const scopeId = chatScopeForContext(ctx)
+    const activeConvId = chat.activeConversationIdByScope[scopeId]
+    const activeStatus = activeConvId ? chat.streamStatusByConversation[activeConvId] : undefined
+    const activeMsgs = activeConvId ? (chat.messagesByConversation[activeConvId] ?? []) : []
+    const activeBusy = Boolean(
+      (activeStatus && activeStatus.phase !== 'idle') || activeMsgs.some((m) => m.status === 'streaming')
+    )
     const prompt = t(targetStage === 'hosts' ? 'chat.prompt.recommendHost' : 'chat.prompt.recommendPathway')
     void (async () => {
       let targetConversationId = activeConvId ?? undefined

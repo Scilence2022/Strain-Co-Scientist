@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   CHAT_WORKSPACE_SCOPE,
-  chatScopeForCampaign,
+  chatScopeForContext,
+  chatScopeForProject,
+  threadScopeForConversation,
+  projectIdFromChatScope,
   type ChatConversation,
   type ChatMessage,
   type ChatViewContext,
@@ -123,7 +126,7 @@ function formatTranscriptMarkdown(
 
 export function AiChatPanel(): JSX.Element {
   const { t, locale, number } = useI18n()
-  const { snapshot, settings, setSettings, view, settingsTab, openSettings, selectCampaign } = useStore()
+  const { snapshot, settings, setSettings, view, settingsTab, openSettings, campaigns, projects, selectCampaign, selectProject } = useStore()
   const onAssistantSettings = view === 'settings' && settingsTab === 'assistant'
   const goToAssistantSettings = () => {
     openSettings('assistant')
@@ -202,9 +205,17 @@ export function AiChatPanel(): JSX.Element {
     }
   }, [modelMenuOpen])
 
-  const scopeId = chatScopeForCampaign(effective.campaignId)
-  const activeConversationId = activeConversationIdByScope[scopeId] ?? null
-  const activeConversation = activeConversationId ? conversationsById[activeConversationId] : undefined
+  const threadScope = chatScopeForContext(effective)
+  const historyScope = live.projectId ? chatScopeForProject(live.projectId) : chatScopeForContext(live)
+  const selectedConversation = conversationsById[activeConversationIdByScope[threadScope] ?? '']
+  const activeConversation = selectedConversation && threadScopeForConversation(selectedConversation) === threadScope
+    ? selectedConversation
+    : undefined
+  const activeConversationId = activeConversation?.id ?? null
+  const scopeId = activeConversation?.scopeId ?? threadScope
+  const scopeTitle = campaigns.find((study) => study.id === effective.campaignId)?.title
+    ?? projects.find((project) => project.id === effective.projectId)?.title
+    ?? t('chat.workspaceScope')
   const messages = activeConversationId ? (messagesByConversation[activeConversationId] ?? []) : []
   const streamStatus = activeConversationId
     ? (streamStatusByConversation[activeConversationId] ?? { phase: 'idle' as const })
@@ -215,7 +226,7 @@ export function AiChatPanel(): JSX.Element {
     messagesByConversation
   )
 
-  const draftKey = activeConversationId ?? `draft:${scopeId}`
+  const draftKey = activeConversationId ?? `draft:${threadScope}`
   const draft = draftByKey[draftKey] ?? ''
 
   // Track all running conversations across scopes for the parallel strip & badge
@@ -254,9 +265,9 @@ export function AiChatPanel(): JSX.Element {
 
   useEffect(() => {
     if (open) {
-      void loadConversations(scopeId)
+      void loadConversations(threadScope, { includeArchived: true })
     }
-  }, [open, scopeId, loadConversations])
+  }, [open, threadScope, loadConversations])
 
   useEffect(() => {
     if (open && activeConversationId && !loadedConversations[activeConversationId]) {
@@ -298,22 +309,25 @@ export function AiChatPanel(): JSX.Element {
     : undefined
 
   const handleNewConversation = async () => {
-    const created = await createConversation(scopeId)
+    if (historyOpen) unlockContext()
+    const created = await createConversation(historyOpen ? chatScopeForContext(live) : threadScope)
     if (created) {
       setHistoryOpen(false)
     }
   }
 
   const handleSelectConversation = (conv: ChatConversation) => {
-    if (conv.scopeId !== scopeId) {
-      unlockContext()
-      if (conv.scopeId === CHAT_WORKSPACE_SCOPE) {
-        void selectCampaign(null)
+    const projectId = projectIdFromChatScope(conv.scopeId) ?? conv.projectId
+    const targetScope = threadScopeForConversation(conv)
+    unlockContext()
+    if (targetScope !== chatScopeForContext(live)) {
+      if (conv.scopeId === CHAT_WORKSPACE_SCOPE || projectIdFromChatScope(conv.scopeId)) {
+        void selectProject(projectId ?? null, true)
       } else {
         void selectCampaign(conv.scopeId)
       }
     }
-    selectConversation(conv.scopeId, conv.id)
+    selectConversation(targetScope, conv.id)
     setHistoryOpen(false)
     void loadMessages(conv.scopeId, conv.id)
   }
@@ -323,12 +337,14 @@ export function AiChatPanel(): JSX.Element {
     if (!content || isStreaming || !hasApiKey) return
     if (!textOverride) setDraft(draftKey, '')
     stickToBottomRef.current = true
-    await sendMessage(content, contextOverride ?? effective, {
+    const context = contextOverride && chatScopeForContext(contextOverride) === threadScope ? contextOverride : effective
+    const reply = await sendMessage(content, context, {
       conversationId: activeConversationId ?? undefined,
       locale,
       useTools: toolsEnabled,
       effort: effortOverride
     })
+    if (!reply && !textOverride && !useChatStore.getState().draftByKey[draftKey]) setDraft(draftKey, draft)
   }
 
   const switchModel = async (nextModel?: ModelRef) => {
@@ -357,7 +373,6 @@ export function AiChatPanel(): JSX.Element {
 
   const exportMarkdown = async () => {
     if (!messages.length) return
-    const scopeTitle = snapshot?.campaign.title ?? t('chat.workspaceScope')
     const fileId = activeConversationId ?? scopeId
     await window.api.exportFile({
       defaultName: `assistant-${fileId}.md`,
@@ -519,7 +534,7 @@ export function AiChatPanel(): JSX.Element {
 
       {historyOpen ? (
         <ChatConversationList
-          scopeId={scopeId}
+          scopeId={historyScope}
           activeConversationId={activeConversationId}
           onSelectConversation={handleSelectConversation}
           onNewConversation={() => void handleNewConversation()}
@@ -709,13 +724,7 @@ export function AiChatPanel(): JSX.Element {
                   ? t('chat.contextLocked', { view: t(viewTitleKey(effective.view)) })
                   : `${t('chat.contextLabel')}: ${t(viewTitleKey(effective.view))}`}
               </span>
-              {snapshot ? (
-                <span className="chat-scope-name" title={snapshot.campaign.title}>
-                  {snapshot.campaign.title}
-                </span>
-              ) : (
-                <span className="chat-scope-name">{t('chat.workspaceScope')}</span>
-              )}
+              <span className="chat-scope-name" title={scopeTitle}>{scopeTitle}</span>
               {focusedDesign && (
                 <span className="chat-design-chip" title={focusedDesign.title}>
                   {t('chat.focusedDesign', { title: focusedDesign.title })}

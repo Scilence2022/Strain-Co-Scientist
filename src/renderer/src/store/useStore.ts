@@ -111,7 +111,7 @@ interface State {
   clearError: () => void
   reportError: (error: unknown) => void
   setView: (v: ViewKey) => void
-  selectProject: (projectId: string | null) => Promise<void>
+  selectProject: (projectId: string | null, clearStudy?: boolean) => Promise<void>
   refreshProjects: () => Promise<void>
   selectCampaign: (id: string | null) => Promise<void>
   refreshCampaigns: () => Promise<void>
@@ -331,9 +331,9 @@ export function createAppStore(bridge: () => PreloadBridge) {
         const preferred = projectStudies.find((s) => s.status === 'running') ?? projectStudies[0]
         void loadSnapshot(preferred.id, true)
       },
-      selectProject: async (projectId) => {
+      selectProject: async (projectId, clearStudy = false) => {
         set({ selectedProjectId: projectId })
-        if (!projectId) {
+        if (!projectId || clearStudy) {
           await loadSnapshot(null, true)
           return
         }
@@ -410,6 +410,7 @@ export function createAppStore(bridge: () => PreloadBridge) {
           return
         }
         if (event.kind === 'project-deleted') {
+          useChatStore.getState().detachProject(event.projectId)
           set((state) => {
             const projects = state.projects.filter((p) => p.id !== event.projectId)
             const campaigns = state.campaigns.filter((c) => (c.projectId ?? c.id) !== event.projectId)

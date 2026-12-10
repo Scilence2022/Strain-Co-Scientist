@@ -68,7 +68,11 @@ import { SqliteStorage, legacyConversationId } from './SqliteStorage'
 import {
   CHAT_ALL_SCOPES,
   CHAT_WORKSPACE_SCOPE,
+  chatScopeForProject,
+  chatScopeIdSchema,
+  conversationMatchesScope,
   deriveConversationTitle,
+  projectIdFromChatScope,
   type ChatConversation,
   type ChatMessage,
   type ListChatConversationsOptions
@@ -185,6 +189,7 @@ export class Store {
     mkdirSync(this.campaignsDir, { recursive: true })
     this.sqlite = SqliteStorage.open(this.root)
     this.loadAll()
+    this.sqlite?.recoverWorkspaceChatProjects((messages) => this.inferWorkspaceChatProject(messages))
   }
 
   /** Whether the embedded SQLite (WAL + FTS5) backend is active. */
@@ -754,6 +759,17 @@ export class Store {
       const studyIds = Array.from(this.cache.values())
         .filter((snap) => snap.campaign.projectId === projectId || snap.campaign.id === projectId)
         .map((snap) => snap.campaign.id)
+      const chatScopes = new Set([projectId, chatScopeForProject(projectId), ...studyIds])
+      if (!this.sqlite) {
+        const conversations = this.readConversationsFallback()
+        for (const [id, conversation] of conversations) {
+          if (chatScopes.has(conversation.scopeId)) conversations.delete(id)
+          else if (conversation.projectId === projectId) conversations.set(id, { ...conversation, projectId: undefined })
+        }
+        if (existsSync(this.chatDir)) {
+          await this.atomicWrite(join(this.chatDir, 'conversations.json'), Array.from(conversations.values()))
+        }
+      }
       for (const sid of studyIds) {
         this.cache.delete(sid)
         this.chatFallbackCache.delete(sid)
@@ -765,7 +781,10 @@ export class Store {
       this.explicitProjectIds.delete(projectId)
       this.dirtyProjects.delete(projectId)
       this.sqlite?.deleteProject(projectId)
-      await fs.rm(join(this.chatDir, `${projectId}.json`), { force: true }).catch(() => {})
+      for (const scopeId of [projectId, chatScopeForProject(projectId)]) {
+        this.chatFallbackCache.delete(scopeId)
+        await fs.rm(join(this.chatDir, `${scopeId}.json`), { force: true }).catch(() => {})
+      }
       if (isExplicit) {
         await this.persistProjectsRegistry()
       } else {
@@ -1377,12 +1396,15 @@ export class Store {
       this.assertChatScopeId(scopeId)
     }
     if (this.sqlite) {
-      return this.sqlite.listChatConversations(scopeId, opts)
+      const projectId = projectIdFromChatScope(scopeId)
+      const studies = projectId ? studiesOfProject(this.listCampaigns(), projectId) : []
+      return this.sqlite.listChatConversations(scopeId, opts, studies.map((study) => study.id))
+        .map((conversation) => this.withChatProject(conversation))
     }
-    const all = Array.from(this.readConversationsFallback().values())
+    const all = Array.from(this.readConversationsFallback().values(), (conversation) => this.withChatProject(conversation))
     const query = opts.query?.trim().toLowerCase()
     const filtered = all.filter((c) => {
-      if (scopeId !== CHAT_ALL_SCOPES && c.scopeId !== scopeId) return false
+      if (!conversationMatchesScope(c, scopeId)) return false
       if (!opts.includeArchived && c.archived) return false
       if (query) {
         const inTitle = c.title.toLowerCase().includes(query)
@@ -1406,11 +1428,32 @@ export class Store {
 
   getChatConversation(conversationId: string): ChatConversation | null {
     this.assertId(conversationId)
-    if (this.sqlite) {
-      return this.sqlite.getChatConversation(conversationId)
+    const found = this.sqlite
+      ? this.sqlite.getChatConversation(conversationId)
+      : this.readConversationsFallback().get(conversationId)
+    return found ? this.withChatProject(found) : null
+  }
+
+  withChatProject(conversation: ChatConversation): ChatConversation {
+    const study = this.getCampaign(conversation.scopeId)
+    const projectId = study
+      ? projectIdOf(study)
+      : projectIdFromChatScope(conversation.scopeId) ?? conversation.projectId
+    return { ...conversation, ...(projectId ? { projectId } : {}) }
+  }
+
+  private inferWorkspaceChatProject(messages: ChatMessage[]): string | undefined {
+    const projects = new Set<string | undefined>()
+    for (const message of messages) {
+      if (message?.role !== 'user') continue
+      const context = message.context
+      const study = context?.campaignId ? this.getCampaign(context.campaignId) : undefined
+      const studyProject = study ? projectIdOf(study) : undefined
+      if (context?.projectId && studyProject && context.projectId !== studyProject) return undefined
+      projects.add(context?.projectId ?? studyProject)
     }
-    const found = this.readConversationsFallback().get(conversationId)
-    return found ? structuredClone(found) : null
+    const [projectId] = projects
+    return projects.size === 1 && projectId && this.projects.has(projectId) ? projectId : undefined
   }
 
   async upsertChatConversation(conversation: ChatConversation): Promise<void> {
@@ -1463,6 +1506,13 @@ export class Store {
       : existing
     const bounded = Math.max(1, Math.min(500, Math.floor(limit)))
     return filtered.slice(-bounded).map((m) => structuredClone(m))
+  }
+
+  countChatMessages(scopeId: string, conversationId: string): number {
+    if (this.sqlite) return this.sqlite.countChatMessages(conversationId)
+    return this.readChatFallback(scopeId).filter(
+      (message) => (message.conversationId || legacyConversationId(scopeId)) === conversationId
+    ).length
   }
 
   async upsertChatMessage(message: ChatMessage): Promise<void> {
@@ -1556,7 +1606,7 @@ export class Store {
           const scopeId = entry.slice(0, -5)
           const legacyId = legacyConversationId(scopeId)
           if (map.has(legacyId)) continue
-          const msgs = this.readChatFallback(scopeId)
+          const msgs = this.readChatFallback(scopeId).filter((message) => !message.conversationId || message.conversationId === legacyId)
           if (!msgs.length) continue
           const firstUser = msgs.find((m) => m.role === 'user' && m.content.trim())
           const lastMsg = msgs[msgs.length - 1]
@@ -1577,6 +1627,14 @@ export class Store {
       } catch {
         // ignore scan errors
       }
+    }
+    const workspaceMessages = this.readChatFallback(CHAT_WORKSPACE_SCOPE)
+    for (const [id, conversation] of map) {
+      if (conversation.scopeId !== CHAT_WORKSPACE_SCOPE || conversation.projectId) continue
+      const projectId = this.inferWorkspaceChatProject(workspaceMessages.filter(
+        (message) => (message.conversationId || legacyConversationId(CHAT_WORKSPACE_SCOPE)) === id
+      ))
+      if (projectId) map.set(id, { ...conversation, projectId })
     }
     this.chatConvFallbackCache = map
     return map
@@ -1600,8 +1658,7 @@ export class Store {
   }
 
   private assertChatScopeId(scopeId: string): void {
-    if (scopeId === CHAT_WORKSPACE_SCOPE) return
-    this.assertId(scopeId)
+    if (!chatScopeIdSchema.safeParse(scopeId).success) throw new Error('Invalid chat scope identifier')
   }
 
   // -- Persistence plumbing -------------------------------------------------
