@@ -25,7 +25,8 @@ import {
   chatScopeForContext,
   chatScopeForProject,
   type ChatConversation,
-  type ChatMessage
+  type ChatMessage,
+  type SendChatMessageInput
 } from '../src/shared/chat'
 import {
   DEFAULT_ASSISTANT_SETTINGS,
@@ -623,10 +624,16 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
       content: 'Compare Alpha and Beta',
       context: { view: 'designs', campaignId: c.id },
       locale: 'en',
-      useTools: true
+      useTools: true,
+      model: { provider: 'local', model: 'chat-override' },
+      effort: 'high'
     })
 
     expect(reply.status).toBe('complete')
+    expect(mockLlm.completeWithModel).toHaveBeenLastCalledWith(
+      { provider: 'local', model: 'chat-override' },
+      expect.objectContaining({ effort: 'high', stream: true })
+    )
     expect(reply.content).toBe('Design Alpha leads per 10.1038/s41589-024-1234-5.')
     expect(reply.toolTraces).toHaveLength(1)
     expect(reply.toolTraces?.[0]).toMatchObject({ tool: 'compare_designs', status: 'ok' })
@@ -794,12 +801,19 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
 
     await electronMock.handlers.get('sendChatMessage')!({}, {
       content: ' Explain this pathway ',
-      context: { view: 'pathways', campaignId: 'camp1' }
+      context: { view: 'pathways', campaignId: 'camp1' },
+      model: { provider: 'anthropic', profileId: 'a2684af6-b606-11f1-8732-0242ac120002', model: ' claude-sonnet-4-6 ' }
     })
     expect(chat.sendMessage).toHaveBeenCalledWith({
       content: 'Explain this pathway',
-      context: { view: 'pathways', campaignId: 'camp1' }
+      context: { view: 'pathways', campaignId: 'camp1' },
+      model: { provider: 'anthropic', profileId: 'a2684af6-b606-11f1-8732-0242ac120002', model: 'claude-sonnet-4-6' }
     })
+    await expect(electronMock.handlers.get('sendChatMessage')!({}, {
+      content: 'hi',
+      context: { view: 'pathways', campaignId: 'camp1' },
+      model: { provider: 'unknown', model: 'unknown' }
+    })).rejects.toThrow('Invalid sendChatMessage request')
 
     await expect(electronMock.handlers.get('executeChatAction')!({}, 'camp1', '../bad', 'prop1')).rejects.toThrow('Invalid executeChatAction request')
     await electronMock.handlers.get('executeChatAction')!({}, 'camp1', 'msg1', 'prop1')
@@ -979,6 +993,36 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
       useTools: false,
       effort: 'max'
     })
+  })
+
+  it('carries a draft model into its new conversation and restores the default per conversation', async () => {
+    let conversationCount = 0
+    const sendChatMessage = vi.fn(async (input: SendChatMessageInput) => ({ conversationId: input.conversationId }))
+    const bridge = {
+      createChatConversation: vi.fn(async (scopeId: string): Promise<ChatConversation> => ({
+        id: `thread-${++conversationCount}`, scopeId, title: '', createdAt: 1, updatedAt: 1, messageCount: 0
+      })),
+      sendChatMessage
+    } as unknown as PreloadBridge
+    const chatStore = createChatStore(() => bridge)
+    const context = { view: 'dashboard', campaignId: null } as const
+    const model = { provider: 'local', model: 'alternate-model' } as const
+
+    chatStore.getState().setModelOverride(`draft:${CHAT_WORKSPACE_SCOPE}`, model)
+    await chatStore.getState().sendMessage('First message', context)
+    expect(sendChatMessage.mock.lastCall?.[0]).toMatchObject({ conversationId: 'thread-1', model })
+    expect(chatStore.getState().modelByKey).toEqual({ 'thread-1': model })
+
+    await chatStore.getState().createConversation(CHAT_WORKSPACE_SCOPE)
+    await chatStore.getState().sendMessage('Second conversation', context)
+    expect(sendChatMessage.mock.lastCall?.[0]).toMatchObject({ conversationId: 'thread-2' })
+    expect(sendChatMessage.mock.lastCall?.[0]).not.toHaveProperty('model')
+
+    chatStore.getState().selectConversation(CHAT_WORKSPACE_SCOPE, 'thread-1')
+    chatStore.getState().setModelOverride('thread-1')
+    await chatStore.getState().sendMessage('Use the default again', context)
+    expect(sendChatMessage.mock.lastCall?.[0]).toMatchObject({ conversationId: 'thread-1' })
+    expect(sendChatMessage.mock.lastCall?.[0]).not.toHaveProperty('model')
   })
 
   it('persists AssistantSettings, validates schema, and migrates legacy llm.chatModel', async () => {
@@ -1890,14 +1934,17 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
       model: 'deepseek-v4-pro'
     })
 
+    const followUpModel = { provider: 'local', model: 'continuation-model' } as const
     const followUp = await engine.chat.continueAfterAction({
       scopeId: firstReply.scopeId,
       messageId: firstReply.id,
       conversationId: firstReply.conversationId,
       context: { view: 'hosts', campaignId: null, projectId: proj.id },
-      useTools: false
+      useTools: false,
+      model: followUpModel
     })
 
+    expect(completeSpy.mock.calls[1][0]).toEqual(followUpModel)
     expect(followUp).not.toBeNull()
     expect(followUp?.role).toBe('assistant')
     expect(followUp?.status).toBe('complete')
@@ -1999,6 +2046,8 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
       locale: 'zh-CN' as const,
       useTools: true
     }
+    const model = { provider: 'local', model: 'continuation-model' } as const
+    chatStore.getState().setModelOverride(convId, model)
 
     // Executing p1 while p2 is still pending must NOT trigger continuation yet
     await chatStore.getState().executeAction(CHAT_WORKSPACE_SCOPE, baseMsg.id, 'p1', convId, continueOpts)
@@ -2013,7 +2062,8 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
       conversationId: convId,
       context: continueOpts.context,
       locale: 'zh-CN',
-      useTools: true
+      useTools: true,
+      model
     })
     expect(chatStore.getState().messagesByConversation[convId]?.map((m) => m.id)).toEqual([
       'm-latest',

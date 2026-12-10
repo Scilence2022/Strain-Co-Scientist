@@ -401,7 +401,7 @@ export const ipcArguments = {
     z.tuple([chatScopeIdSchema]),
     z.tuple([chatScopeIdSchema, chatConversationIdSchema.optional()])
   ]),
-  sendChatMessage: z.tuple([sendChatMessageInputSchema]),
+  sendChatMessage: z.tuple([sendChatMessageInputSchema.extend({ model: model.optional() })]),
   cancelChatStream: z.union([
     z.tuple([chatScopeIdSchema]),
     z.tuple([chatScopeIdSchema, chatConversationIdSchema.optional()])
@@ -418,5 +418,5 @@ export const ipcArguments = {
     z.tuple([chatScopeIdSchema, id, id]),
     z.tuple([chatScopeIdSchema, id, id, chatConversationIdSchema.optional()])
   ]),
-  continueChatAfterAction: z.tuple([continueChatAfterActionInputSchema])
+  continueChatAfterAction: z.tuple([continueChatAfterActionInputSchema.extend({ model: model.optional() })])
 } satisfies Record<IpcApiChannel, z.ZodType<unknown[]>>
