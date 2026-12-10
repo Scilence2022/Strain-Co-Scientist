@@ -96,15 +96,17 @@ export interface AttachProjectFolderResult {
   message?: string
 }
 
+export type StudyParameters = Pick<
+  Campaign,
+  'title' | 'productTarget' | 'objective' | 'goal' | 'labContext' | 'constraints' | 'preferences' | 'tournamentConfig' | 'computeBudget'
+>
+
 /**
  * Payload to create a study/campaign (id/timestamps assigned by main). When
  * `parentStudyId` is set the study is created as a sub-study of that study.
  * A study does not bring a host or pathway: it shares the plan of its project.
  */
-export type CreateCampaignInput = Omit<
-  Campaign,
-  'id' | 'createdAt' | 'updatedAt' | 'status' | 'researchPlan' | 'host' | 'engineering' | 'literatureResearchByPathway' | 'studyFolderName'
-> & {
+export type CreateCampaignInput = StudyParameters & Pick<Campaign, 'projectId' | 'parentStudyId' | 'researchRounds'> & {
   /**
    * For a sub-study (default true): cite the parent's roadmap, best designs and
    * results in the research goal, so agents build on the parent instead of
@@ -378,6 +380,7 @@ export interface IpcApi {
   // Campaign (Study) lifecycle
   listCampaigns(): Promise<Campaign[]>
   createCampaign(input: CreateCampaignInput): Promise<Campaign>
+  updateStudyParameters(studyId: string, parameters: StudyParameters): Promise<Campaign>
   deleteCampaign(id: string): Promise<void>
   /** Move a study in its project's tree: under `parentStudyId`, or to the top level when null. */
   updateStudyParent(studyId: string, parentStudyId: string | null): Promise<Campaign>

@@ -282,8 +282,11 @@ async function buildModuleSection(
   // The engineering plan is the project's; a study carries a copy of it.
   const plan = project ?? snap?.campaign
   switch (ctx.view) {
-    case 'campaigns': {
-      const campaigns = deps.store.listCampaigns()
+    case 'campaigns':
+    case 'studies': {
+      const campaigns = deps.store.listCampaigns().filter((study) =>
+        ctx.view === 'campaigns' || projectIdOf(study) === project?.id
+      )
       if (!campaigns.length) return '## Module: Research Projects\nNo campaigns created yet.'
       const lines = ['## Module: Research Projects']
       for (const c of campaigns.slice(0, 10)) {

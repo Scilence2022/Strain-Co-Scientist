@@ -19,6 +19,7 @@ export type ViewKey =
   | 'dashboard'
   | 'monitor'
   | 'campaigns'
+  | 'studies'
   | 'literature'
   | 'knowledge'
   | 'literature-research'
@@ -97,12 +98,13 @@ interface State {
   openSettings: (tab?: SettingsTabKey) => void
   closeSettings: () => void
   selectedDesignId: string | null
-  /** Study creation is requested with the parent a sub-study should build on, if any. */
-  pendingCreateModal: { kind: 'project' } | { kind: 'study'; projectId?: string; parentStudyId?: string } | null
+  pendingEditor: { kind: 'project' } | { kind: 'new-study'; projectId: string; parentStudyId?: string }
+    | { kind: 'edit-study'; studyId: string } | null
   requestCreateProject: () => void
   /** Ask for a new study in `projectId`, optionally as a sub-study of `parentStudyId`. */
-  requestCreateStudy: (projectId?: string, parentStudyId?: string) => void
-  clearPendingCreateModal: () => void
+  requestCreateStudy: (projectId: string, parentStudyId?: string) => void
+  requestEditStudy: (studyId: string) => void
+  closeEditor: () => void
   /** Active tab of the project's strain and plasmid lists; the last one used is kept. */
   assetTab: AssetTab
   openAssets: (tab?: AssetTab) => void
@@ -205,19 +207,18 @@ export function createAppStore(bridge: () => PreloadBridge) {
       selectedId: null,
       snapshot: null,
       view: 'dashboard',
-      pendingCreateModal: null,
-      requestCreateProject: () => set({ view: 'campaigns', pendingCreateModal: { kind: 'project' }, selectedDesignId: null, sourceRecordId: null }),
-      requestCreateStudy: (projectId, parentStudyId) => set((state) => ({
-        view: 'campaigns',
-        pendingCreateModal: {
-          kind: 'study',
-          projectId: projectId ?? state.selectedProjectId ?? undefined,
+      pendingEditor: null,
+      requestCreateProject: () => set({ view: 'campaigns', pendingEditor: { kind: 'project' }, selectedDesignId: null, sourceRecordId: null }),
+      requestCreateStudy: (projectId, parentStudyId) => set({
+        pendingEditor: {
+          kind: 'new-study',
+          projectId,
           ...(parentStudyId ? { parentStudyId } : {})
         },
-        selectedDesignId: null,
-        sourceRecordId: null
-      })),
-      clearPendingCreateModal: () => set({ pendingCreateModal: null }),
+        selectedDesignId: null
+      }),
+      requestEditStudy: (studyId) => set({ pendingEditor: { kind: 'edit-study', studyId }, selectedDesignId: null }),
+      closeEditor: () => set({ pendingEditor: null }),
       assetTab: 'strains',
       openAssets: (tab) => set({
         view: 'strains-plasmids',

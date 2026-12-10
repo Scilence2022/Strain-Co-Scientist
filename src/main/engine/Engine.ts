@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { genId } from '../util/id'
 import type {
   AppSettings,
@@ -46,6 +47,7 @@ import type {
   RecordResultInput,
   SimulationSidecarTestResult,
   CompactStorageResult,
+  StudyParameters,
   SystemStatus,
   UpdateProjectInput
 } from '@shared/ipc'
@@ -502,6 +504,33 @@ export class Engine {
     if (parent) {
       this.ctx.log(campaign.id, 'system', 'info', `Study created as a sub-study of "${parent.title}"`)
     }
+    return campaign
+  }
+
+  async updateStudyParameters(id: string, parameters: StudyParameters): Promise<Campaign> {
+    const campaign = this.store.getCampaign(id)
+    if (!campaign || this.deleting.has(id)) throw new Error('Study not found')
+    if (this.running.has(id) || campaign.status === 'running') {
+      throw new Error('Pause research and wait for it to finish pausing before editing its parameters')
+    }
+    const { title, productTarget, objective, goal, labContext, constraints, preferences, tournamentConfig, computeBudget } = parameters
+    const tournamentChanged = !isDeepStrictEqual(campaign.tournamentConfig, tournamentConfig)
+    const researchBrief = { productTarget, objective, goal, labContext, constraints, preferences }
+    const briefChanged = (Object.keys(researchBrief) as (keyof typeof researchBrief)[]).some(
+      (key) => !isDeepStrictEqual(campaign[key], researchBrief[key])
+    )
+    Object.assign(campaign, structuredClone({ ...researchBrief, title, tournamentConfig, computeBudget }), {
+      ...(briefChanged ? { researchPlan: undefined } : {}),
+      updatedAt: Date.now()
+    })
+    this.store.upsertCampaign(campaign)
+    if (tournamentChanged) this.replayElo(id, tournamentConfig)
+    this.ctx.log(id, 'expert', 'info', 'Scientist updated the study parameters')
+    // Publish the same state the engine is using even if a pending write must be retried.
+    const project = this.store.getProject(projectIdOf(campaign))
+    if (project) this.emit({ kind: 'project-upsert', project })
+    this.emit({ kind: 'campaign-upsert', campaignId: id, campaign })
+    await this.store.flush([id])
     return campaign
   }
 

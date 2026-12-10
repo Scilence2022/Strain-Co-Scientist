@@ -89,7 +89,7 @@ export function Drawer({
             )}
           </div>
           {actions}
-          <button className="btn btn-icon btn-ghost" aria-label={t('common.closeDialog')} onClick={onClose}>
+          <button type="button" className="btn btn-icon btn-ghost" aria-label={t('common.closeDialog')} onClick={onClose}>
             <IconClose size={18} />
           </button>
         </div>
