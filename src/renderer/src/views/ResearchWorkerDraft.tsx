@@ -41,7 +41,7 @@ export {
 
 export function ResearchWorkerDraft({
   step,
-  workers,
+  workers: configuredWorkers,
   stepConcurrency,
   globalConcurrency,
   activeModel,
@@ -62,6 +62,8 @@ export function ResearchWorkerDraft({
   const concurrencyId = useId()
   const concurrencyHintId = `${concurrencyId}-hint`
   const weighted = REVIEW_STEPS.has(step)
+  const [defaultWorkerId] = useState(() => crypto.randomUUID())
+  const workers = syncWorkersToConcurrency(configuredWorkers, 1, activeModel, weighted, () => defaultWorkerId)
   const globalLimit = effectiveGlobalConcurrency(globalConcurrency)
   const [concurrencyInput, setConcurrencyInput] = useState(() => String(stepConcurrency ?? globalLimit))
   const [concurrencyFocused, setConcurrencyFocused] = useState(false)
@@ -172,7 +174,6 @@ export function ResearchWorkerDraft({
           </span>
         </div>
       </div>
-      {!workers.length && <p className="hint">{t('settings.workerDraft.empty')}</p>}
       {workers.map((worker, index) => {
         const weightId = `research-worker-weight-${worker.id}`
         const weightText = weightInputs[worker.id] ?? (worker.weight !== undefined ? String(worker.weight) : '1')
@@ -215,14 +216,16 @@ export function ResearchWorkerDraft({
                   )}
                 </div>
               )}
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost research-worker-draft-remove"
-                aria-label={t('settings.workerDraft.remove', { count: index + 1 })}
-                onClick={() => onWorkersChange(workers.filter(({ id }) => id !== worker.id))}
-              >
-                {t('settings.removeModelOption')}
-              </button>
+              {workers.length > 1 && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost research-worker-draft-remove"
+                  aria-label={t('settings.workerDraft.remove', { count: index + 1 })}
+                  onClick={() => onWorkersChange(workers.filter(({ id }) => id !== worker.id))}
+                >
+                  {t('settings.removeModelOption')}
+                </button>
+              )}
             </div>
             {!hasModel && <span className="hint">{t('settings.workerDraft.modelRequired')}</span>}
           </fieldset>
