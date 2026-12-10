@@ -19,12 +19,13 @@ import type {
 } from '@shared/domain'
 import { compareDesigns, DEFAULT_COMPUTE_BUDGET, DEFAULT_TOURNAMENT_CONFIG, evidenceGradeFor, type TournamentConfig } from '@shared/domain'
 import { formatGenotypeSummary, type SaveStrainInstanceInput } from '@shared/strainLineage'
-import { projectIdOf, wouldLoopStudyTree } from '@shared/studyTree'
+import { projectIdOf, studiesOfProject, wouldLoopStudyTree } from '@shared/studyTree'
 import { hostDisplayName } from '@shared/hosts'
-import { effectiveHost, engineeringScope, engineeringScopeId, formatHost, inEngineeringScope, resultScopeLabel,
+import { effectiveHost, engineeringScope, engineeringScopeId, formatHost, hostKey, inEngineeringScope, resultScopeLabel,
   type EngineeringDecision, type EngineeringPlan, type PlanningStage } from '@shared/engineering'
+import { planFields, samePlan, type ProjectPlan } from '@shared/projectPlan'
 import { latestScopeCycle } from '@shared/roadmap'
-import { decideEngineeringPlan, suggestEngineeringOptions } from './EngineeringPlanning'
+import { decideEngineeringPlan, projectBrief, suggestEngineeringOptions } from './EngineeringPlanning'
 import type {
   CreateCampaignInput,
   CreateProjectInput,
@@ -94,8 +95,9 @@ export interface ContinueResearchResult {
 
 export interface StartNewStudyInput {
   /**
-   * Optional existing study to inherit host, pathway, constraints, labContext
-   * and project from. The new study is filed under it in the project tree.
+   * Optional existing study to inherit constraints, labContext and project
+   * from. The new study is filed under it in the project tree. The host and
+   * pathway come from the project either way.
    */
   sourceCampaignId?: string
   /** Optional owning project ID (defaults to sourceCampaign's projectId when present). */
@@ -103,13 +105,16 @@ export interface StartNewStudyInput {
   title: string
   goal: string
   productTarget?: string
+  /**
+   * The host for the study's project, when that project has none yet: every
+   * study of a project shares its host, so one that differs from the host the
+   * project already uses is refused.
+   */
   host?: HostContext
   objective?: EngineeringObjective
   maxCycles?: number
   targetDesigns?: number
   initialGeneration?: number
-  /** When true (default when host is not overridden), inherit host/pathway engineering plan from sourceCampaign. */
-  inheritEngineering?: boolean
   /** When true (default), embed a concise synthesis of prior study/project findings into the new study's goal. */
   includeProjectSummary?: boolean
   /** Start the supervisor immediately after creating the study (default true). */
@@ -411,9 +416,10 @@ export class Engine {
     const studies = this.store.listCampaigns().filter((c) => (c.projectId ?? c.id) === projectId)
     for (const study of studies) {
       this.deleting.add(study.id)
-      this.planning.get(study.id)?.abort()
       this.chat.cancelStream(study.id)
     }
+    // Planning requests are made per project, the plan being the project's.
+    this.planning.get(projectId)?.abort()
     this.fullText.forget(projectId)
     try {
       for (const study of studies) {
@@ -452,6 +458,10 @@ export class Engine {
     const { inheritParentContext = true, ...fields } = input
     const parent = this.requireParentStudy(fields.parentStudyId, fields.projectId)
     const now = Date.now()
+    // A study does not choose a host or pathway of its own: it shares the plan
+    // of its project, which the Store copies into the study when it is stored.
+    const owning = this.store.getProject(fields.projectId ?? (parent ? projectIdOf(parent) : ''))
+    const fallbackHost = owning ? effectiveHost(owning) : undefined
     const campaign: Campaign = {
       ...fields,
       id: genId(12),
@@ -460,18 +470,16 @@ export class Engine {
       createdAt: now,
       updatedAt: now,
       status: 'draft',
+      host: { preset: 'agnostic' },
       tournamentConfig: fields.tournamentConfig ?? DEFAULT_TOURNAMENT_CONFIG
     }
     if (!campaign.title.trim()) {
-      campaign.title = `${campaign.productTarget} — ${hostDisplayName(campaign.host.preset, campaign.host.customName)}`
+      campaign.title = `${campaign.productTarget} — ${hostDisplayName(fallbackHost?.preset ?? 'agnostic', fallbackHost?.customName)}`
     }
     if (parent && inheritParentContext) {
-      // Start where the parent left off: the same host and pathway options, and
-      // the parent's roadmap, best designs and results cited in the goal.
-      if (parent.engineering) campaign.engineering = structuredClone(parent.engineering)
-      if (parent.literatureResearchByPathway) {
-        campaign.literatureResearchByPathway = structuredClone(parent.literatureResearchByPathway)
-      }
+      // Start where the parent left off: the parent's roadmap, best designs and
+      // results cited in the goal. Its host and pathway are the project's plan,
+      // which the study takes over with the rest of the project.
       const parentSnapshot = this.store.getSnapshot(parent.id)
       const digest = parentSnapshot ? followUpDigest(parentSnapshot) : ''
       if (digest) {
@@ -491,9 +499,10 @@ export class Engine {
 
   async deleteCampaign(id: string): Promise<void> {
     this.deleting.add(id)
-    this.planning.get(id)?.abort()
-    this.chat.cancelStream(id)
+    // The project's plan is drawn up against its studies, so a suggestion in flight is out of date.
     const existing = this.store.getCampaign(id)
+    this.planning.get(existing ? projectIdOf(existing) : id)?.abort()
+    this.chat.cancelStream(id)
     const projectId = existing?.projectId ?? id
     const siblings = this.store.listCampaigns().filter((c) => c.id !== id && (c.projectId ?? c.id) === projectId)
     if (siblings.length === 0 && !this.store.getProject(projectId)?.folderPath.includes('studies')) {
@@ -550,62 +559,110 @@ export class Engine {
     return parent
   }
 
-  async suggestEngineeringOptions(id: string, stage: PlanningStage): Promise<Campaign> {
-    const campaign = this.campaignForPlanning(id)
-    if (this.planning.has(id)) throw new Error('Planning suggestions are already in progress')
+  // -- Engineering plan (one per project, shared by every study in it) -------
+
+  /** The project a planning request addresses, given its id or the id of one of its studies. */
+  private projectOf(id: string): Project {
+    const projectId = this.store.resolveProjectId(id)
+    const project = this.store.getProject(projectId)
+    if (!project || this.closing || this.projectBusy(projectId)) throw new Error('Project is unavailable')
+    return project
+  }
+
+  /** Whether a study of the project is being deleted right now. */
+  private projectBusy(projectId: string): boolean {
+    for (const studyId of this.deleting) {
+      const study = this.store.getCampaign(studyId)
+      if (study && projectIdOf(study) === projectId) return true
+    }
+    return false
+  }
+
+  /** The studies of the project whose run is still live, and so still reading the plan. */
+  private runningStudies(project: Project): Campaign[] {
+    return [...this.running.keys()]
+      .map((id) => this.store.getCampaign(id))
+      .filter((study): study is Campaign => study !== undefined && projectIdOf(study) === project.id)
+  }
+
+  /** The project a change to its plan addresses: no study of it may be running. */
+  private projectForPlanning(id: string): Project {
+    const project = this.projectOf(id)
+    const running = this.runningStudies(project)
+    if (running.length) {
+      throw new Error(`Pause research and wait for it to finish pausing before editing the plan its project shares (${running.map((study) => `"${study.title}"`).join(', ')})`)
+    }
+    return project
+  }
+
+  /**
+   * Make `plan` the project's plan: the Store copies it into every study of the
+   * project, each study drops what it derived from the previous selection, and
+   * the project and its studies are announced.
+   */
+  private async shareProjectPlan(
+    project: Project,
+    plan: ProjectPlan,
+    note?: string
+  ): Promise<{ project: Project; studies: Campaign[] }> {
+    const selectionChanged = project.engineering?.selectedHostId !== plan.engineering?.selectedHostId ||
+      project.engineering?.selectedPathwayId !== plan.engineering?.selectedPathwayId
+    const saved = await this.store.saveProjectPlan(project.id, plan, (study) => {
+      // The host or pathway changed, so a goal parsed against the old one no longer applies.
+      if (selectionChanged) study.researchPlan = undefined
+    })
+    this.emit({ kind: 'project-upsert', project: saved.project })
+    for (const study of saved.studies) {
+      this.emit({ kind: 'campaign-upsert', campaignId: study.id, campaign: study })
+      if (note) this.ctx.log(study.id, 'expert', 'info', note)
+    }
+    await this.store.flush()
+    return saved
+  }
+
+  async suggestEngineeringOptions(id: string, stage: PlanningStage): Promise<Project> {
+    const project = this.projectForPlanning(id)
+    if (this.planning.has(project.id)) throw new Error('Planning suggestions are already in progress')
     const controller = new AbortController()
-    this.planning.set(id, controller)
-    const { engineering, goal, labContext } = campaign
+    this.planning.set(project.id, controller)
+    const brief = projectBrief(project, studiesOfProject(this.store.listCampaigns(), project.id))
+    const before = planFields(project)
     try {
-      const plan = await suggestEngineeringOptions(this.ctx.forRun(controller.signal, id), structuredClone(campaign), stage)
-      const current = this.campaignForPlanning(id)
-      if (current.engineering !== engineering || current.goal !== goal || current.labContext !== labContext) {
+      const plan = await suggestEngineeringOptions(this.ctx.forRun(controller.signal), project, stage, brief)
+      // Look the project up again by its own id: the study the request came in with may be gone.
+      const current = this.projectForPlanning(project.id)
+      if (!samePlan(current, before) ||
+        projectBrief(current, studiesOfProject(this.store.listCampaigns(), current.id)) !== brief) {
         throw new Error('The brief or selection changed. Generate suggestions again for the current context.')
       }
-      return await this.saveEngineeringPlan(current, plan)
+      return (await this.shareProjectPlan(current, { ...planFields(current), engineering: plan })).project
     } finally {
-      this.planning.delete(id)
+      this.planning.delete(project.id)
     }
   }
 
-  async updateEngineeringPlan(id: string, decision: EngineeringDecision): Promise<Campaign> {
-    const campaign = this.campaignForPlanning(id)
-    return this.saveEngineeringPlan(campaign, decideEngineeringPlan(campaign, decision, () => genId(12)), true)
+  /** `id` is a project id, or the id of one of its studies. */
+  async updateEngineeringPlan(id: string, decision: EngineeringDecision): Promise<Project> {
+    const project = this.projectForPlanning(id)
+    const plan = decideEngineeringPlan(project, decision, () => genId(12))
+    return (await this.shareProjectPlan(
+      project,
+      { ...planFields(project), engineering: plan },
+      "Scientist updated the engineering plan shared by the project's studies"
+    )).project
   }
 
+  /** `id` is a project id, or the id of one of its studies. */
   async setLiteratureResearchStatus(id: string, pathwayId: string, status: LiteratureResearchStatus): Promise<void> {
-    const campaign = this.store.getCampaign(id)
-    if (!campaign || this.deleting.has(id) || this.closing) throw new Error('Project is unavailable')
-    const research = literatureResearch(campaign)
+    const project = this.projectOf(id)
+    const research = literatureResearch(project)
     if (!('pathway' in research) || research.pathway.id !== pathwayId) {
       throw new Error('Select the host and confirm the current pathway before recording literature research progress')
     }
-    campaign.literatureResearchByPathway = { ...campaign.literatureResearchByPathway, [pathwayId]: status }
-    this.store.upsertCampaign(campaign)
-    await this.store.flush()
-    if (this.store.getCampaign(id) === campaign && !this.deleting.has(id)) {
-      this.emit({ kind: 'campaign-upsert', campaignId: id, campaign })
-    }
-  }
-
-  private campaignForPlanning(id: string): Campaign {
-    const campaign = this.store.getCampaign(id)
-    if (!campaign || this.deleting.has(id) || this.closing) throw new Error('Project is unavailable')
-    if (this.running.has(id)) throw new Error('Pause research and wait for it to finish pausing before editing the plan')
-    return campaign
-  }
-
-  private async saveEngineeringPlan(campaign: Campaign, engineering: EngineeringPlan, decision = false): Promise<Campaign> {
-    const selectionChanged = campaign.engineering?.selectedHostId !== engineering.selectedHostId ||
-      campaign.engineering?.selectedPathwayId !== engineering.selectedPathwayId
-    campaign.engineering = engineering
-    if (selectionChanged) campaign.researchPlan = undefined
-    campaign.updatedAt = Date.now()
-    this.store.upsertCampaign(campaign)
-    this.emit({ kind: 'campaign-upsert', campaignId: campaign.id, campaign })
-    if (decision) this.ctx.log(campaign.id, 'expert', 'info', 'Scientist updated the engineering plan')
-    await this.store.flush()
-    return campaign
+    await this.shareProjectPlan(project, {
+      ...planFields(project),
+      literatureResearchByPathway: { ...project.literatureResearchByPathway, [pathwayId]: status }
+    })
   }
 
   // -- Lifecycle ------------------------------------------------------------
@@ -632,7 +689,8 @@ export class Engine {
       await previous.done
     }
     if (this.closing || this.deleting.has(id) || this.lifecycleVersions.get(id) !== version || !this.store.getCampaign(id) || this.running.has(id)) return
-    this.planning.get(id)?.abort()
+    // A running study keeps reading the project's plan, so none may be in the making.
+    this.planning.get(projectIdOf(this.store.getCampaign(id)!))?.abort()
     this.ensureRunnableBudget(id)
     this.setStatus(id, 'running')
     const supervisor = new Supervisor(this.ctx, id)
@@ -1226,10 +1284,11 @@ export class Engine {
   /**
    * Create and optionally launch a new study in the current project (or
    * standalone). The new study is filed in the project tree under the study it
-   * builds on (`sourceCampaignId`). When `includeProjectSummary !== false`, it
-   * embeds a structured digest of prior project/study findings — the parent's
-   * first — into the new study's goal so agents build on completed work rather
-   * than starting blind.
+   * builds on (`sourceCampaignId`) and, like every study, shares its project's
+   * host and pathway. When `includeProjectSummary !== false`, it embeds a
+   * structured digest of prior project/study findings — the parent's first —
+   * into the new study's goal so agents build on completed work rather than
+   * starting blind.
    */
   async startNewStudy(input: StartNewStudyInput): Promise<Campaign> {
     if (this.closing) throw new Error('The application is shutting down')
@@ -1240,6 +1299,17 @@ export class Engine {
     if (input.projectId && !project) throw new Error('Project not found')
     if (source && projectId && projectIdOf(source) !== projectId) {
       throw new Error('A study and the study it builds on must be in the same project')
+    }
+    // Every study shares its project's host: the one asked for here can only be
+    // the host the project already uses, or the first host the project gets.
+    const requestedHost = input.host ? structuredClone(input.host) : undefined
+    if (requestedHost && project) {
+      const current = effectiveHost(project)
+      if (current.preset !== 'agnostic' && hostKey(current) !== hostKey(requestedHost)) {
+        throw new Error(`This project already uses ${formatHost(current)}. Every study shares the project's host and pathway; change them in the project's host selection instead.`)
+      }
+      // Giving the project its first host changes the plan its studies read.
+      if (current.preset === 'agnostic') this.projectForPlanning(project.id)
     }
 
     const digestParts: string[] = []
@@ -1267,11 +1337,6 @@ export class Engine {
     if (baseBudget.initialGeneration > baseBudget.targetDesigns) baseBudget.initialGeneration = baseBudget.targetDesigns
     if (baseBudget.maxTotalTokens !== undefined) delete baseBudget.maxTotalTokens
 
-    const host: HostContext = input.host
-      ? structuredClone(input.host)
-      : source
-        ? structuredClone(source.host)
-        : { preset: 'agnostic' }
     const productTarget = input.productTarget?.trim() || source?.productTarget || project?.productTarget || input.title.trim()
 
     const created = this.createCampaign({
@@ -1282,7 +1347,6 @@ export class Engine {
       title: input.title.trim(),
       productTarget,
       goal,
-      host,
       objective: input.objective ?? source?.objective ?? 'increase-titer',
       constraints: source
         ? structuredClone(source.constraints)
@@ -1292,16 +1356,9 @@ export class Engine {
       tournamentConfig: source ? structuredClone(source.tournamentConfig) : structuredClone(DEFAULT_TOURNAMENT_CONFIG),
       computeBudget: baseBudget
     })
-
-    const shouldInheritEng = input.inheritEngineering ?? (!input.host && Boolean(source))
-    if (shouldInheritEng && source) {
-      if (source.engineering) created.engineering = structuredClone(source.engineering)
-      if (source.literatureResearchByPathway) {
-        created.literatureResearchByPathway = structuredClone(source.literatureResearchByPathway)
-      }
-      created.updatedAt = Date.now()
-      this.store.upsertCampaign(created)
-      this.emit({ kind: 'campaign-upsert', campaignId: created.id, campaign: created })
+    // The project exists from the first study on, so its first host can be set.
+    if (requestedHost) {
+      await this.updateEngineeringPlan(projectIdOf(created), { action: 'set-host', host: requestedHost })
     }
 
     if (source) {

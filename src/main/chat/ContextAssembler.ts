@@ -6,9 +6,10 @@ import {
   type AgentRole,
   type Campaign,
   type CampaignSnapshot,
+  type Project,
   type StrainDesign
 } from '@shared/domain'
-import { buildStudyTree, flattenStudyTree, projectIdOf } from '@shared/studyTree'
+import { buildStudyTree, flattenStudyTree, projectIdOf, studiesOfProject } from '@shared/studyTree'
 import type { Plasmid, ProjectAssetSource, ProjectStrain } from '@shared/projectAssets'
 import type { ChatViewContext } from '@shared/chat'
 import {
@@ -167,7 +168,7 @@ function formatCampaignHeader(snap: CampaignSnapshot, store: Store): string {
     ...(c.parentStudyId ? [`- This study builds on study [${c.parentStudyId}].`] : []),
     `- Research Progress: ${formatResearchProgress(prog)}`,
     `- Target Product: ${c.productTarget} | Objective: ${OBJECTIVE_LABELS[c.objective] ?? c.objective}`,
-    `- Effective Host: ${host}${pathway ? ` | Selected Pathway: "${pathway.title}" (id: ${pathway.id})` : ' | Selected Pathway: none'}`,
+    `- Effective Host: ${host}${pathway ? ` | Selected Pathway: "${pathway.title}" (id: ${pathway.id})` : ' | Selected Pathway: none'} (the project's plan: every study of the project shares it)`,
     `- Goal: ${clip(c.goal, 900)}`,
     `- Constraints: biosafety=${c.constraints.biosafety}, onlyNovel=${c.constraints.onlyNovel}${c.constraints.availableTools.length ? `, tools=[${c.constraints.availableTools.join(', ')}]` : ''}${c.constraints.forbiddenInterventions.length ? `, forbidden=[${c.constraints.forbiddenInterventions.join(', ')}]` : ''}`
   ]
@@ -188,6 +189,19 @@ function formatCampaignHeader(snap: CampaignSnapshot, store: Store): string {
     `- Counts: ${scopedDesigns.length} scoped designs (${snap.designs.length} total), ${snap.reviews.length} reviews, ${snap.matches.length} matches, ${snap.results.length} results, ${(snap.strains ?? []).length} strains`
   )
   return lines.join('\n')
+}
+
+/** A project in view before any of its studies is selected. */
+function formatProjectHeader(project: Project, store: Store): string {
+  const siblings = studiesOfProject(store.listCampaigns(), project.id)
+  const pathway = selectedPathway(project)
+  return [
+    `## Active Research Project: "${project.title}" (id: ${project.id})`,
+    `- Studies in project (${siblings.length}), each sub-study under the study it builds on:`,
+    ...formatStudyTree(siblings),
+    `- Target Product: ${project.productTarget}`,
+    `- Engineering plan (every study of the project shares it): Host: ${formatHost(effectiveHost(project))}${pathway ? ` | Selected Pathway: "${pathway.title}" (id: ${pathway.id})` : ' | Selected Pathway: none'}`
+  ].join('\n')
 }
 
 function formatLiteratureRecords(records: LiteratureRecord[], selectedId?: string | null): string {
@@ -212,6 +226,13 @@ export async function assembleChatContext(
 ): Promise<string> {
   const sections: string[] = []
   const snap = context.campaignId ? deps.store.getSnapshot(context.campaignId) : null
+  // The host and pathway are the project's plan, shared by its studies, so the
+  // project can be in view without any study being selected.
+  const project = snap
+    ? deps.store.getProject(projectIdOf(snap.campaign))
+    : context.projectId
+      ? deps.store.getProject(context.projectId)
+      : undefined
 
   sections.push(
     `## Current UI Location\n- View: ${context.view}${context.subView ? ` (${context.subView})` : ''}${context.summary ? `\n- View Summary: ${context.summary}` : ''}${context.activeFilters && Object.keys(context.activeFilters).length ? `\n- Active Filters: ${JSON.stringify(context.activeFilters)}` : ''}`
@@ -219,6 +240,8 @@ export async function assembleChatContext(
 
   if (snap) {
     sections.push(formatCampaignHeader(snap, deps.store))
+  } else if (project) {
+    sections.push(formatProjectHeader(project, deps.store))
   } else {
     sections.push('## Active Research Project\nNo project is currently selected (workspace-level context).')
   }
@@ -228,7 +251,7 @@ export async function assembleChatContext(
     if (focused) sections.push(formatFocusedDesign(snap, focused))
   }
 
-  const moduleSection = await buildModuleSection(context, snap, deps)
+  const moduleSection = await buildModuleSection(context, snap, project, deps)
   if (moduleSection) sections.push(moduleSection)
 
   // Budgeted assembly: keep high-priority sections first and clip trailing text cleanly.
@@ -252,8 +275,12 @@ export async function assembleChatContext(
 async function buildModuleSection(
   ctx: ChatViewContext,
   snap: CampaignSnapshot | null,
+  /** The project whose plan is in view; absent only when no project is selected. */
+  project: Project | undefined,
   deps: ContextAssemblerDeps
 ): Promise<string> {
+  // The engineering plan is the project's; a study carries a copy of it.
+  const plan = project ?? snap?.campaign
   switch (ctx.view) {
     case 'campaigns': {
       const campaigns = deps.store.listCampaigns()
@@ -318,12 +345,13 @@ async function buildModuleSection(
     }
 
     case 'hosts': {
-      if (!snap) return '## Module: Host Selection\nNo active campaign.'
-      const opts = snap.campaign.engineering?.hosts ?? []
-      const current = selectedHost(snap.campaign)
+      if (!plan) return '## Module: Host Selection\nNo active project.'
+      const opts = plan.engineering?.hosts ?? []
+      const current = selectedHost(plan)
       const lines = [
         '## Module: Host Selection',
-        `Selected Host Option: ${current ? `[${current.id}] ${formatHost(current.host)}` : formatHost(effectiveHost(snap.campaign))}`
+        'The project chooses its host once, and every study in it shares it.',
+        `Selected Host Option: ${current ? `[${current.id}] ${formatHost(current.host)}` : formatHost(effectiveHost(plan))}`
       ]
       for (const opt of opts.slice(0, 8)) {
         const mark = opt.id === ctx.selectedHostOptionId ? ' [INSPECTED]' : opt.id === current?.id ? ' [SELECTED]' : ''
@@ -333,11 +361,12 @@ async function buildModuleSection(
     }
 
     case 'pathways': {
-      if (!snap) return '## Module: Synthesis Pathways\nNo active campaign.'
-      const pathways = availablePathways(snap.campaign)
-      const sel = selectedPathway(snap.campaign)
+      if (!plan) return '## Module: Synthesis Pathways\nNo active project.'
+      const pathways = availablePathways(plan)
+      const sel = selectedPathway(plan)
       const lines = [
         '## Module: Synthesis Pathways',
+        'The project chooses its pathway once, and every study in it shares it.',
         `Selected Pathway: ${sel ? `[${sel.id}] "${sel.title}"` : 'none'}`
       ]
       for (const p of pathways.slice(0, 8)) {
@@ -352,9 +381,11 @@ async function buildModuleSection(
     }
 
     case 'literature-research': {
-      if (!snap) return '## Module: Literature Research\nNo active campaign.'
-      const scope = literatureResearch(snap.campaign)
-      const records = await deps.literature.list(snap.campaign.id).catch(() => [] as LiteratureRecord[])
+      // Literature research is done once per pathway for the whole project.
+      const libraryId = project?.id ?? snap?.campaign.id
+      if (!plan || !libraryId) return '## Module: Literature Research\nNo active project.'
+      const scope = literatureResearch(plan)
+      const records = await deps.literature.list(libraryId).catch(() => [] as LiteratureRecord[])
       const lines = ['## Module: Literature Research Step']
       if ('pathway' in scope) {
         lines.push(`Pathway: "${scope.pathway.title}" | Status: ${scope.status} | Suggested Query: ${scope.query}`)

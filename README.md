@@ -186,7 +186,8 @@ checks protect the IPC boundary, and the renderer runs in Electron's sandbox.
 **Open existing folder** requires a Strain Co-Scientist project (`project.json`).
 A folder copy with the same project or study ID cannot replace an open project.
 To copy a study into this workspace, export and import its `.scs` archive:
-import creates an independent project and does not overwrite the source study.
+import creates an independent project, carrying the host and pathway the study
+was saved with, and does not overwrite the source study.
 A study archive does not contain sibling studies or local attachments.
 
 The regression suite covers persistence failures, lifecycle races, renderer
@@ -219,7 +220,7 @@ See the [Zhongkeyu API documentation](https://zhongkeyu.com/docs).
 
 ## Using Strain Co-Scientist
 
-The default workspace follows a wet-lab decision process: **define the problem → select a host and pathway → research the literature →
+The default workspace follows a wet-lab decision process: **define the problem → select a host and pathway (once per project) → research the literature →
 compare strategies → choose an experimental batch → record results → refine**.
 Engine telemetry remains available under **Research details**.
 
@@ -296,13 +297,21 @@ Open **Research projects → New project**. The three-step brief asks for:
    balanced or extended research; detailed budgets and comparison weights are
    under advanced settings.
 
-**Save and choose host** opens **Host selection**. From **Research workbench**,
-use **Edit** beside the experimental reference to add or revise structured context,
+**Save study** opens the study's **Research workbench**. A study does not choose
+a host or a pathway of its own: it shares the plan of its project, which is
+chosen once in **Host selection** and **Synthesis pathways** (see [Project
+engineering plan](#project-engineering-plan)). From **Research
+workbench**, use **Edit** beside the experimental reference to add or revise structured context,
 including on older projects. Pause running research before editing it. Changes
 apply to future research; old design predictions and recorded batch values keep
 their original context.
 
 ### 2. Select the host and compare pathways
+
+The host and the pathway belong to the project. Open **Host selection** and
+**Synthesis pathways** in the project section of the sidebar, or choose
+**Choose host and pathway** on **Project info**. Decide them once: every study
+of the project uses that plan, including sub-studies and studies added later.
 
 Use **Host selection** to choose a chassis and enter the strain background.
 Enter your own host or request model suggestions with rationale, limitations and
@@ -317,10 +326,10 @@ assumptions match. Use the hypothesis filter to explore unvalidated routes and
 inspect the cited evidence for reported routes.
 
 Select a route to focus the next analysis. Switching host or route starts or
-resumes research for that selection with its own cycle budget. Earlier designs
-and their evidence remain available under **All project designs** and in the
-experiment history. Projects without a pathway selection can still run
-open-ended research.
+resumes research for that selection with its own cycle budget, for each study of
+the project. Earlier designs and their evidence remain available under **All
+project designs** and in the experiment history. Projects without a pathway
+selection can still run open-ended research.
 
 ### 3. Research the selected host and pathway
 
@@ -445,17 +454,18 @@ and leaves the project's saved records available for manual editing.
 
 In **Project info → Compare saved configurations**, select a reference study
 to compare host and pathway labels already saved on studies in the same project.
-Unspecified values are not marked as different. The view does not edit records
-or show earlier versions.
+Because both are chosen for the project, the labels saved on its studies
+normally match. Unspecified values are not marked as different. The view does
+not edit records or show earlier versions.
 
-The studies of a project form a tree. A follow-up — another round, a new host
-for the same route, a scale-up — is filed as a **sub-study** of the study it
-builds on, and the sidebar and the **Project info** table list it under that
-study, with **Based on …** beneath its name. **New sub-study** in a study's row
-of the table opens the study form prefilled with that study's brief. Leave
-**Build on that study** checked to reuse its host and pathway plan and to cite
+The studies of a project form a tree. A follow-up — another round, a scale-up —
+is filed as a **sub-study** of the study it builds on, and the sidebar and the
+**Project info** table list it under that study, with **Based on …** beneath its
+name. **New sub-study** in a study's row of the table opens the study form
+prefilled with that study's brief. Leave **Build on that study** checked to cite
 its roadmap, best designs and recorded results in the new goal; uncheck it to
-leave those out.
+leave those out. Either way the sub-study works on the project's host and
+pathway. To research another host or route, start another project.
 
 Use **Move…** to hang a study under a different study or back at the top
 level. A study can only build on a study of the same project, and cannot be
@@ -463,6 +473,31 @@ moved under itself or one of its own sub-studies. Deleting a study keeps its
 sub-studies: each moves up one level, to the study the deleted one built on.
 The assistant lists a project's studies in the same tree, and a follow-up it
 starts from a study is filed under that study.
+
+### Project engineering plan
+
+The host, the synthesis pathway and the literature research done on each pathway
+belong to the project. A study describes what is researched; which chassis and
+route it runs in is the project's decision. **Project info** shows the current
+choice under **Engineering plan**, with **Choose host and pathway** when nothing
+has been chosen yet.
+
+Changing the plan applies to every study of the project at once. Each study
+drops the goal it had parsed for the previous selection and reads it again on
+its next run; the studies themselves are not re-dated, so the study tree keeps
+its order. Designs and recorded results keep the selection they were made
+under. The plan cannot be edited while a study of the project is running: pause
+it and wait for it to finish pausing first.
+
+The plan is saved with the project in `project.json`, and a copy is kept in
+each study file, so a `.scs` archive of a study carries the plan. Experimental
+reference conditions, lab constraints and preferences stay with each study.
+
+Projects saved before the plan moved up to the project keep what was decided.
+The study updated most recently with a host selected provides the project's
+selection, and every host and pathway the other studies listed stays as a
+candidate, so the choice can be revised. The plan is written into the project
+folder with the next save.
 
 ### Project strains and plasmids
 

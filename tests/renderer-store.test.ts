@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createAppStore, REFERENCE_TASK } from '../src/renderer/src/store/useStore'
-import { DEFAULT_SETTINGS, type Campaign } from '../src/shared/domain'
+import { DEFAULT_SETTINGS, type Project } from '../src/shared/domain'
 import type { HostOption } from '../src/shared/engineering'
 import type { EngineEvent, PreloadBridge } from '../src/shared/ipc'
 import type { MetabolicReference } from '../src/shared/metabolicReference'
 import { campaign, deferred, design, snapshot } from './fixtures'
+
+/** The project a study belongs to; a study's project is named after it when the study stands alone. */
+function project(id = 'campaign1'): Project {
+  return { id, createdAt: 1, updatedAt: 1, title: 'Test campaign', productTarget: 'Test product', folderPath: '' }
+}
 
 function setup() {
   let listener!: (event: EngineEvent) => void
@@ -153,24 +158,51 @@ describe('renderer synchronization', () => {
     const { store, api, emit } = setup()
     await store.getState().init()
     const existing: HostOption = { id: 'existing', host: { preset: 'ecoli' }, rationale: '', limitations: '', source: 'scientist' }
-    const updated = { ...campaign(), engineering: { hosts: [existing], pathways: [] } }
-    emit({ kind: 'campaign-upsert', campaignId: updated.id, campaign: updated })
-    const response = deferred<Campaign>()
+    const plan = { hosts: [existing], pathways: [] }
+    // The plan is the project's: the engine announces it on the project, and each of its studies carries a copy.
+    const projectId = 'campaign1'
+    const planned = { ...project(projectId), engineering: plan }
+    emit({ kind: 'project-upsert', project: planned })
+    emit({ kind: 'campaign-upsert', campaignId: projectId, campaign: { ...campaign(), engineering: plan } })
+    const response = deferred<Project>()
     api.suggestEngineeringOptions.mockReturnValueOnce(response.promise)
-    const suggesting = store.getState().suggestOptions(updated.id, 'hosts')
-    expect(store.getState().planningSuggestions[updated.id]?.hosts).toEqual({ status: 'running', startedAt: expect.any(Number) })
-    await store.getState().suggestOptions(updated.id, 'pathways')
-    expect(api.suggestEngineeringOptions).toHaveBeenCalledExactlyOnceWith(updated.id, 'hosts')
+    const suggesting = store.getState().suggestOptions(projectId, 'hosts')
+    expect(store.getState().planningSuggestions[projectId]?.hosts).toEqual({ status: 'running', startedAt: expect.any(Number) })
+    await store.getState().suggestOptions(projectId, 'pathways')
+    expect(api.suggestEngineeringOptions).toHaveBeenCalledExactlyOnceWith(projectId, 'hosts')
 
     store.getState().setView('pathways')
     api.getSnapshot.mockResolvedValueOnce(snapshot('other'))
     await store.getState().selectCampaign('other')
     expect(store.getState().planningSuggestions.other).toBeUndefined()
-    response.resolve({ ...updated, engineering: { ...updated.engineering, hosts: [...updated.engineering.hosts,
-      { ...existing, id: 'new', source: 'model' }] } })
+    response.resolve({
+      ...planned,
+      engineering: { ...plan, hosts: [...plan.hosts, { ...existing, id: 'new', source: 'model' }] }
+    })
     await suggesting
-    expect(store.getState().planningSuggestions[updated.id]?.hosts).toEqual({ status: 'complete', addedIds: ['new'] })
+    expect(store.getState().planningSuggestions[projectId]?.hosts).toEqual({ status: 'complete', addedIds: ['new'] })
     expect(store.getState().snapshot?.campaign.id).toBe('other')
+  })
+
+  it('leaves the plan of a project with a running study alone', async () => {
+    const { store, api, emit } = setup()
+    await store.getState().init()
+    emit({ kind: 'campaign-upsert', campaignId: 'campaign1', campaign: { ...campaign(), status: 'running' } })
+    await store.getState().suggestOptions('campaign1', 'hosts')
+    expect(api.suggestEngineeringOptions).not.toHaveBeenCalled()
+    expect(store.getState().planningSuggestions).toEqual({})
+  })
+
+  it('reads a project’s plan off its studies when the bridge lists no projects', async () => {
+    const { store, api } = setup()
+    const planned = campaign()
+    planned.host = { preset: 'ecoli' }
+    planned.engineering = { hosts: [], pathways: [] }
+    api.listCampaigns.mockResolvedValue([planned])
+    await store.getState().init()
+    expect(store.getState().projects[0]).toMatchObject({
+      id: planned.id, host: { preset: 'ecoli' }, engineering: { hosts: [], pathways: [] }
+    })
   })
 
   it('records a failed suggestion and lets the project request another', async () => {
@@ -179,7 +211,7 @@ describe('renderer synchronization', () => {
     api.suggestEngineeringOptions.mockRejectedValueOnce(new Error('Model unavailable'))
     await store.getState().suggestOptions('campaign1', 'hosts')
     expect(store.getState().planningSuggestions.campaign1?.hosts).toEqual({ status: 'failed', message: 'Model unavailable' })
-    api.suggestEngineeringOptions.mockResolvedValueOnce(campaign())
+    api.suggestEngineeringOptions.mockResolvedValueOnce(project())
     await store.getState().suggestOptions('campaign1', 'hosts')
     expect(api.suggestEngineeringOptions).toHaveBeenCalledTimes(2)
     expect(store.getState().planningSuggestions.campaign1?.hosts?.status).toBe('complete')

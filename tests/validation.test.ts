@@ -59,10 +59,12 @@ describe('IPC input validation', () => {
     const c = campaign()
     c.computeBudget.maxCycles = 0
     expect(campaignInputSchema.safeParse(c).success).toBe(false)
-    const custom = campaign()
-    custom.host = { preset: 'custom' }
-    expect(campaignInputSchema.safeParse(custom).success).toBe(false)
     expect(campaignInputSchema.safeParse({ ...campaign(), goal: '  ' }).success).toBe(false)
+    // A study brings no host of its own: it shares its project's. A custom host given to a project's plan needs a name.
+    expect(campaignInputSchema.safeParse({ ...campaign(), host: { preset: 'custom' } }).success).toBe(true)
+    const decision = ipcArguments.updateEngineeringPlan
+    expect(decision.safeParse(['project1', { action: 'set-host', host: { preset: 'custom' } }]).success).toBe(false)
+    expect(decision.safeParse(['project1', { action: 'set-host', host: { preset: 'custom', customName: 'Soil isolate' } }]).success).toBe(true)
   })
 
   it('validates the exposed MCP server port and access token', () => {

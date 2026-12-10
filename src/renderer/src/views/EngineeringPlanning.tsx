@@ -16,6 +16,7 @@ import {
 import type { MetabolicReference as MetabolicReferenceData, ReferenceReaction } from '@shared/metabolicReference'
 import { getProvider, getProviderProfile } from '@shared/providers'
 import { chatScopeForCampaign, type ChatViewContext } from '@shared/chat'
+import { studiesOfProject } from '@shared/studyTree'
 import { useStore, type PlanningSuggestion } from '../store/useStore'
 import { useChatStore } from '../store/useChatStore'
 import { IconBeaker, IconChat, IconCheck } from '../components/Icons'
@@ -38,18 +39,19 @@ type PathwayTab = 'options' | 'builder' | 'database'
 
 export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.Element {
   const { t, locale } = useI18n()
-  const { snapshot, settings, setView, suggestOptions, planningSuggestions, workspaceTasks, runWorkspaceTask } = useStore()
-  const campaign = snapshot?.campaign
-  const currentHostOpt = campaign ? selectedHost(campaign) : undefined
-  const currentPathwayOpt = campaign ? selectedPathway(campaign) : undefined
-  const currentHostKey = campaign ? `${campaign.id}:${hostKey(effectiveHost(campaign))}` : ''
+  const { projects, selectedProjectId, campaigns, snapshot, settings, setView, suggestOptions, planningSuggestions, workspaceTasks, runWorkspaceTask } = useStore()
+  // The plan is the project's: it is chosen here once and every study of the project shares it.
+  const project = projects.find((item) => item.id === selectedProjectId)
+  const currentHostOpt = project ? selectedHost(project) : undefined
+  const currentPathwayOpt = project ? selectedPathway(project) : undefined
+  const currentHostKey = project ? `${project.id}:${hostKey(effectiveHost(project))}` : ''
   const [pathwayTab, setPathwayTab] = useState<PathwayTab>('options')
   const [pathwayDraft, setPathwayDraft] = useState<PathwayBuilderDraft>(() => emptyPathwayDraft())
   const [builderNote, setBuilderNote] = useState('')
   const tabRefs = useRef<Partial<Record<PathwayTab, HTMLButtonElement | null>>>({})
 
   const activePathwayTab: PathwayTab =
-    campaign && effectiveHost(campaign).preset === 'agnostic' && pathwayTab === 'builder'
+    project && effectiveHost(project).preset === 'agnostic' && pathwayTab === 'builder'
       ? 'options'
       : pathwayTab
 
@@ -74,19 +76,19 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
   )
 
   useAiContext(
-    campaign
+    project
       ? {
           subView: stage === 'pathways' ? activePathwayTab : stage,
           ...(currentHostOpt ? { selectedHostOptionId: currentHostOpt.id } : {}),
           ...(currentPathwayOpt ? { selectedPathwayId: currentPathwayOpt.id } : {}),
           summary:
             stage === 'hosts'
-              ? `Host selection (${formatHost(effectiveHost(campaign))})`
+              ? `Host selection (${formatHost(effectiveHost(project))})`
               : `Pathways — ${activePathwayTab} (${currentPathwayOpt?.title ?? 'none selected'})`
         }
       : { subView: stage, summary: `Engineering planning (${stage})` }
   )
-  if (!campaign) return (
+  if (!project) return (
     <div className="page col gap-lg">
       {stage === 'pathways' && <MetabolicReference />}
       <Empty title={t('planning.chooseAResearchProject')} />
@@ -177,31 +179,33 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
     }))
   }
 
-  const host = effectiveHost(campaign)
-  const hostOption = selectedHost(campaign)
-  const hosts = campaign.engineering?.hosts ?? []
-  const pathways = availablePathways(campaign)
-  const pathwayId = selectedPathway(campaign)?.id
-  const requests = planningSuggestions[campaign.id]
+  const host = effectiveHost(project)
+  const hostOption = selectedHost(project)
+  const hosts = project.engineering?.hosts ?? []
+  const pathways = availablePathways(project)
+  const pathwayId = selectedPathway(project)?.id
+  const requests = planningSuggestions[project.id]
   const otherStage = stage === 'hosts' ? 'pathways' : 'hosts'
   const activeStage = requests?.[stage]?.status === 'running' ? stage
     : requests?.[otherStage]?.status === 'running' ? otherStage : undefined
   const feedbackStage = activeStage ?? stage
   const suggestion = requests?.[feedbackStage]
   const suggesting = activeStage === stage
-  const taskKey = `planning:${campaign.id}`
+  const taskKey = `planning:${project.id}`
   const task = workspaceTasks.get(taskKey)
   const busy = task?.status === 'running'
   const error = task?.status === 'failed' && task.view === stage ? task.message : ''
-  const editingDisabled = busy || !!activeStage || campaign.status === 'running'
+  // A running study keeps reading the project's plan, so the plan waits for it.
+  const projectRunning = studiesOfProject(campaigns, project.id).some((study) => study.status === 'running')
+  const editingDisabled = busy || !!activeStage || projectRunning
 
   const decide = (decision: EngineeringDecision): Promise<boolean> => {
     if (editingDisabled) return Promise.resolve(false)
-    return runWorkspaceTask(taskKey, { view: stage, campaignId: campaign.id, labelKey: 'planning.updatingThePlan' },
-      () => window.api.updateEngineeringPlan(campaign.id, decision))
+    return runWorkspaceTask(taskKey, { view: stage, projectId: project.id, labelKey: 'planning.updatingThePlan' },
+      () => window.api.updateEngineeringPlan(project.id, decision))
   }
   const suggest = () => {
-    if (!editingDisabled) void suggestOptions(campaign.id, stage)
+    if (!editingDisabled) void suggestOptions(project.id, stage)
   }
 
   const askAiRecommend = (targetStage: PlanningStage) => {
@@ -222,7 +226,9 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
     )
     if (!hasKey) return
 
-    const scopeId = chatScopeForCampaign(campaign.id)
+    // The plan is the project's; the conversation stays with the study in view, when there is one.
+    const studyId = snapshot?.campaign.id ?? null
+    const scopeId = chatScopeForCampaign(studyId)
     const activeConvId = chat.activeConversationIdByScope[scopeId]
     const activeStatus = activeConvId ? chat.streamStatusByConversation[activeConvId] : undefined
     const activeMsgs = activeConvId ? (chat.messagesByConversation[activeConvId] ?? []) : []
@@ -232,7 +238,8 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
 
     const ctx: ChatViewContext = {
       view: targetStage,
-      campaignId: campaign.id,
+      campaignId: studyId,
+      projectId: project.id,
       subView: targetStage,
       ...(hostOption ? { selectedHostOptionId: hostOption.id } : {}),
       ...(currentPathwayOpt ? { selectedPathwayId: currentPathwayOpt.id } : {}),
@@ -286,13 +293,14 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
     <div className="page col gap-lg engineering-planning">
       <div className="page-heading">
         <div>
-          <div className="eyebrow">{campaign.title}</div>
+          <div className="eyebrow">{project.title}</div>
           <h1>{stage === 'hosts' ? t('common.chooseAHost') : t('planning.compareSynthesisPathways')}</h1>
           <p className="muted">
             {stage === 'hosts'
               ? t('planning.compareHostFitStrainBackgroundAnd')
               : t('planning.hostComparePathwayEvidence', { host: hostLabel(t, host) })}
           </p>
+          <p className="hint">{t('planning.sharedByEveryStudy')}</p>
         </div>
         <div className="row wrap gap-sm">
           <button className="btn" onClick={() => setView(stage === 'hosts' ? 'pathways' : 'hosts')}>
@@ -305,7 +313,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
 
       {error && <div className="form-error" role="alert">{error}</div>}
       {busy && <div className="hint" role="status">{t('planning.updatingPlanInProgress')}</div>}
-      {campaign.status === 'running' && <p className="hint">{t('planning.pauseResearchToChangeTheHost')}</p>}
+      {projectRunning && <p className="hint">{t('planning.pauseResearchToChangeTheHost')}</p>}
 
       {stage === 'hosts' ? (
         <>
@@ -476,7 +484,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
                     </div>
                   </div>
                   <ManualPathwayBuilder
-                    key={`${campaign.id}:${hostKey(host)}`}
+                    key={`${project.id}:${hostKey(host)}`}
                     draft={pathwayDraft}
                     selectedPathwayId={pathwayId}
                     disabled={editingDisabled}
@@ -516,7 +524,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
                 <MetabolicReference
                   embedded
                   disabled={editingDisabled}
-                  productTarget={campaign.productTarget}
+                  productTarget={project.productTarget}
                   draftReactions={host.preset !== 'agnostic' ? draftReactions : undefined}
                   hasDraftContent={host.preset !== 'agnostic' ? hasDraftContent : false}
                   onLoadAsDraft={host.preset !== 'agnostic' ? handleLoadAsDraft : undefined}

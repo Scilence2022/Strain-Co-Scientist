@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { Campaign, CampaignSnapshot, ExperimentalResult, HostContext, Project, SimulationEvidence, StrainDesign } from '@shared/domain'
 import type { GlobalSearchHit, RecordResultInput } from '@shared/ipc'
 import type { LiteratureRecord } from '@shared/literature'
+import { effectiveHost, selectedPathway } from '@shared/engineering'
 import type { ContinueResearchInput, ContinueResearchResult, StartNewStudyInput } from '../engine/Engine'
 
 export interface StrainMcpAdapter {
@@ -86,31 +87,40 @@ export function createStrainMcpServer(engine: StrainMcpAdapter, allowWrite: bool
 
   server.registerTool('strain_list_projects', {
     title: 'List research projects and studies',
-    description: 'List local research projects, their studies, and current study status. A sub-study carries parentStudyId, the study it builds on.',
+    description: 'List local research projects, their studies, and current study status. A project chooses its host and synthesis pathway once and every study in it shares them (engineering). A sub-study carries parentStudyId, the study it builds on.',
     annotations: { readOnlyHint: true, openWorldHint: false }
   }, async () => {
     const studies = engine.listCampaigns()
-    const projects = engine.listProjects().map((project) => ({
-      id: project.id,
-      title: project.title,
-      productTarget: project.productTarget,
-      description: project.description,
-      createdAt: project.createdAt,
-      updatedAt: project.updatedAt,
-      studies: studies
-        .filter((study) => (study.projectId ?? study.id) === project.id)
-        .map((study) => ({
-          id: study.id,
-          title: study.title,
-          productTarget: study.productTarget,
-          status: study.status,
-          // Studies of a project form a tree: a sub-study names the study it builds on.
-          ...(study.parentStudyId ? { parentStudyId: study.parentStudyId } : {}),
-          objective: study.objective,
-          host: study.host,
-          updatedAt: study.updatedAt
-        }))
-    }))
+    const projects = engine.listProjects().map((project) => {
+      const pathway = selectedPathway(project)
+      return {
+        id: project.id,
+        title: project.title,
+        productTarget: project.productTarget,
+        description: project.description,
+        createdAt: project.createdAt,
+        updatedAt: project.updatedAt,
+        // The project's plan, shared by every study in it. A host of "agnostic" means none is chosen yet.
+        engineering: {
+          effectiveHost: effectiveHost(project),
+          selectedHostOptionId: project.engineering?.selectedHostId ?? null,
+          selectedPathway: pathway ? { id: pathway.id, title: pathway.title } : null
+        },
+        studies: studies
+          .filter((study) => (study.projectId ?? study.id) === project.id)
+          .map((study) => ({
+            id: study.id,
+            title: study.title,
+            productTarget: study.productTarget,
+            status: study.status,
+            // Studies of a project form a tree: a sub-study names the study it builds on.
+            ...(study.parentStudyId ? { parentStudyId: study.parentStudyId } : {}),
+            objective: study.objective,
+            host: study.host,
+            updatedAt: study.updatedAt
+          }))
+      }
+    })
     return jsonResult({ projects, studyCount: studies.length })
   })
 
@@ -172,14 +182,14 @@ export function createStrainMcpServer(engine: StrainMcpAdapter, allowWrite: bool
 
   server.registerTool('strain_create_study', {
     title: 'Create a research study',
-    description: 'Create a study in the local workspace. It can inherit context from a source study. Research is not started unless startNow is explicitly true; starting it uses configured model providers and may incur API costs.',
+    description: 'Create a study in the local workspace. It can build on a source study. Every study shares its project\'s host and synthesis pathway, so hostPreset only gives a project its first host; a host different from the one the project uses is refused. Research is not started unless startNow is explicitly true; starting it uses configured model providers and may incur API costs.',
     inputSchema: {
       title: z.string().trim().min(1).max(300),
       goal: z.string().trim().min(1).max(100_000),
       productTarget: z.string().trim().max(1000).optional(),
       projectId: id.optional(),
       sourceCampaignId: id.optional(),
-      hostPreset: hostPreset.optional(),
+      hostPreset: hostPreset.optional().describe('Only used when the project has no host yet'),
       hostCustomName: z.string().trim().max(300).optional(),
       objective: objective.optional(),
       maxCycles: z.number().int().min(1).max(120).optional(),

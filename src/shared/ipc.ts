@@ -97,15 +97,16 @@ export interface AttachProjectFolderResult {
 /**
  * Payload to create a study/campaign (id/timestamps assigned by main). When
  * `parentStudyId` is set the study is created as a sub-study of that study.
+ * A study does not bring a host or pathway: it shares the plan of its project.
  */
 export type CreateCampaignInput = Omit<
   Campaign,
-  'id' | 'createdAt' | 'updatedAt' | 'status' | 'researchPlan' | 'engineering' | 'literatureResearchByPathway' | 'studyFolderName'
+  'id' | 'createdAt' | 'updatedAt' | 'status' | 'researchPlan' | 'host' | 'engineering' | 'literatureResearchByPathway' | 'studyFolderName'
 > & {
   /**
-   * For a sub-study (default true): inherit the parent's host and pathway plan
-   * and cite its roadmap, best designs and results in the research goal, so
-   * agents build on the parent instead of starting blind.
+   * For a sub-study (default true): cite the parent's roadmap, best designs and
+   * results in the research goal, so agents build on the parent instead of
+   * starting blind.
    */
   inheritParentContext?: boolean
 }
@@ -313,6 +314,11 @@ export interface IpcApi {
   runCitationReview(input: CitationReviewInput): Promise<CitationReviewResult>
 
   // Project literature
+  /**
+   * Record literature research progress for the project's selected pathway. It
+   * is done once per pathway: every study of the project shares it. Accepts a
+   * Project ID or a Study/Campaign ID of the project.
+   */
   setLiteratureResearchStatus(projectId: string, pathwayId: string, status: LiteratureResearchStatus): Promise<void>
   listLiterature(projectId: string): Promise<LiteratureRecord[]>
   searchLiterature(projectId: string, query: string): Promise<LiteratureCandidate[]>
@@ -371,8 +377,13 @@ export interface IpcApi {
   /** Update tournament scoring config and replay the Elo ladder (no LLM re-run). */
   updateTournamentConfig(campaignId: string, config: TournamentConfig): Promise<Campaign>
 
-  suggestEngineeringOptions(campaignId: string, stage: PlanningStage): Promise<Campaign>
-  updateEngineeringPlan(campaignId: string, decision: EngineeringDecision): Promise<Campaign>
+  /**
+   * The engineering plan belongs to the project and is shared by every study in
+   * it. Each method accepts a Project ID or a Study/Campaign ID of the project
+   * and returns the updated project; its studies are announced separately.
+   */
+  suggestEngineeringOptions(id: string, stage: PlanningStage): Promise<Project>
+  updateEngineeringPlan(id: string, decision: EngineeringDecision): Promise<Project>
   lookupMetabolicReference(id: string): Promise<MetabolicReference>
   searchMetabolicDatabase(query: string): Promise<MetabolicSearchHit[]>
   runDesignSimulation(campaignId: string, designId: string): Promise<SimulationEvidence>

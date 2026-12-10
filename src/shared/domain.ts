@@ -217,6 +217,19 @@ export interface Project {
    * `data/`, `exports/`, and `studies/<study-folder>/`.
    */
   folderPath: string
+  /**
+   * The host the project was briefed with, if any. Studies do not choose a host
+   * of their own: each carries a copy of this plan (`Campaign.host`).
+   */
+  host?: HostContext
+  /**
+   * The project's engineering plan — candidate hosts and pathways and the
+   * selection every study in the project shares. Chosen once per project and
+   * edited only at project level; absent until the project has planned anything.
+   */
+  engineering?: EngineeringPlan
+  /** Literature research progress per pathway id, done once for the whole project. */
+  literatureResearchByPathway?: Record<string, LiteratureResearchStatus>
 }
 
 export interface Campaign {
@@ -239,6 +252,10 @@ export interface Campaign {
   productTarget: string
   /** One-line title shown in lists. */
   title: string
+  /**
+   * Copy of the owning project's brief host (`Project.host`), kept current by
+   * the Store. Never set it here: edit the project's plan.
+   */
   host: HostContext
   objective: EngineeringObjective
   /** Full natural-language goal (may be long; mirrors the paper's free-form goal). */
@@ -246,7 +263,13 @@ export interface Campaign {
 
   /** Scientist-supplied reference conditions; optional for existing campaigns. */
   labContext?: LabContext
+  /**
+   * Copy of the owning project's engineering plan (`Project.engineering`), kept
+   * current by the Store so a study file stays self-contained. Studies share the
+   * project's host and pathway; never edit this copy — edit the project's plan.
+   */
   engineering?: EngineeringPlan
+  /** Copy of the project's literature research progress per pathway id. */
   literatureResearchByPathway?: Record<string, LiteratureResearchStatus>
 
   /** Constraints the agents must honour. */

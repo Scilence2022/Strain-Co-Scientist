@@ -1,4 +1,4 @@
-import type { Campaign } from '@shared/domain'
+import type { Campaign, Project } from '@shared/domain'
 import {
   availablePathways,
   effectiveHost,
@@ -6,20 +6,22 @@ import {
   hostKey,
   type EngineeringDecision,
   type EngineeringPlan,
-  type PlanningStage
+  type PlanningStage,
+  type PlanSource
 } from '@shared/engineering'
+import { OBJECTIVE_LABELS } from '@shared/domain'
 import { HOST_PRESET_LIST } from '@shared/hosts'
 import { hostOptionSchema, pathwayDraftSchema } from '@shared/validation'
 import { parseJsonLoose } from '../llm'
 import type { EngineContext } from './context'
-import { goalContext, SYSTEM_PREAMBLE } from './prompts'
+import { SYSTEM_PREAMBLE } from './prompts'
 
 export function decideEngineeringPlan(
-  campaign: Campaign,
+  source: PlanSource,
   decision: EngineeringDecision,
   newId: () => string
 ): EngineeringPlan {
-  const plan = { ...(campaign.engineering ?? { hosts: [], pathways: [] }) }
+  const plan = { ...(source.engineering ?? { hosts: [], pathways: [] }) }
   switch (decision.action) {
     case 'set-host': {
       const current = plan.hosts.find((option) =>
@@ -31,14 +33,14 @@ export function decideEngineeringPlan(
         rationale: decision.host.notes ?? '', limitations: ''
       }
       if (!current) plan.hosts = [...plan.hosts, option]
-      if (hostKey(effectiveHost(campaign)) !== hostKey(option.host)) plan.selectedPathwayId = undefined
+      if (hostKey(effectiveHost(source)) !== hostKey(option.host)) plan.selectedPathwayId = undefined
       plan.selectedHostId = option.id
       break
     }
     case 'select-host': {
       const option = plan.hosts.find((h) => h.id === decision.optionId)
       if (!option) throw new Error('Host option not found')
-      if (hostKey(effectiveHost(campaign)) !== hostKey(option.host)) plan.selectedPathwayId = undefined
+      if (hostKey(effectiveHost(source)) !== hostKey(option.host)) plan.selectedPathwayId = undefined
       plan.selectedHostId = option.id
       break
     }
@@ -64,17 +66,17 @@ export function decideEngineeringPlan(
         targetId = created.id
       }
       if (decision.select !== false) {
-        if (hostKey(effectiveHost(campaign)) !== incomingKey) plan.selectedPathwayId = undefined
+        if (hostKey(effectiveHost(source)) !== incomingKey) plan.selectedPathwayId = undefined
         plan.selectedHostId = targetId
       }
       break
     }
     case 'add-pathway': {
-      const host = effectiveHost(campaign)
+      const host = effectiveHost(source)
       if (host.preset === 'agnostic') throw new Error('Choose a host before adding a pathway')
       const key = hostKey(host)
       const reactions = decision.reactions?.length ? decision.reactions : undefined
-      const existing = availablePathways(campaign).find(({ id, hostKey: storedHostKey, source, reactions: storedReactions, ...draft }) =>
+      const existing = availablePathways(source).find(({ id, hostKey: storedHostKey, source, reactions: storedReactions, ...draft }) =>
         source === 'scientist' &&
         JSON.stringify(draft) === JSON.stringify(decision.pathway) &&
         JSON.stringify(storedReactions ?? []) === JSON.stringify(reactions ?? [])
@@ -95,7 +97,7 @@ export function decideEngineeringPlan(
       break
     }
     case 'update-pathway': {
-      const option = availablePathways(campaign).find((p) => p.id === decision.optionId)
+      const option = availablePathways(source).find((p) => p.id === decision.optionId)
       if (!option) throw new Error('Pathway option does not belong to the current host')
       const nextReactions = decision.reactions !== undefined
         ? (decision.reactions.length ? decision.reactions : undefined)
@@ -115,11 +117,11 @@ export function decideEngineeringPlan(
       break
     }
     case 'add-pathway-option': {
-      const host = effectiveHost(campaign)
+      const host = effectiveHost(source)
       if (host.preset === 'agnostic') throw new Error('Choose a host before adding a pathway')
       const key = hostKey(host)
       const normalizedTitle = decision.pathway.title.trim().toLowerCase()
-      const existing = availablePathways(campaign).find((p) => p.title.trim().toLowerCase() === normalizedTitle)
+      const existing = availablePathways(source).find((p) => p.title.trim().toLowerCase() === normalizedTitle)
       let targetId: string
       if (existing) {
         targetId = existing.id
@@ -145,7 +147,7 @@ export function decideEngineeringPlan(
       break
     }
     case 'set-pathway-reactions': {
-      const option = availablePathways(campaign).find((p) => p.id === decision.optionId)
+      const option = availablePathways(source).find((p) => p.id === decision.optionId)
       if (!option) throw new Error('Pathway option does not belong to the current host')
       plan.pathways = plan.pathways.map((p) => p.id === option.id
         ? { ...p, reactions: decision.reactions.length ? decision.reactions : undefined }
@@ -153,7 +155,7 @@ export function decideEngineeringPlan(
       break
     }
     case 'select-pathway':
-      if (!availablePathways(campaign).some((p) => p.id === decision.optionId)) {
+      if (!availablePathways(source).some((p) => p.id === decision.optionId)) {
         throw new Error('Pathway option does not belong to the current host')
       }
       plan.selectedPathwayId = decision.optionId
@@ -165,14 +167,38 @@ export function decideEngineeringPlan(
   return plan
 }
 
+/**
+ * The brief planning suggestions for a project are written against: what the
+ * project is about, and what each of its studies works on. A study's goal can
+ * run long with digests of prior findings, so only its opening is quoted.
+ */
+export function projectBrief(project: Project, studies: readonly Campaign[]): string {
+  const ordered = [...studies].sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1))
+  return [
+    'RESEARCH PROJECT',
+    `Title: ${project.title}`,
+    `Product target: ${project.productTarget}`,
+    `Background: ${project.description?.trim() || 'Not described.'}`,
+    ...(ordered.length
+      ? [
+          `The project's ${ordered.length} study(ies), which all share the host and pathway chosen here:`,
+          ...ordered.map((study) =>
+            `- "${study.title}" (${OBJECTIVE_LABELS[study.objective] ?? study.objective}): ${study.goal.trim().slice(0, 600)}`
+          )
+        ]
+      : [])
+  ].join('\n')
+}
+
 export async function suggestEngineeringOptions(
   ctx: Pick<EngineContext, 'llm' | 'newId'>,
-  campaign: Campaign,
-  stage: PlanningStage
+  source: PlanSource,
+  stage: PlanningStage,
+  brief: string
 ): Promise<EngineeringPlan> {
-  const host = effectiveHost(campaign)
+  const host = effectiveHost(source)
   if (stage === 'pathways' && host.preset === 'agnostic') throw new Error('Choose a host before comparing pathways')
-  const plan = campaign.engineering ?? { hosts: [], pathways: [] }
+  const plan = source.engineering ?? { hosts: [], pathways: [] }
   const citationShape = '"citations": [{"title": "source title or DOI", "url": "optional HTTP(S) URL", "note": "what the source supports"}]'
   const task = stage === 'hosts'
     ? `Compare up to four host options for this brief. Treat the current host, if any, as the baseline for comparison. Discuss pathway compatibility, cultivation and tool access, known advantages, and uncertainty at strain level.
@@ -181,7 +207,7 @@ Already listed: ${plan.hosts.map((h) => formatHost(h.host)).join(', ') || 'none'
 Return a JSON array with objects shaped like:
 {"host": {"preset": "allowed ID", "customName": "required only for custom", "strainBackground": "omit if unknown", "notes": "optional"}, "rationale": "fit to the brief", "limitations": "tradeoffs and evidence gaps", ${citationShape}}`
     : `Compare up to six distinct pathway options for ${formatHost(host)}. Consider fewer reaction steps within the same start and end boundaries and new unvalidated alternatives where scientifically plausible. Explain tradeoffs and host compatibility. Use the same explicit basis strings where step counts share assumptions. Omit unsupported step counts; in limitations describe why they are unknown. Describe pathways at the planning level. A reported pathway needs a specific source. Treat an unvalidated route as a hypothesis.
-Already listed for this host: ${availablePathways(campaign).map((p) => p.title).join(', ') || 'none'}.
+Already listed for this host: ${availablePathways(source).map((p) => p.title).join(', ') || 'none'}.
 Return a JSON array with objects shaped like:
 {"title": "route name", "summary": "route concept and starting material", "limitations": "tradeoffs and evidence gaps", "evidence": "unknown|hypothetical|reported-other-host|reported-in-host",
 "steps": {"count": 3, "basis": "starting metabolite to product, including or excluding transport explicitly"}, ${citationShape}}
@@ -189,7 +215,7 @@ The example step count is a placeholder. Omit optional fields when unknown. Use 
   const response = await ctx.llm.complete({
     agent: 'supervisor',
     system: SYSTEM_PREAMBLE,
-    prompt: `${goalContext(campaign)}\n\n${task}`,
+    prompt: `${brief}\n\n${task}`,
     effort: 'medium',
     maxTokens: 6000
   })
@@ -210,7 +236,7 @@ The example step count is a placeholder. Omit optional fields when unknown. Use 
     if (hosts.length > plan.hosts.length) return { ...plan, hosts }
   } else {
     const key = hostKey(host)
-    const existing = new Set(availablePathways(campaign).map((p) => p.title.trim().toLowerCase()))
+    const existing = new Set(availablePathways(source).map((p) => p.title.trim().toLowerCase()))
     const pathways = [...plan.pathways]
     for (const item of items.slice(0, 8)) {
       const parsed = pathwayDraftSchema.safeParse(item)

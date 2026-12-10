@@ -125,17 +125,25 @@ export function formatHost(host: HostContext): string {
   return [hostDisplayName(host.preset, host.customName), host.strainBackground].filter(Boolean).join(' · ')
 }
 
-export function selectedHost(campaign: Campaign): HostOption | undefined {
-  return campaign.engineering?.hosts.find((h) => h.id === campaign.engineering?.selectedHostId)
+/**
+ * Something that carries an engineering plan: a study, or the project its
+ * studies share the plan from. A project owns its plan and each study carries
+ * a copy of it, so both resolve the same way. A missing brief host means none
+ * was given.
+ */
+export type PlanSource = Pick<Campaign, 'engineering'> & { host?: HostContext }
+
+export function selectedHost(source: PlanSource): HostOption | undefined {
+  return source.engineering?.hosts.find((h) => h.id === source.engineering?.selectedHostId)
 }
 
-export function effectiveHost(campaign: Campaign): HostContext {
-  return selectedHost(campaign)?.host ?? campaign.host
+export function effectiveHost(source: PlanSource): HostContext {
+  return selectedHost(source)?.host ?? source.host ?? { preset: 'agnostic' }
 }
 
-export function availablePathways(campaign: Campaign): PathwayOption[] {
-  const key = hostKey(effectiveHost(campaign))
-  return campaign.engineering?.pathways.filter((pathway) => pathway.hostKey === key) ?? []
+export function availablePathways(source: PlanSource): PathwayOption[] {
+  const key = hostKey(effectiveHost(source))
+  return source.engineering?.pathways.filter((pathway) => pathway.hostKey === key) ?? []
 }
 
 export function filterPathways(pathways: PathwayOption[], query: string, evidence: PathwayDraft['evidence'] | ''): PathwayOption[] {
@@ -155,12 +163,12 @@ export function filterPathways(pathways: PathwayOption[], query: string, evidenc
   })
 }
 
-export function selectedPathway(campaign: Campaign): PathwayOption | undefined {
-  return availablePathways(campaign).find((pathway) => pathway.id === campaign.engineering?.selectedPathwayId)
+export function selectedPathway(source: PlanSource): PathwayOption | undefined {
+  return availablePathways(source).find((pathway) => pathway.id === source.engineering?.selectedPathwayId)
 }
 
-export function engineeringScopeId(campaign: Campaign): string | undefined {
-  return campaign.engineering?.selectedPathwayId ?? campaign.engineering?.selectedHostId
+export function engineeringScopeId(source: PlanSource): string | undefined {
+  return source.engineering?.selectedPathwayId ?? source.engineering?.selectedHostId
 }
 
 export function engineeringScope(campaign: Campaign): EngineeringScope | undefined {

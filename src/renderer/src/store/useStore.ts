@@ -9,6 +9,8 @@ import type {
 import type { PlanningStage } from '@shared/engineering'
 import type { EngineEvent, PreloadBridge } from '@shared/ipc'
 import type { MetabolicReference } from '@shared/metabolicReference'
+import { adoptPlan } from '@shared/projectPlan'
+import { studiesOfProject } from '@shared/studyTree'
 import type { KnowledgeKind } from '../knowledgeSearch'
 import { useChatStore } from './useChatStore'
 
@@ -42,6 +44,8 @@ const knowledgeSourceViews = {
 type WorkspaceTask = {
   view: ViewKey
   campaignId?: string
+  /** The project a project-level task is running for, such as planning its engineering plan. */
+  projectId?: string
 } & ({ labelKey: MessageKey; label?: never } | { label: string; labelKey?: never })
 
 type WorkspaceTaskState =
@@ -86,6 +90,7 @@ interface State {
   openAssets: (tab?: AssetTab) => void
   workspaceTasks: ReadonlyMap<string, WorkspaceTaskState>
   referenceLookup: { query: string; result?: MetabolicReference }
+  /** Planning suggestions in flight or just finished, keyed by project id: the plan is the project's. */
   planningSuggestions: Record<string, Partial<Record<PlanningStage, PlanningSuggestion>> | undefined>
 
   init: () => Promise<void>
@@ -100,7 +105,8 @@ interface State {
   refreshSnapshot: () => Promise<void>
   setSettings: (s: AppSettings) => void
   openDesign: (id: string | null) => void
-  suggestOptions: (id: string, stage: PlanningStage) => Promise<void>
+  /** Ask the model for host or pathway candidates for a project's plan, which every study of it shares. */
+  suggestOptions: (projectId: string, stage: PlanningStage) => Promise<void>
   applyEvent: (e: EngineEvent) => void
   runWorkspaceTask: (key: string, task: WorkspaceTask, action: () => Promise<unknown>) => Promise<boolean>
   setReferenceQuery: (query: string) => void
@@ -351,20 +357,22 @@ export function createAppStore(bridge: () => PreloadBridge) {
       },
       setSettings: (settings) => set({ settings }),
       openDesign: (selectedDesignId) => set({ selectedDesignId }),
-      suggestOptions: async (id, stage) => {
-        const { campaigns, planningSuggestions, snapshot } = get()
-        const campaign = snapshot?.campaign.id === id ? snapshot.campaign : campaigns.find((item) => item.id === id)
-        if (!campaign || campaign.status === 'running' ||
-          Object.values(planningSuggestions[id] ?? {}).some((suggestion) => suggestion.status === 'running')) return
+      suggestOptions: async (projectId, stage) => {
+        const { campaigns, planningSuggestions, projects } = get()
+        const project = projects.find((item) => item.id === projectId)
+        // A running study keeps reading the project's plan, so the plan waits for it.
+        const projectRunning = studiesOfProject(campaigns, projectId).some((study) => study.status === 'running')
+        if (!project || projectRunning ||
+          Object.values(planningSuggestions[projectId] ?? {}).some((suggestion) => suggestion.status === 'running')) return
 
-        const existingIds = new Set(campaign.engineering?.[stage].map((option) => option.id))
-        setSuggestion(id, stage, { status: 'running', startedAt: Date.now() })
+        const existingIds = new Set(project.engineering?.[stage].map((option) => option.id))
+        setSuggestion(projectId, stage, { status: 'running', startedAt: Date.now() })
         try {
-          const updated = await bridge().suggestEngineeringOptions(id, stage)
+          const updated = await bridge().suggestEngineeringOptions(projectId, stage)
           const addedIds = (updated.engineering?.[stage] ?? []).map((option) => option.id).filter((id) => !existingIds.has(id))
-          setSuggestion(id, stage, { status: 'complete', addedIds })
+          setSuggestion(projectId, stage, { status: 'complete', addedIds })
         } catch (err) {
-          setSuggestion(id, stage, { status: 'failed', message: messageOf(err) })
+          setSuggestion(projectId, stage, { status: 'failed', message: messageOf(err) })
         }
       },
 
@@ -490,5 +498,7 @@ function synthesizeProjectsFromCampaigns(campaigns: Campaign[]): Project[] {
       })
     }
   }
+  // A study carries its project's plan, so the project's can be read off its studies.
+  for (const [pid, project] of map) Object.assign(project, adoptPlan(studiesOfProject(campaigns, pid)))
   return Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt)
 }

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { doiSchema } from './citationReview'
 import type { Campaign, CampaignSnapshot, HostContext } from './domain'
-import { effectiveHost, inEngineeringScope, selectedPathway, type PathwayOption } from './engineering'
+import { effectiveHost, inEngineeringScope, selectedPathway, type PathwayOption, type PlanSource } from './engineering'
 import { hostDisplayName } from './hosts'
 
 export const literatureResearchStatusSchema = z.enum(['completed', 'deferred'])
@@ -14,14 +14,17 @@ export type LiteratureResearchScope = {
   query: string
 }
 
-export function literatureResearch(campaign: Campaign): LiteratureResearchScope | { status: 'needs-host' | 'needs-pathway' } {
-  const host = effectiveHost(campaign)
+/** A study, or the project whose selected pathway its studies share. */
+type ResearchSource = PlanSource & Pick<Campaign, 'productTarget' | 'literatureResearchByPathway'>
+
+export function literatureResearch(source: ResearchSource): LiteratureResearchScope | { status: 'needs-host' | 'needs-pathway' } {
+  const host = effectiveHost(source)
   if (host.preset === 'agnostic') return { status: 'needs-host' }
-  const pathway = selectedPathway(campaign)
+  const pathway = selectedPathway(source)
   if (!pathway) return { status: 'needs-pathway' }
-  const projectStatus = campaign.literatureResearchByPathway?.[pathway.id]
+  const projectStatus = source.literatureResearchByPathway?.[pathway.id]
   const status = projectStatus === 'completed' || projectStatus === 'deferred' ? projectStatus : 'pending'
-  const query = [campaign.productTarget, hostDisplayName(host.preset, host.customName), pathway.title]
+  const query = [source.productTarget, hostDisplayName(host.preset, host.customName), pathway.title]
     .map((term) => term.trim()).filter(Boolean).join(' ').slice(0, 300)
   return { status, host, pathway, query }
 }

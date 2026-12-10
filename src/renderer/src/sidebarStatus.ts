@@ -1,4 +1,4 @@
-import type { Campaign, CampaignSnapshot } from '@shared/domain'
+import type { Campaign, CampaignSnapshot, Project } from '@shared/domain'
 import { inEngineeringScope, selectedHost, selectedPathway } from '@shared/engineering'
 import { literatureResearch, shouldReviewLiterature } from '@shared/literature'
 import { currentBatch } from '@shared/resultNotebook'
@@ -8,6 +8,8 @@ import type { PlanningSuggestion, ViewKey } from './store/useStore'
 export interface WorkspaceTaskIndicator {
   view: ViewKey
   campaignId?: string
+  /** The project a project-level task (planning its engineering plan) runs for. */
+  projectId?: string
   status: 'running' | 'failed'
   labelKey?: Parameters<Translate>[0]
   label?: string
@@ -16,8 +18,10 @@ export interface WorkspaceTaskIndicator {
 
 export interface SidebarIndicatorInput {
   campaigns: Campaign[]
+  projects: Project[]
   snapshot: CampaignSnapshot | null
   workspaceTasks: ReadonlyMap<string, WorkspaceTaskIndicator>
+  /** Planning suggestions keyed by project id: the engineering plan is the project's. */
   planningSuggestions: Record<string, Partial<Record<'hosts' | 'pathways', PlanningSuggestion>> | undefined>
   t: Translate
 }
@@ -41,6 +45,7 @@ function append(map: Map<ViewKey, string[]>, key: ViewKey, message: string): voi
 
 export function computeSidebarIndicators({
   campaigns,
+  projects,
   snapshot,
   workspaceTasks,
   planningSuggestions,
@@ -55,7 +60,11 @@ export function computeSidebarIndicators({
       append(running, 'monitor', t('sidebar.researchRunning', { project: campaign.title }))
       runningCount++
     }
-    const requests = planningSuggestions[campaign.id]
+  }
+
+  // Planning suggestions are made for a project: its plan is what its studies share.
+  for (const project of projects) {
+    const requests = planningSuggestions[project.id]
     for (const [stage, runningLabel, readyKey] of [
       ['hosts', t('sidebar.generatingHostSuggestions'), 'sidebar.attention.hostSuggestionsReady'],
       ['pathways', t('sidebar.generatingPathwaySuggestions'), 'sidebar.attention.pathwaySuggestionsReady']
@@ -63,29 +72,32 @@ export function computeSidebarIndicators({
       const suggestion = requests?.[stage]
       if (!suggestion) continue
       if (suggestion.status === 'running') {
-        append(running, stage, t('sidebar.taskInProject', { task: runningLabel, project: campaign.title }))
+        append(running, stage, t('sidebar.taskInProject', { task: runningLabel, project: project.title }))
         runningCount++
       } else if (suggestion.status === 'complete' && suggestion.addedIds.length > 0) {
-        const resolved = stage === 'hosts' ? !!selectedHost(campaign) : !!selectedPathway(campaign)
+        const resolved = stage === 'hosts' ? !!selectedHost(project) : !!selectedPathway(project)
         if (!resolved) {
-          append(attention, stage, t('sidebar.taskInProject', { task: t(readyKey), project: campaign.title }))
+          append(attention, stage, t('sidebar.taskInProject', { task: t(readyKey), project: project.title }))
         }
       } else if (suggestion.status === 'failed') {
-        append(attention, stage, t('sidebar.taskInProject', { task: t('sidebar.attention.taskFailed'), project: campaign.title }))
+        append(attention, stage, t('sidebar.taskInProject', { task: t('sidebar.attention.taskFailed'), project: project.title }))
       }
     }
   }
 
   for (const task of workspaceTasks.values()) {
-    const title = campaigns.find((campaign) => campaign.id === task.campaignId)?.title
+    // A project-level task is reported for its project, a study-level one for its study.
+    const owner = task.projectId
+      ? projects.find((project) => project.id === task.projectId)?.title
+      : campaigns.find((campaign) => campaign.id === task.campaignId)?.title
     const taskLabel = task.labelKey ? t(task.labelKey) : (task.label ?? '')
     if (task.status === 'running') {
-      const label = title ? t('sidebar.taskInProject', { task: taskLabel, project: title }) : taskLabel
+      const label = owner ? t('sidebar.taskInProject', { task: taskLabel, project: owner }) : taskLabel
       append(running, task.view, label)
       runningCount++
     } else if (task.status === 'failed') {
       const detail = t('sidebar.attention.taskFailed')
-      append(attention, task.view, title ? t('sidebar.taskInProject', { task: detail, project: title }) : detail)
+      append(attention, task.view, owner ? t('sidebar.taskInProject', { task: detail, project: owner }) : detail)
     }
   }
 

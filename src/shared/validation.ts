@@ -258,9 +258,8 @@ export const campaignInputSchema = z.object({
   /** The study this one builds on; the engine requires it to be in the same project. */
   parentStudyId: id.optional(),
   inheritParentContext: z.boolean().optional(),
+  // No host: a study shares the engineering plan of its project.
   title: text.trim(), productTarget: required, goal: required,
-  host: z.object({ ...hostShape, preset: z.enum([...hostPresets, 'agnostic']) })
-    .refine(namedHost, 'Custom hosts require a name'),
   objective: z.enum(Object.keys(OBJECTIVE_LABELS) as [string, ...string[]]),
   constraints: z.object({ availableTools: strings, forbiddenInterventions: strings, biosafety: z.enum(['BSL-1', 'BSL-2', 'unspecified']), regulatoryNotes: text.optional(), onlyNovel: z.boolean() }),
   preferences: text,

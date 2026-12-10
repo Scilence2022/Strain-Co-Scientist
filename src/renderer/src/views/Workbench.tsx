@@ -45,9 +45,14 @@ export function Workbench(): JSX.Element {
           </h1>
           <p>{activeProject ? t('projects.noStudiesYetHint') : t('workbench.chooseAHostAndPathwayIdentify')}</p>
           {activeProject ? (
-            <button className="btn btn-primary" onClick={() => requestCreateStudy(activeProject.id)}>
-              {t('projects.createFirstStudy')}
-            </button>
+            <div className="row gap-sm">
+              <button className="btn btn-primary" onClick={() => requestCreateStudy(activeProject.id)}>
+                {t('projects.createFirstStudy')}
+              </button>
+              <button className="btn" onClick={() => setView('hosts')}>
+                {t('projects.planEngineering')}
+              </button>
+            </div>
           ) : (
             <button className="btn btn-primary" onClick={() => setView('campaigns')}>{t('workbench.defineAResearchProject')}</button>
           )}
@@ -148,6 +153,8 @@ export function Workbench(): JSX.Element {
           </button>
         ))}
       </div>
+      {/* The host and pathway are the project's, chosen once; a study takes them over with its project. */}
+      <p className="hint">{t('planning.sharedByEveryStudy')}</p>
       <div className="next-action">
         <div>
           <div className="eyebrow">{t('workbench.suggestedNextStep')}</div>

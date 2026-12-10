@@ -143,6 +143,8 @@ export type ChatViewKey = (typeof CHAT_VIEW_KEYS)[number]
 export interface ChatViewContext {
   view: ChatViewKey
   campaignId: string | null
+  /** The project in view. Its host and pathway are shared by its studies, so they can be discussed before any study is selected. */
+  projectId?: string | null
   subView?: string
   selectedDesignId?: string | null
   selectedMatchId?: string | null
@@ -289,6 +291,7 @@ export const updateChatConversationInputSchema = z
 export const chatViewContextSchema = z.object({
   view: z.enum(CHAT_VIEW_KEYS),
   campaignId: idSchema.nullable(),
+  projectId: optionalNullableId,
   subView: z.string().max(80).optional(),
   selectedDesignId: optionalNullableId,
   selectedMatchId: optionalNullableId,

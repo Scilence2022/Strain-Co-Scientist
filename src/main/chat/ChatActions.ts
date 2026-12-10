@@ -8,6 +8,7 @@ import {
   type EngineeringObjective,
   type HostContext,
   type LabContext,
+  type Project,
   type Review,
   type SimulationEvidence,
   type StrainDesign,
@@ -31,7 +32,8 @@ import {
   type EngineeringDecision,
   type HostOption,
   type PathwayDraft,
-  type PathwayReaction
+  type PathwayReaction,
+  type PlanSource
 } from '@shared/engineering'
 import { hostOptionSchema, labContextSchema, pathwayDraftSchema, pathwayReactionsSchema } from '@shared/validation'
 import { parseJsonLoose } from '../llm'
@@ -149,23 +151,28 @@ const startNewStudyPayloadSchema = z.object({
   title: z.string().trim().min(1).max(240),
   goal: requiredText,
   productTarget: z.string().trim().min(1).max(200).optional(),
+  /** Becomes the project's host when the project has none; one that differs from the project's host is refused. */
   host: studyHostSchema.optional(),
   objective: z.enum(Object.keys(OBJECTIVE_LABELS) as [string, ...string[]]).optional(),
   maxCycles: z.coerce.number().int().min(1).max(120).optional(),
   targetDesigns: z.coerce.number().int().min(1).max(120).optional(),
   initialGeneration: z.coerce.number().int().min(1).max(20).optional(),
-  inheritEngineering: z.boolean().optional(),
   includeProjectSummary: z.boolean().optional(),
   startNow: z.boolean().optional()
 })
 
+// A host or pathway recommendation changes the plan of a project, which every
+// study of it shares: `projectId` names that project, `campaignId` the study the
+// scientist was looking at, when there is one.
 const recommendHostPayloadSchema = z.union([
   z.object({
     campaignId: idSchema.optional(),
+    projectId: idSchema.optional(),
     optionId: idSchema
   }),
   hostOptionSchema.extend({
     campaignId: idSchema.optional(),
+    projectId: idSchema.optional(),
     select: z.boolean().optional()
   })
 ])
@@ -173,10 +180,12 @@ const recommendHostPayloadSchema = z.union([
 const recommendPathwayPayloadSchema = z.union([
   z.object({
     campaignId: idSchema.optional(),
+    projectId: idSchema.optional(),
     optionId: idSchema
   }),
   z.object({
     campaignId: idSchema.optional(),
+    projectId: idSchema.optional(),
     pathway: pathwayDraftSchema,
     reactions: pathwayReactionsSchema.optional(),
     select: z.boolean().optional()
@@ -190,7 +199,8 @@ const proposalBlockSchema = z.object({
 })
 
 export interface ChatActionExecutors {
-  updateEngineeringPlan: (campaignId: string, decision: EngineeringDecision) => Promise<Campaign>
+  /** Replace the plan of the project `id` (a project id or one of its study ids) names; every study of it follows. */
+  updateEngineeringPlan: (id: string, decision: EngineeringDecision) => Promise<Project>
   refineGoal: (campaignId: string, addendum: string) => Campaign
   flagDesign: (designId: string, flagged: boolean) => StrainDesign
   submitExpertReview: (input: ExpertReviewInput) => Review
@@ -209,7 +219,8 @@ function validateProposalPayload(
   kind: ChatActionKind,
   rawPayload: Record<string, unknown>,
   activeCampaignId: string | null,
-  store: Store
+  store: Store,
+  activeProjectId: string | null = null
 ): Record<string, unknown> | null {
   const resolveCampaignId = (given?: string): string | null => {
     const cid = given ?? activeCampaignId
@@ -217,23 +228,34 @@ function validateProposalPayload(
     if (activeCampaignId && cid !== activeCampaignId) return null
     return store.getCampaign(cid) ? cid : null
   }
+  /**
+   * The project whose plan a host or pathway recommendation changes: the one of
+   * the active study, or the project in view when no study is selected.
+   */
+  const planTarget = (givenCampaignId?: string): { projectId: string; source: PlanSource } | null => {
+    const cid = resolveCampaignId(givenCampaignId)
+    if (cid) {
+      const project = store.getProject(projectIdOf(store.getCampaign(cid)!))
+      return project ? { projectId: project.id, source: project } : null
+    }
+    const project = activeProjectId ? store.getProject(activeProjectId) : undefined
+    return project ? { projectId: project.id, source: project } : null
+  }
 
   switch (kind) {
     case 'recommend-host': {
       const parsed = recommendHostPayloadSchema.safeParse(rawPayload)
       if (!parsed.success) return null
-      const cid = resolveCampaignId(parsed.data.campaignId)
-      if (!cid) return null
-      const campaign = store.getCampaign(cid)
-      if (!campaign) return null
+      const target = planTarget(parsed.data.campaignId)
+      if (!target) return null
       if ('optionId' in parsed.data) {
         const optionId = parsed.data.optionId
-        const exists = campaign.engineering?.hosts.some((h) => h.id === optionId)
+        const exists = target.source.engineering?.hosts.some((h) => h.id === optionId)
         if (!exists) return null
-        return { campaignId: cid, optionId }
+        return { projectId: target.projectId, optionId }
       }
       return {
-        campaignId: cid,
+        projectId: target.projectId,
         host: parsed.data.host,
         rationale: parsed.data.rationale,
         limitations: parsed.data.limitations,
@@ -256,18 +278,16 @@ function validateProposalPayload(
       }
       const parsed = recommendPathwayPayloadSchema.safeParse(normalized)
       if (!parsed.success) return null
-      const cid = resolveCampaignId(parsed.data.campaignId)
-      if (!cid) return null
-      const campaign = store.getCampaign(cid)
-      if (!campaign || effectiveHost(campaign).preset === 'agnostic') return null
+      const target = planTarget(parsed.data.campaignId)
+      if (!target || effectiveHost(target.source).preset === 'agnostic') return null
       if ('optionId' in parsed.data) {
         const optionId = parsed.data.optionId
-        const exists = availablePathways(campaign).some((p) => p.id === optionId)
+        const exists = availablePathways(target.source).some((p) => p.id === optionId)
         if (!exists) return null
-        return { campaignId: cid, optionId }
+        return { projectId: target.projectId, optionId }
       }
       return {
-        campaignId: cid,
+        projectId: target.projectId,
         pathway: parsed.data.pathway,
         ...(parsed.data.reactions?.length ? { reactions: parsed.data.reactions } : {}),
         select: parsed.data.select ?? true
@@ -414,7 +434,6 @@ function validateProposalPayload(
         ...(parsed.data.maxCycles !== undefined ? { maxCycles: parsed.data.maxCycles } : {}),
         ...(parsed.data.targetDesigns !== undefined ? { targetDesigns: parsed.data.targetDesigns } : {}),
         ...(parsed.data.initialGeneration !== undefined ? { initialGeneration: parsed.data.initialGeneration } : {}),
-        ...(parsed.data.inheritEngineering !== undefined ? { inheritEngineering: parsed.data.inheritEngineering } : {}),
         includeProjectSummary: parsed.data.includeProjectSummary ?? true,
         startNow: parsed.data.startNow ?? true
       }
@@ -429,7 +448,8 @@ function validateProposalPayload(
 export function extractActionProposals(
   rawText: string,
   activeCampaignId: string | null,
-  store: Store
+  store: Store,
+  activeProjectId: string | null = null
 ): { displayContent: string; proposals: ChatActionProposal[] } {
   const proposals: ChatActionProposal[] = []
   const stripped = rawText.replace(ACTION_FENCE_RE, (_match, body: string) => {
@@ -441,7 +461,8 @@ export function extractActionProposals(
       parsed.data.kind,
       parsed.data.payload,
       activeCampaignId,
-      store
+      store,
+      activeProjectId
     )
     if (!validPayload) return ''
     proposals.push({
@@ -468,13 +489,15 @@ export async function executeChatActionProposal(
   switch (proposal.kind) {
     case 'recommend-host': {
       const parsed = recommendHostPayloadSchema.parse(p)
-      const campaignId = idSchema.parse(p.campaignId)
+      // The plan belongs to the project: every study in it takes the recommended host.
+      const targetId = parsed.projectId ?? parsed.campaignId
+      if (!targetId) throw new Error('No project is selected for this host recommendation')
       if ('optionId' in parsed) {
-        const updated = await executors.updateEngineeringPlan(campaignId, {
+        const updated = await executors.updateEngineeringPlan(targetId, {
           action: 'select-host',
           optionId: parsed.optionId
         })
-        return `Selected host: ${formatHost(effectiveHost(updated))}.`
+        return `Selected host for the whole project: ${formatHost(effectiveHost(updated))}.`
       }
       const option: Omit<HostOption, 'id'> = {
         host: parsed.host,
@@ -483,27 +506,28 @@ export async function executeChatActionProposal(
         ...(parsed.citations?.length ? { citations: parsed.citations } : {}),
         source: 'model'
       }
-      await executors.updateEngineeringPlan(campaignId, {
+      await executors.updateEngineeringPlan(targetId, {
         action: 'add-host-option',
         option,
         select: parsed.select ?? true
       })
       return parsed.select === false
         ? `Added recommended host candidate: ${formatHost(parsed.host)}.`
-        : `Applied recommended host: ${formatHost(parsed.host)}.`
+        : `Applied recommended host for the whole project: ${formatHost(parsed.host)}.`
     }
     case 'recommend-pathway': {
       const parsed = recommendPathwayPayloadSchema.parse(p)
-      const campaignId = idSchema.parse(p.campaignId)
+      const targetId = parsed.projectId ?? parsed.campaignId
+      if (!targetId) throw new Error('No project is selected for this pathway recommendation')
       if ('optionId' in parsed) {
-        const updated = await executors.updateEngineeringPlan(campaignId, {
+        const updated = await executors.updateEngineeringPlan(targetId, {
           action: 'select-pathway',
           optionId: parsed.optionId
         })
         const chosen = availablePathways(updated).find((pw) => pw.id === parsed.optionId)
-        return `Selected synthesis pathway: "${chosen?.title ?? parsed.optionId}".`
+        return `Selected synthesis pathway for the whole project: "${chosen?.title ?? parsed.optionId}".`
       }
-      await executors.updateEngineeringPlan(campaignId, {
+      await executors.updateEngineeringPlan(targetId, {
         action: 'add-pathway-option',
         pathway: parsed.pathway as PathwayDraft,
         source: 'model',
@@ -512,7 +536,7 @@ export async function executeChatActionProposal(
       })
       return parsed.select === false
         ? `Added recommended synthesis pathway: "${parsed.pathway.title}".`
-        : `Applied recommended synthesis pathway: "${parsed.pathway.title}".`
+        : `Applied recommended synthesis pathway for the whole project: "${parsed.pathway.title}".`
     }
     case 'refine-goal': {
       const parsed = refineGoalPayloadSchema.extend({ campaignId: idSchema }).parse(p)
@@ -613,7 +637,6 @@ export async function executeChatActionProposal(
         maxCycles: parsed.maxCycles,
         targetDesigns: parsed.targetDesigns,
         initialGeneration: parsed.initialGeneration,
-        inheritEngineering: parsed.inheritEngineering,
         includeProjectSummary: parsed.includeProjectSummary,
         startNow: parsed.startNow
       })

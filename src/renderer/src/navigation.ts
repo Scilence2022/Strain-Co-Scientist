@@ -11,9 +11,15 @@ export interface Destination {
   icon: typeof IconDashboard
 }
 
-/** Project-level shared modules (shared across all studies inside the active Project). */
+/**
+ * Project-level shared modules (shared across all studies inside the active
+ * Project). The host and the synthesis pathway are chosen here, once: every
+ * study of the project shares them.
+ */
 export const projectNavigation: Destination[] = [
   { key: 'campaigns', label: 'common.projectInfo', icon: IconCampaigns },
+  { key: 'hosts', label: 'common.hostSelection', icon: IconBeaker },
+  { key: 'pathways', label: 'common.synthesisPathways', icon: IconGraph },
   { key: 'literature', label: 'literature.title', icon: IconOverview },
   { key: 'knowledge', label: 'knowledge.title', icon: IconLog },
   { key: 'strains-plasmids', label: 'navigation.strainsPlasmids', icon: IconDna }
@@ -22,8 +28,6 @@ export const projectNavigation: Destination[] = [
 /** Study-level DBTL workflow modules for the currently selected Study. */
 export const studyWorkflowNavigation: Destination[] = [
   { key: 'dashboard', label: 'common.researchWorkbench', icon: IconDashboard },
-  { key: 'hosts', label: 'common.hostSelection', icon: IconBeaker },
-  { key: 'pathways', label: 'common.synthesisPathways', icon: IconGraph },
   { key: 'literature-research', label: 'literature.step', icon: IconOverview },
   { key: 'designs', label: 'common.candidateDesigns', icon: IconTarget },
   { key: 'experiments', label: 'common.experimentsResults', icon: IconExperiment },
