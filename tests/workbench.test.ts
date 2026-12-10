@@ -215,7 +215,7 @@ describe('engineering pathway comparison', () => {
         ping: async () => ''
       }
     }
-    const proposal = await suggestEngineeringOptions(mock, c, 'pathways')
+    const proposal = await suggestEngineeringOptions(mock, c, 'pathways', 'RESEARCH PROJECT\nTitle: Test project')
     expect(proposal.pathways).toHaveLength(1)
     expect(proposal.pathways[0]).toMatchObject({ id: 'new-route', source: 'model', evidence: 'hypothetical' })
     expect(proposal.selectedPathwayId).toBeUndefined()

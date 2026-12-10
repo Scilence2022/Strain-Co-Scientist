@@ -9,6 +9,7 @@ import {
 } from '@shared/metabolicReference'
 import { MAX_PATHWAY_REACTIONS, selectedPathway, type PathwayReaction } from '@shared/engineering'
 import { mergeUniqueReactions, referenceReactionToPathwayReaction } from '@shared/pathwayAnalysis'
+import { studiesOfProject } from '@shared/studyTree'
 import { MetabolicNetwork } from '../components/MetabolicNetwork'
 import { REFERENCE_TASK, useStore } from '../store/useStore'
 
@@ -44,8 +45,10 @@ export function MetabolicReference({
 }: MetabolicReferenceProps = {}): JSX.Element {
   const { t } = useI18n()
   const { query, result } = useStore((state) => state.referenceLookup)
-  const snapshot = useStore((state) => state.snapshot)
-  const refreshSnapshot = useStore((state) => state.refreshSnapshot)
+  // The selected pathway is the project's plan, which every study of the project shares.
+  const project = useStore((state) => state.projects.find((item) => item.id === state.selectedProjectId))
+  const campaigns = useStore((state) => state.campaigns)
+  const refreshProjects = useStore((state) => state.refreshProjects)
   const task = useStore((state) => state.workspaceTasks.get(REFERENCE_TASK))
   const setQuery = useStore((state) => state.setReferenceQuery)
   const lookup = useStore((state) => state.lookupReference)
@@ -63,8 +66,11 @@ export function MetabolicReference({
 
   const loading = task?.status === 'running'
   const lookupError = task?.status === 'failed' ? task.message : ''
-  const activePathway = snapshot ? selectedPathway(snapshot.campaign) : undefined
-  const canEditCampaign = !disabled && !!snapshot && snapshot.campaign.status !== 'running'
+  const activePathway = project ? selectedPathway(project) : undefined
+  const projectRunning = project
+    ? studiesOfProject(campaigns, project.id).some((study) => study.status === 'running')
+    : false
+  const canEditPlan = !disabled && !!project && !projectRunning
   const canConnectDraft = !!onLoadAsDraft && !!onAddReactionsToDraft
   const existingDraftCount = draftReactions?.length ?? 0
   const hasExistingDraft = hasDraftContent || existingDraftCount > 0
@@ -556,7 +562,7 @@ export function MetabolicReference({
                       </button>
                     </>
                   )}
-                  {canEditCampaign && activePathway && (
+                  {canEditPlan && activePathway && (
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -564,12 +570,12 @@ export function MetabolicReference({
                       onClick={async () => {
                         const incoming = checkedReactions.map((r) => referenceReactionToPathwayReaction(r, result.id))
                         const merged = mergeUniqueReactions(activePathway.reactions ?? [], incoming, MAX_PATHWAY_REACTIONS)
-                        await window.api.updateEngineeringPlan(snapshot.campaign.id, {
+                        await window.api.updateEngineeringPlan(project.id, {
                           action: 'set-pathway-reactions',
                           optionId: activePathway.id,
                           reactions: merged.reactions
                         })
-                        await refreshSnapshot()
+                        await refreshProjects()
                         setImportNote(t('database.importedToPathway', { count: merged.added, pathway: activePathway.title }))
                       }}
                     >

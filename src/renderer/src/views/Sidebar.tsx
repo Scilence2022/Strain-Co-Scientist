@@ -110,6 +110,7 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
 
   const { running: activity, attention, runningCount } = computeSidebarIndicators({
     campaigns,
+    projects,
     snapshot,
     workspaceTasks,
     planningSuggestions,

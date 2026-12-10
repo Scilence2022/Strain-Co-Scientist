@@ -1,6 +1,7 @@
 import { compareDesigns } from '@shared/domain'
 import { CHAT_BUILTIN_TOOLS, type ChatToolTrace } from '@shared/chat'
 import { availablePathways, effectiveHost, engineeringScopeId, formatHost, inEngineeringScope, selectedPathway } from '@shared/engineering'
+import { projectIdOf } from '@shared/studyTree'
 import { hasUsableOverview, scopedMetaReviews } from '@shared/roadmap'
 import { formatResearchProgress, researchProgress } from '@shared/researchRounds'
 import { computeParetoFrontier, recommendLabBatch } from '@shared/pareto'
@@ -39,6 +40,8 @@ export interface ChatToolDeps {
   mcp: McpManager
   /** Project strain and plasmid registries; omitted when nothing lists them. */
   assets?: Pick<ProjectAssets, 'listStrains' | 'listPlasmids'>
+  /** The project in view; its engineering plan can be read before any study is selected. */
+  projectId?: string | null
 }
 
 export interface RequestedChatToolCall {
@@ -488,16 +491,19 @@ export async function executeChatTool(
       }
 
       case 'get_engineering_plan': {
+        // The plan belongs to the project: the active study's, or the one in view when no study is selected.
         const targetCid = resolveTargetCampaignId()
-        if (!targetCid) return finish('error', 'builtin', 'No active project', 'No active project selected.')
-        const snap = deps.store.getSnapshot(targetCid)
-        if (!snap) return finish('error', 'builtin', 'Project not found', 'Project snapshot not found.')
-        const host = effectiveHost(snap.campaign)
-        const hostOpts = snap.campaign.engineering?.hosts ?? []
-        const pathways = availablePathways(snap.campaign)
-        const activePathway = selectedPathway(snap.campaign)
+        const targetStudy = targetCid ? deps.store.getCampaign(targetCid) : undefined
+        const project = (targetStudy ? deps.store.getProject(projectIdOf(targetStudy)) : undefined) ??
+          (deps.projectId ? deps.store.getProject(deps.projectId) : undefined)
+        if (!targetStudy && !project) return finish('error', 'builtin', 'No active project', 'No active project selected.')
+        if (!project) return finish('error', 'builtin', 'Project not found', 'Project snapshot not found.')
+        const host = effectiveHost(project)
+        const hostOpts = project.engineering?.hosts ?? []
+        const pathways = availablePathways(project)
+        const activePathway = selectedPathway(project)
         const lines: string[] = [
-          `Effective Host: ${formatHost(host)}`,
+          `Effective Host (shared by every study of the project): ${formatHost(host)}`,
           `Host Options (${hostOpts.length}): ${hostOpts.slice(0, 6).map((h) => `[${h.id}] ${formatHost(h.host)} (${clip(h.rationale, 100)})`).join(' | ') || 'none'}`,
           `Pathway Candidates (${pathways.length}): ${pathways.slice(0, 8).map((p) => `[${p.id}] ${p.title} (${p.evidence}${p.steps ? `, ${p.steps.count} steps` : ''}${p.yield ? `, ${p.yield.value} ${p.yield.unit}` : ''})`).join(' | ') || 'none'}`
         ]
@@ -511,7 +517,7 @@ export async function executeChatTool(
                 .join(' | ')}`
             )
           }
-          const litStatus = snap.campaign.literatureResearchByPathway?.[activePathway.id]
+          const litStatus = project.literatureResearchByPathway?.[activePathway.id]
           if (litStatus) lines.push(`Pathway Literature Status: ${litStatus}`)
         }
         return finish('ok', 'builtin', 'Loaded engineering plan', lines.join('\n'))

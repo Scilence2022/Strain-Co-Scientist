@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CreateCampaignInput, EngineEvent } from '../src/shared/ipc'
+import { effectiveHost } from '../src/shared/engineering'
 import { campaign } from './fixtures'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
@@ -31,7 +32,7 @@ function brief(projectId: string | undefined, title: string, extra: Partial<Crea
 }
 
 describe('study tree', () => {
-  it('files a sub-study under its parent and carries the parent’s plan and findings into it', async () => {
+  it('files a sub-study under its parent with the parent’s findings and the project’s plan in it', async () => {
     const { engine, project } = await setup()
     const parent = engine.createCampaign(brief(project.id, 'Round 1'))
     await engine.updateEngineeringPlan(parent.id, { action: 'set-host', host: { preset: 'ecoli' } })
@@ -53,10 +54,15 @@ describe('study tree', () => {
     expect(child.goal).toContain('Findings from the parent study "Round 1"')
     expect(child.goal).toContain('Knock out ldhA')
 
+    // Building on a study is only about citing its findings: the plan is the project's, and every study takes it.
     const linkedOnly = engine.createCampaign(brief(project.id, 'Round 2b', { parentStudyId: parent.id, inheritParentContext: false }))
     expect(linkedOnly.parentStudyId).toBe(parent.id)
-    expect(linkedOnly.engineering).toBeUndefined()
     expect(linkedOnly.goal).toBe('Test goal')
+    const plan = engine.listProjects().find((item) => item.id === project.id)!
+    expect(linkedOnly.engineering).toEqual(plan.engineering)
+    expect(effectiveHost(linkedOnly)).toEqual(effectiveHost(plan))
+    // The plan reaches a study that existed before it was drawn up just the same.
+    expect(effectiveHost(engine.getSnapshot(parent.id)!.campaign)).toEqual(effectiveHost(plan))
   })
 
   it('joins the parent’s project when none is given, and refuses a parent from another project', async () => {

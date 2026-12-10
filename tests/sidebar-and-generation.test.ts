@@ -5,6 +5,7 @@ import { GenerationAgent, splitGenerationBatches } from '../src/main/engine/agen
 import type { EngineContext } from '../src/main/engine/context'
 import { resolveMaxOutputTokens } from '../src/shared/models'
 import { hostKey } from '../src/shared/engineering'
+import type { Project } from '../src/shared/domain'
 import { campaign, design, snapshot } from './fixtures'
 
 describe('sidebar running vs attention indicators', () => {
@@ -22,16 +23,24 @@ describe('sidebar running vs attention indicators', () => {
     }
     const snap = snapshot('c1')
     snap.campaign = c
+    // The plan is the project's; the study carries a copy of it, and planning suggestions are made for the project.
+    const project: Project = {
+      id: 'p1', createdAt: 1, updatedAt: 1, title: 'Lysine', productTarget: 'L-lysine', folderPath: '',
+      host: c.host, engineering: c.engineering
+    }
+    c.projectId = 'p1'
 
     const indicators = computeSidebarIndicators({
       campaigns: [c],
+      projects: [project],
       snapshot: snap,
       workspaceTasks: new Map([
         ['ref', { view: 'pathways', status: 'running', labelKey: 'workspace.lookupReference' }],
-        ['lit', { view: 'literature', status: 'failed', label: 'Search failed', message: 'Network error' }]
+        ['lit', { view: 'literature', status: 'failed', label: 'Search failed', message: 'Network error' }],
+        ['plan', { view: 'pathways', status: 'failed', projectId: 'p1', label: 'Update the plan', message: 'Plan is locked' }]
       ]),
       planningSuggestions: {
-        c1: { hosts: { status: 'running', startedAt: 1 } }
+        p1: { hosts: { status: 'running', startedAt: 1 } }
       },
       t
     })
@@ -42,6 +51,8 @@ describe('sidebar running vs attention indicators', () => {
     expect(indicators.running.has('hosts')).toBe(true)
     expect(indicators.attention.has('literature')).toBe(true)
     expect(indicators.attention.has('monitor')).toBe(false)
+    // A project-level task is reported against its project, a study-level one against nothing that can be named.
+    expect(indicators.attention.get('pathways')).toEqual([t('sidebar.taskInProject', { task: t('sidebar.attention.taskFailed'), project: 'Lysine' })])
   })
 
   it('marks the active workflow milestone needing user action with an attention dot', () => {
@@ -52,7 +63,7 @@ describe('sidebar running vs attention indicators', () => {
 
     // Needs host first
     const step1 = computeSidebarIndicators({
-      campaigns: [c], snapshot: snap, workspaceTasks: new Map(), planningSuggestions: {}, t
+      campaigns: [c], projects: [], snapshot: snap, workspaceTasks: new Map(), planningSuggestions: {}, t
     })
     expect(step1.attention.has('hosts')).toBe(true)
     expect(step1.attention.has('pathways')).toBe(false)
@@ -60,7 +71,7 @@ describe('sidebar running vs attention indicators', () => {
     // Host chosen -> needs pathway
     c.host = { preset: 'scerevisiae' }
     const step2 = computeSidebarIndicators({
-      campaigns: [c], snapshot: snap, workspaceTasks: new Map(), planningSuggestions: {}, t
+      campaigns: [c], projects: [], snapshot: snap, workspaceTasks: new Map(), planningSuggestions: {}, t
     })
     expect(step2.attention.has('hosts')).toBe(false)
     expect(step2.attention.has('pathways')).toBe(true)
@@ -72,7 +83,7 @@ describe('sidebar running vs attention indicators', () => {
       selectedPathwayId: 'pw1'
     }
     const step3 = computeSidebarIndicators({
-      campaigns: [c], snapshot: snap, workspaceTasks: new Map(), planningSuggestions: {}, t
+      campaigns: [c], projects: [], snapshot: snap, workspaceTasks: new Map(), planningSuggestions: {}, t
     })
     expect(step3.attention.has('literature-research')).toBe(true)
 
@@ -83,7 +94,7 @@ describe('sidebar running vs attention indicators', () => {
     d.engineeringScope = { id: 'pw1', host: c.host }
     snap.designs = [d]
     const step4 = computeSidebarIndicators({
-      campaigns: [c], snapshot: snap, workspaceTasks: new Map(), planningSuggestions: {}, t
+      campaigns: [c], projects: [], snapshot: snap, workspaceTasks: new Map(), planningSuggestions: {}, t
     })
     expect(step4.attention.has('designs')).toBe(true)
   })

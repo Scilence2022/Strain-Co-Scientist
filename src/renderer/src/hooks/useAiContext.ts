@@ -26,6 +26,8 @@ export function useAiContext(patch: ViewContextPatch | null, active = true): voi
 export function buildEffectiveAiContext(params: {
   view: ViewKey
   selectedId: string | null
+  /** The project in view. Its engineering plan is shared by its studies, so it is context even without a study. */
+  selectedProjectId?: string | null
   selectedDesignId: string | null
   experimentSection: string
   knowledgeTab: string
@@ -35,6 +37,7 @@ export function buildEffectiveAiContext(params: {
   const {
     view,
     selectedId,
+    selectedProjectId = null,
     selectedDesignId,
     experimentSection,
     knowledgeTab,
@@ -60,6 +63,7 @@ export function buildEffectiveAiContext(params: {
   return {
     view,
     campaignId: selectedId,
+    ...(selectedProjectId ? { projectId: selectedProjectId } : {}),
     ...(subView ? { subView } : {}),
     ...(selectedDesignId ? { selectedDesignId } : {}),
     ...(viewContext?.selectedMatchId ? { selectedMatchId: viewContext.selectedMatchId } : {}),
@@ -90,6 +94,7 @@ export function useEffectiveAiContext(): {
 } {
   const view = useStore((s) => s.view)
   const selectedId = useStore((s) => s.selectedId)
+  const selectedProjectId = useStore((s) => s.selectedProjectId)
   const selectedDesignId = useStore((s) => s.selectedDesignId)
   const experimentSection = useStore((s) => s.experimentSection)
   const knowledgeTab = useStore((s) => s.knowledgeTab)
@@ -102,13 +107,14 @@ export function useEffectiveAiContext(): {
       buildEffectiveAiContext({
         view,
         selectedId,
+        selectedProjectId,
         selectedDesignId,
         experimentSection,
         knowledgeTab,
         sourceRecordId,
         viewContext
       }),
-    [view, selectedId, selectedDesignId, experimentSection, knowledgeTab, sourceRecordId, viewContext]
+    [view, selectedId, selectedProjectId, selectedDesignId, experimentSection, knowledgeTab, sourceRecordId, viewContext]
   )
 
   return {

@@ -1,6 +1,6 @@
 import { CULTURE_MODE_KEYS, cultureModeLabel, hostLabel } from '../i18n/display'
 import { useI18n, type MessageKey } from '../i18n'
-import { effectiveHost } from '@shared/engineering'
+import { effectiveHost, selectedPathway } from '@shared/engineering'
 import { useEffect, useState } from 'react'
 import {
   buildStudyTree,
@@ -308,6 +308,21 @@ export function Campaigns(): JSX.Element {
                 </div>
               </div>
 
+              {/* The project's engineering plan: chosen once, shared by every study in the project */}
+              <div className="project-folder-bar">
+                <div className="row gap-sm wrap" style={{ alignItems: 'center' }}>
+                  <span>{t('projects.engineeringPlan')}</span>
+                  <span className="hint">{t('planning.sharedByEveryStudy')}</span>
+                  <span className="spacer" />
+                  <button type="button" className="btn btn-sm" onClick={() => setView('hosts')}>
+                    {t('common.hostSelection')}: {effectiveHost(activeProject).preset === 'agnostic' ? t('planning.noHostSelected') : hostLabel(t, effectiveHost(activeProject))}
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={() => setView('pathways')}>
+                    {t('common.synthesisPathways')}: {selectedPathway(activeProject)?.title ?? t('projects.noPathwayChosenYet')}
+                  </button>
+                </div>
+              </div>
+
               {/* Independent Project Folder Bar */}
               <div className="project-folder-bar">
                 <div className="row gap-sm wrap" style={{ alignItems: 'center' }}>
@@ -380,7 +395,6 @@ export function Campaigns(): JSX.Element {
                     <thead>
                       <tr>
                         <th scope="col">{t('projects.studyColumn')}</th>
-                        <th scope="col">{t('common.host')}</th>
                         <th scope="col">{t('projects.objective')}</th>
                         <th scope="col">{t('projects.referenceTarget')}</th>
                         <th scope="col">{t('projects.status')}</th>
@@ -434,7 +448,6 @@ export function Campaigns(): JSX.Element {
                                 </div>
                               </div>
                             </td>
-                            <td className="muted">{hostLabel(t, effectiveHost(c))}</td>
                             <td className="muted">
                               {t(OBJECTIVES.find((o) => o.value === c.objective)?.label ?? 'projects.other')}
                             </td>
@@ -937,7 +950,6 @@ function StudyForm({
       productTarget: productTarget.trim(),
       objective,
       goal: goal.trim(),
-      host: { preset: 'agnostic' },
       labContext: {
         ...lab,
         baselineValue: baseline.trim() ? Number(baseline) : undefined,
@@ -967,7 +979,8 @@ function StudyForm({
       const campaign = await window.api.createCampaign(input)
       await refreshProjects()
       await selectCampaign(campaign.id)
-      setView('hosts')
+      // The study already shares the project's host and pathway; there is nothing left to choose here.
+      setView('dashboard')
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -1360,7 +1373,7 @@ function StudyForm({
             disabled={!validGoal || !validReference || submitting}
             onClick={() => void submit()}
           >
-            {submitting ? t('common.saving') : t('projects.saveAndChooseHost')}
+            {submitting ? t('common.saving') : t('projects.saveStudy')}
           </button>
         )}
       </div>

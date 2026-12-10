@@ -18,6 +18,7 @@ import {
   type UiLocale
 } from '@shared/domain'
 import type { EngineEvent } from '@shared/ipc'
+import { projectIdOf } from '@shared/studyTree'
 import { getProvider, getProviderProfile } from '@shared/providers'
 import { parseJsonLoose, type ChatTurnMessage, type LLMClient, type LLMResponse } from '../llm'
 import type { McpManager } from '../mcp/McpManager'
@@ -144,7 +145,8 @@ function buildSystemPrompt(
   locale: UiLocale | undefined,
   contextBlock: string,
   toolObservations: string[],
-  hasActiveCampaign: boolean,
+  /** Whether a study or a project is in view, so actions have something to act on. */
+  hasActiveScope: boolean,
   assistant: AssistantSettings
 ): string {
   const langRule =
@@ -164,15 +166,16 @@ function buildSystemPrompt(
     : ''
 
   const actionSpec = assistant.enableActionProposals
-    ? hasActiveCampaign
+    ? hasActiveScope
       ? `
 MUTATION & RESEARCH ORCHESTRATION PROPOSALS (HUMAN-IN-THE-LOOP):
 - You CANNOT mutate project state or start runs silently. When the scientist asks to continue running more research cycles, start a new/follow-up study, recommend/select a host or synthesis pathway, refine the research goal, shortlist/unshortlist a design, submit an expert review, propose a new design, record an experimental result, save a knowledge entry, update lab reference conditions, run a metabolic simulation, record a constructed strain, or regenerate the DBTL roadmap — OR when you have a concrete high-confidence action to suggest — emit one or more fenced \`\`\`action-proposal\`\`\` JSON blocks at the end of your reply so the UI renders a one-click confirmation card.
+- HOST AND PATHWAY ARE PROJECT-LEVEL DECISIONS: a project chooses its host and synthesis pathway once, and every study in it shares them. A \`recommend-host\` or \`recommend-pathway\` proposal changes the plan of the whole project. Never propose a host for a single study, and never suggest that a new study needs its own host.
 - AUTONOMOUS RESEARCH WORKFLOW:
   - When asked to summarize the project, continue research (e.g. "run 2 more cycles"), or start a new study based on existing work:
     1. Synthesize the current project's studies, top designs, wet-lab results, DBTL roadmaps, open gaps, and recent activity logs (using \`summarize_project_research\` and other tools).
     2. To execute additional research cycles on an existing study (including completed/stopped studies whose cycle budget was reached), ALWAYS emit \`continue-research\` with \`additionalCycles\` and a specific \`focus\` directive. NEVER substitute \`regenerate-overview\` when the user asks to run more research cycles — \`regenerate-overview\` only refreshes the summary roadmap without running any new generation/review/ranking/evolution cycles!
-    3. To launch a new study in the current project building on prior studies' findings, emit \`start-new-study\` with \`title\`, \`goal\`, \`includeProjectSummary: true\`, and \`startNow: true\`.
+    3. To launch a new study in the current project building on prior studies' findings, emit \`start-new-study\` with \`title\`, \`goal\`, \`includeProjectSummary: true\`, and \`startNow: true\`. It takes the project's host and pathway; omit \`host\` unless the project has no host yet.
 - Schema for each block:
 \`\`\`action-proposal
 {
@@ -183,7 +186,7 @@ MUTATION & RESEARCH ORCHESTRATION PROPOSALS (HUMAN-IN-THE-LOOP):
 \`\`\`
 - Supported payloads:
   - continue-research: { "campaignId": "<optional study id in project; defaults to active study>", "additionalCycles": 2, "focus": "Specific scientific focus/gaps to target in these cycles" }
-  - start-new-study: { "title": "New study title", "goal": "Clear research goal building on prior findings", "productTarget": "optional override", "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom"|"agnostic" }, "objective": "increase-titer"|"increase-rate"|"increase-yield"|"broaden-substrate"|"improve-tolerance"|"reduce-byproduct"|"improve-stability"|"other", "maxCycles": 12, "includeProjectSummary": true, "startNow": true }
+  - start-new-study: { "title": "New study title", "goal": "Clear research goal building on prior findings", "productTarget": "optional override", "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom"|"agnostic" } (only to give a project its first host; a different host is refused), "objective": "increase-titer"|"increase-rate"|"increase-yield"|"broaden-substrate"|"improve-tolerance"|"reduce-byproduct"|"improve-stability"|"other", "maxCycles": 12, "includeProjectSummary": true, "startNow": true }
   - recommend-host (select existing): { "optionId": "<exact host option id>" }
   - recommend-host (add & select new): { "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom", "customName": "only for custom", "strainBackground": "optional", "notes": "optional" }, "rationale": "why it fits", "limitations": "tradeoffs and gaps", "citations": [{"title": "...", "url": "https://..."}], "select": true }
   - recommend-pathway (select existing for current host): { "optionId": "<exact pathway option id>" }
@@ -211,7 +214,7 @@ RESEARCH ORCHESTRATION PROPOSALS (HUMAN-IN-THE-LOOP):
 \`\`\`
 - Supported payloads:
   - continue-research: { "campaignId": "<exact study id>", "additionalCycles": 2, "focus": "Specific scientific focus for these cycles" }
-  - start-new-study: { "projectId": "<optional project id>", "sourceCampaignId": "<optional study id to build on>", "title": "New study title", "goal": "Research goal", "productTarget": "Target product", "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom"|"agnostic" }, "maxCycles": 12, "includeProjectSummary": true, "startNow": true }
+  - start-new-study: { "projectId": "<optional project id>", "sourceCampaignId": "<optional study id to build on>", "title": "New study title", "goal": "Research goal", "productTarget": "Target product", "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom"|"agnostic" } (only to give a project its first host), "maxCycles": 12, "includeProjectSummary": true, "startNow": true }
 - Only reference exact IDs present in the context or tool outputs. Never invent IDs or DOIs.`
     : ''
 
@@ -426,6 +429,11 @@ export class ChatService {
     const conversationId = conversation.id
     const effectiveScopeId = conversation.scopeId
     const effectiveCampaignId = effectiveScopeId === CHAT_WORKSPACE_SCOPE ? null : effectiveScopeId
+    // The host and pathway belong to the project in view, so the assistant can
+    // discuss them before any study is selected.
+    const scopedStudy = effectiveCampaignId ? this.deps.store.getCampaign(effectiveCampaignId) : undefined
+    const viewedProjectId = input.context.projectId ?? (scopedStudy ? projectIdOf(scopedStudy) : null)
+    const activeProjectId = viewedProjectId && this.deps.store.getProject(viewedProjectId) ? viewedProjectId : null
 
     // Cancel any existing in-flight run for THIS conversation only; other conversations run in parallel.
     this.cancelStream(effectiveScopeId, conversationId)
@@ -493,6 +501,7 @@ export class ChatService {
               conversationId,
               assistantMessage.id,
               effectiveCampaignId,
+              activeProjectId,
               input.content,
               contextBlock,
               controller.signal,
@@ -516,7 +525,7 @@ export class ChatService {
         input.locale,
         contextBlock,
         observations,
-        Boolean(effectiveCampaignId ?? campaignId),
+        Boolean(effectiveCampaignId ?? campaignId ?? activeProjectId),
         assistant
       )
       const messages: ChatTurnMessage[] = [...history, { role: 'user', content: input.content }]
@@ -553,7 +562,8 @@ export class ChatService {
       const extracted = extractActionProposals(
         assistantMessage.content,
         effectiveCampaignId,
-        this.deps.store
+        this.deps.store,
+        activeProjectId
       )
       assistantMessage.content = extracted.displayContent
       if (assistant.enableActionProposals && extracted.proposals.length) {
@@ -671,6 +681,7 @@ export class ChatService {
     conversationId: string,
     messageId: string,
     campaignId: string | null,
+    projectId: string | null,
     question: string,
     contextBlock: string,
     signal: AbortSignal,
@@ -685,7 +696,8 @@ export class ChatService {
       literature: this.deps.literature,
       fullText: this.deps.fullText,
       assets: this.deps.assets,
-      mcp: this.deps.mcp
+      mcp: this.deps.mcp,
+      projectId
     }
     const toolOptions = {
       disabledTools: assistant.disabledTools,

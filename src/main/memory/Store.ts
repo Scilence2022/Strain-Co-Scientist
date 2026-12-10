@@ -80,6 +80,14 @@ import type {
   UpdateProjectInput
 } from '@shared/ipc'
 import type { KnowledgeEntry } from '@shared/knowledge'
+import {
+  adoptPlan,
+  mirrorPlan,
+  planFields,
+  readPlan,
+  type ProjectPlan
+} from '@shared/projectPlan'
+import { projectIdOf, studiesOfProject } from '@shared/studyTree'
 
 const MAX_EVENTS = 2000
 const PROJECT_SUBDIRS = ['literature', 'knowledge', 'models', 'data', 'exports', 'studies'] as const
@@ -157,6 +165,8 @@ export class Store {
   private chatFallbackCache = new Map<string, ChatMessage[]>()
   private chatConvFallbackCache: Map<string, ChatConversation> | null = null
   private dirty = new Set<string>()
+  /** Projects whose plan changed in memory and is not written to their folder yet. */
+  private dirtyProjects = new Set<string>()
   private flushTimer: NodeJS.Timeout | null = null
   private settings: AppSettings = structuredClone(DEFAULT_SETTINGS)
   private writes: Promise<unknown> = Promise.resolve()
@@ -360,13 +370,17 @@ export class Store {
         try {
           const onDisk = JSON.parse(readFileSync(metaFile, 'utf8')) as Partial<Project>
           if (onDisk.id === project.id && (onDisk.updatedAt ?? 0) >= project.updatedAt) {
+            // The plan is kept on the project. A manifest written before it moved there
+            // has none to contribute, and leaves it to the copy that has it.
+            const diskPlan = readPlan(onDisk)
             project = {
               ...project,
               title: typeof onDisk.title === 'string' && onDisk.title.trim() ? onDisk.title : project.title,
               productTarget: typeof onDisk.productTarget === 'string' && onDisk.productTarget.trim() ? onDisk.productTarget : project.productTarget,
               description: typeof onDisk.description === 'string' ? onDisk.description : undefined,
               createdAt: typeof onDisk.createdAt === 'number' ? onDisk.createdAt : project.createdAt,
-              updatedAt: typeof onDisk.updatedAt === 'number' ? onDisk.updatedAt : project.updatedAt
+              updatedAt: typeof onDisk.updatedAt === 'number' ? onDisk.updatedAt : project.updatedAt,
+              ...diskPlan
             }
           }
         } catch {
@@ -522,6 +536,42 @@ export class Store {
     for (const snap of this.cache.values()) {
       this.ensureProjectForCampaign(snap.campaign)
     }
+
+    // 5) A project owns the plan its studies share. One saved before the plan
+    //    moved up to the project takes over the plan its studies carried, and
+    //    every study is brought in line with its project's plan.
+    const campaigns = this.listCampaigns()
+    for (const project of this.projects.values()) {
+      if (this.adoptProjectPlan(project, campaigns)) {
+        this.dirtyProjects.add(project.id)
+      }
+      this.mirrorProjectStudies(project)
+    }
+  }
+
+  /**
+   * Give a project that has planned nothing the plan held by its studies, for
+   * data saved before the plan moved up to the project. Returns whether the
+   * project took one over.
+   */
+  private adoptProjectPlan(project: Project, studies: readonly Campaign[]): boolean {
+    const plan = adoptPlan(studies.filter((study) => projectIdOf(study) === project.id), project)
+    if (!plan) return false
+    Object.assign(project, structuredClone(plan))
+    return true
+  }
+
+  /** Copy a project's plan into each of its studies; returns those that changed. */
+  private mirrorProjectStudies(project: Project): Campaign[] {
+    const changed: Campaign[] = []
+    for (const snap of this.cache.values()) {
+      if (projectIdOf(snap.campaign) !== project.id) continue
+      if (mirrorPlan(snap.campaign, project)) {
+        this.markDirty(snap.campaign.id)
+        changed.push(snap.campaign)
+      }
+    }
+    return changed
   }
 
   private ensureProjectForCampaign(campaign: Campaign): Project {
@@ -638,32 +688,43 @@ export class Store {
         return structuredClone(updated)
       }
 
-      const manifest = join(updated.folderPath, 'project.json')
-      const info = await fs.lstat(manifest).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
-        throw error
-      })
-      if (!info?.isFile() || JSON.parse(await fs.readFile(manifest, 'utf8'))?.id !== projectId) {
-        throw new Error('The project folder is unavailable or no longer matches this project')
-      }
-
       // The portable manifest is authoritative. Do not show an edit that failed
       // to reach disk, or recreate a removed folder while saving metadata.
-      await this.atomicWrite(manifest, updated)
-      this.projects.set(projectId, updated)
-      // The registry and index are recoverable from the existing folder on
-      // restart. If a cache write fails, the committed edit still succeeded.
-      try {
-        this.sqlite?.upsertProject(updated)
-      } catch (err) {
-        console.warn('Project metadata saved, but the SQLite index could not be updated', err)
-      }
-      try {
-        await this.persistProjectsRegistry()
-      } catch (err) {
-        console.warn('Project metadata saved, but the local registry could not be updated', err)
-      }
+      await this.commitProject(updated)
       return structuredClone(updated)
+    })
+  }
+
+  /**
+   * Replace the plan every study of the project shares and copy it into those
+   * studies, in one turn of the write queue. `touchStudy` runs on each study of
+   * the project before it takes the new plan, e.g. to drop what it derived from
+   * the old one. Returns the updated project and its studies.
+   */
+  async saveProjectPlan(
+    projectId: string,
+    plan: ProjectPlan,
+    touchStudy?: (study: Campaign) => void
+  ): Promise<{ project: Project; studies: Campaign[] }> {
+    this.assertId(projectId)
+    const replacement = structuredClone(planFields(plan))
+    return this.enqueue(async () => {
+      const existing = this.projects.get(projectId)
+      if (!existing) throw new Error('Research project not found')
+      const next: Project = { ...existing, updatedAt: Math.max(Date.now(), existing.updatedAt + 1) }
+      delete next.host
+      delete next.engineering
+      delete next.literatureResearchByPathway
+      Object.assign(next, replacement)
+      // A legacy wrapper project has no folder of its own: its studies carry the plan.
+      if (this.explicitProjectIds.has(projectId)) await this.commitProject(next)
+      else this.projects.set(projectId, next)
+      const studies = studiesOfProject(this.listCampaigns(), projectId)
+      for (const study of studies) {
+        touchStudy?.(study)
+        if (mirrorPlan(study, next)) this.markDirty(study.id)
+      }
+      return { project: structuredClone(next), studies: studies.map((study) => structuredClone(study)) }
     })
   }
 
@@ -702,6 +763,7 @@ export class Store {
       }
       this.projects.delete(projectId)
       this.explicitProjectIds.delete(projectId)
+      this.dirtyProjects.delete(projectId)
       this.sqlite?.deleteProject(projectId)
       await fs.rm(join(this.chatDir, `${projectId}.json`), { force: true }).catch(() => {})
       if (isExplicit) {
@@ -743,7 +805,8 @@ export class Store {
         title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : basename(resolved),
         productTarget: typeof raw.productTarget === 'string' && raw.productTarget.trim() ? raw.productTarget.trim() : basename(resolved),
         ...(typeof raw.description === 'string' && raw.description.trim() ? { description: raw.description.trim() } : {}),
-        folderPath: resolved
+        folderPath: resolved,
+        ...readPlan(raw)
       }
 
       // Preflight every managed path and study before updating any project metadata.
@@ -777,6 +840,12 @@ export class Store {
         }
       }
 
+      // A folder saved before the plan moved up to the project carries no plan
+      // of its own: the plan its studies held becomes the project's, so that
+      // the manifest written below is complete and the studies already follow it.
+      this.adoptProjectPlan(project, [...studies.values()].map((snap) => snap.campaign))
+      for (const snap of studies.values()) mirrorPlan(snap.campaign, project)
+
       await this.scaffoldProjectFolder(resolved)
       await this.atomicWrite(metaPath, project)
       this.projects.set(project.id, project)
@@ -792,6 +861,8 @@ export class Store {
         this.cache.set(id, snap)
         studiesLoaded++
       }
+      // Studies of the folder that were loaded earlier follow the project's plan as well.
+      this.mirrorProjectStudies(project)
 
       // Sync project knowledge into SQLite FTS5 if present.
       const knowledgeFile = join(resolved, 'knowledge', 'entries.json')
@@ -834,6 +905,37 @@ export class Store {
     await Promise.all(PROJECT_SUBDIRS.map((sub) => fs.mkdir(join(folderPath, sub), { recursive: true })))
   }
 
+  /**
+   * Commit a project's metadata and plan as far as the portable manifest in its
+   * folder: the manifest is written first and must still belong to this
+   * project, the in-memory project follows, and the SQLite index and the local
+   * registry are updated as the caches a restart rebuilds from the folder.
+   */
+  private async commitProject(project: Project): Promise<void> {
+    const manifest = join(project.folderPath, 'project.json')
+    const info = await fs.lstat(manifest).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+      throw error
+    })
+    if (!info?.isFile() || JSON.parse(await fs.readFile(manifest, 'utf8'))?.id !== project.id) {
+      throw new Error('The project folder is unavailable or no longer matches this project')
+    }
+    await this.atomicWrite(manifest, project)
+    this.projects.set(project.id, project)
+    // The registry and index are recoverable from the existing folder on
+    // restart. If a cache write fails, the committed edit still succeeded.
+    try {
+      this.sqlite?.upsertProject(project)
+    } catch (err) {
+      console.warn('Project metadata saved, but the SQLite index could not be updated', err)
+    }
+    try {
+      await this.persistProjectsRegistry()
+    } catch (err) {
+      console.warn('Project metadata saved, but the local registry could not be updated', err)
+    }
+  }
+
   private async persistProjectsRegistry(): Promise<void> {
     const list = Array.from(this.explicitProjectIds)
       .map((id) => this.projects.get(id))
@@ -870,6 +972,13 @@ export class Store {
       campaign.studyFolderName = existing.campaign.studyFolderName
     }
     const project = this.ensureProjectForCampaign(campaign)
+    // A study written into a project that has planned nothing hands its plan up
+    // to the project; from then on the project's plan is what every study carries.
+    if (this.adoptProjectPlan(project, [campaign])) {
+      this.dirtyProjects.add(project.id)
+      this.mirrorProjectStudies(project)
+    }
+    mirrorPlan(campaign, project)
     if (this.explicitProjectIds.has(project.id) && !campaign.studyFolderName) {
       campaign.studyFolderName = uniqueFolderSlug(
         join(project.folderPath, 'studies'),
@@ -1512,6 +1621,18 @@ export class Store {
       this.flushTimer = null
     }
     await this.enqueue(async () => {
+      for (const projectId of this.dirtyProjects) {
+        this.dirtyProjects.delete(projectId)
+        const project = this.projects.get(projectId)
+        if (!project || !this.explicitProjectIds.has(projectId)) continue
+        try {
+          await this.commitProject(project)
+        } catch (err) {
+          // Nothing is lost: the studies still carry the plan a project took over
+          // from them, and the next start takes it over again.
+          console.warn(`Could not write the plan of project ${projectId} to its folder`, err)
+        }
+      }
       const ids = Array.from(this.dirty)
       for (const id of ids) {
         const snap = this.cache.get(id)
