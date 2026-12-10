@@ -1,5 +1,5 @@
 import MiniSearch from 'minisearch'
-import type { CampaignSnapshot, ExperimentalResult, Review, StrainDesign } from '@shared/domain'
+import type { Campaign, CampaignSnapshot, ExperimentalResult, Review, StrainDesign } from '@shared/domain'
 import type { KnowledgeEntry, KnowledgeEntryKind, KnowledgeEntryStatus } from '@shared/knowledge'
 import { knowledgeScope } from '@shared/knowledge'
 import type { LiteratureFullTextResult, LiteraturePassageMatch, LiteratureRecord } from '@shared/literature'
@@ -35,8 +35,8 @@ function lines(parts: (string | undefined)[]): string {
 }
 
 export function knowledgeRecords(
-  { campaign, designs, results, reviews, metaReviews }: Pick<CampaignSnapshot,
-    'campaign' | 'designs' | 'results' | 'reviews' | 'metaReviews'>,
+  { campaign, designs, results, reviews, metaReviews }: Pick<CampaignSnapshot, 'designs' | 'results' | 'reviews' | 'metaReviews'> &
+    { campaign: Pick<Campaign, 'id' | 'engineering'> },
   literature: readonly LiteratureRecord[],
   entries: readonly KnowledgeEntry[],
   t: Translate

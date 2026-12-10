@@ -367,7 +367,7 @@ export const ipcArguments = {
   runDesignSimulation: z.tuple([id, id]),
   startCampaign: z.tuple([id]), pauseCampaign: z.tuple([id]), resumeCampaign: z.tuple([id]), stopCampaign: z.tuple([id]), reopenCampaign: z.tuple([id]),
   updateLabContext: z.tuple([id, labContextSchema]),
-  regenerateOverview: z.tuple([id]), refineGoal: z.tuple([id, required]), flagDesign: z.tuple([id, z.boolean()]),
+  regenerateOverview: z.tuple([id]), refineGoal: z.tuple([id, required]), flagDesign: z.tuple([id, id, z.boolean()]),
   submitExpertDesign: z.tuple([z.object({ campaignId: id, title: required, summary: required, chassis: text, mechanism: text, predictedEffect: text, metabolicTargets: metabolicTargets.optional(),
     interventions: z.array(z.object({ type: z.enum(Object.keys(INTERVENTION_LABELS) as [string, ...string[]]), targets: strings, details: text })).max(1000) })]),
   submitExpertReview: z.tuple([z.object({ campaignId: id, designId: id, verdict: z.enum(['pass', 'revise', 'reject']), narrative: required, scores, author: text })]),

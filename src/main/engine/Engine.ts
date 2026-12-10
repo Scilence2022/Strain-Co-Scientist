@@ -200,7 +200,7 @@ export class Engine {
       executors: {
         updateEngineeringPlan: (campaignId, decision) => this.updateEngineeringPlan(campaignId, decision),
         refineGoal: (campaignId, addendum) => this.refineGoal(campaignId, addendum),
-        flagDesign: (designId, flagged) => this.flagDesign(designId, flagged),
+        flagDesign: (campaignId, designId, flagged) => this.flagDesign(campaignId, designId, flagged),
         submitExpertReview: (input) => this.submitExpertReview(input),
         submitExpertDesign: (input) => this.submitExpertDesign(input),
         recordExperimentalResult: (input) => this.recordExperimentalResult(input),
@@ -425,7 +425,8 @@ export class Engine {
     this.fullText.forget(projectId)
     try {
       for (const study of studies) {
-        await this.stopCampaign(study.id)
+        if (deleteFiles) await this.stopCampaign(study.id)
+        else await this.pauseCampaign(study.id)
       }
       await this.store.deleteProject(projectId, deleteFiles)
       for (const scopeId of chatScopes) {
@@ -1001,8 +1002,8 @@ export class Engine {
     return review
   }
 
-  flagDesign(designId: string, flagged: boolean): StrainDesign {
-    const design = this.findDesign(designId)
+  flagDesign(campaignId: string, designId: string, flagged: boolean): StrainDesign {
+    const design = this.store.getDesign(campaignId, designId)
     if (!design) throw new Error('design not found')
     if (design.status !== 'active' && design.status !== 'flagged') throw new Error('Only reviewed, active designs can be flagged')
     design.status = flagged ? 'flagged' : 'active'
@@ -1398,14 +1399,6 @@ export class Engine {
       campaignId, cycle, at, nPairs: 0, signedBias: 0, meanAbsError: 0, spearman: 0, biasByInterventionType: {}
     }
     this.ctx.addCalibration(profile)
-  }
-
-  private findDesign(designId: string): StrainDesign | undefined {
-    for (const c of this.store.listCampaigns()) {
-      const d = this.store.getDesign(c.id, designId)
-      if (d) return d
-    }
-    return undefined
   }
 
   async shutdown(): Promise<void> {

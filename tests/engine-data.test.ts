@@ -37,6 +37,16 @@ afterEach(async () => {
 })
 
 describe('campaign data consistency', () => {
+  it('flags only the requested study when an archive copy has the same design ID', async () => {
+    const { engine, snap } = await setup()
+    const archive = await engine.exportProjectArchive(snap.campaign.id)
+    const { campaign: copy } = await engine.importProjectArchive(archive.contents)
+    engine.flagDesign(snap.campaign.id, 'a', true)
+    expect(engine.getSnapshot(snap.campaign.id)?.designs[0].status).toBe('flagged')
+    expect(engine.getSnapshot(copy.id)?.designs[0].status).toBe('active')
+    expect(() => engine.flagDesign('missing-study', 'a', false)).toThrow('design not found')
+  })
+
   it('replays drawn matches without assigning a winner and pushes the corrected match', async () => {
     const { engine, events, snap } = await setup()
     snap.campaign.tournamentConfig.tieHandling = 'draw'
@@ -59,7 +69,7 @@ describe('campaign data consistency', () => {
     const reloaded = new Engine(() => {}, saved.root)
     saved.engine = reloaded
     expect(reloaded.getSnapshot('campaign1')!.results[0]).toMatchObject(input)
-    expect(() => reloaded.flagDesign('a', true)).toThrow('Only reviewed, active designs')
+    expect(() => reloaded.flagDesign('campaign1', 'a', true)).toThrow('Only reviewed, active designs')
   })
 
   it('updates legacy project reference conditions without rewriting old results or predictions', async () => {

@@ -81,7 +81,7 @@ const api: PreloadBridge = {
   refineGoal: (id, addendum) => ipcRenderer.invoke('refineGoal', id, addendum),
   submitExpertDesign: (input) => ipcRenderer.invoke('submitExpertDesign', input),
   submitExpertReview: (input) => ipcRenderer.invoke('submitExpertReview', input),
-  flagDesign: (designId, flagged) => ipcRenderer.invoke('flagDesign', designId, flagged),
+  flagDesign: (campaignId, designId, flagged) => ipcRenderer.invoke('flagDesign', campaignId, designId, flagged),
 
   recordExperimentalResult: (input) => ipcRenderer.invoke('recordExperimentalResult', input),
   importExperimentalBatch: (campaignId, inputs) =>

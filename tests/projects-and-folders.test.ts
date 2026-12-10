@@ -36,6 +36,82 @@ async function makeTempDir(prefix = 'scs-projects-'): Promise<string> {
 }
 
 describe('independent project folders and multi-study architecture', () => {
+  it('writes separate portable snapshots for same-title studies created before a flush', async () => {
+    const root = await makeTempDir()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const project = await store.createProject({ title: 'Project', productTarget: 'Demo' })
+    const first = store.upsertCampaign({ ...campaign('first'), projectId: project.id })
+    const second = store.upsertCampaign({ ...campaign('second'), projectId: project.id })
+    await store.flush()
+
+    expect(first.studyFolderName).not.toBe(second.studyFolderName)
+    await store.deleteCampaign(first.id)
+    const portable = new Store(await makeTempDir())
+    cleanup.stores.push(portable)
+    await portable.attachProjectFolder(project.folderPath)
+    expect(portable.listCampaigns().map(({ id }) => id)).toEqual([second.id])
+  })
+
+  it('preserves a sibling manifest when an old snapshot points at the same study folder', async () => {
+    const root = await makeTempDir()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const project = await store.createProject({ title: 'Project', productTarget: 'Demo' })
+    const first = store.upsertCampaign({ ...campaign('first'), projectId: project.id })
+    const second = store.upsertCampaign({ ...campaign('second'), projectId: project.id })
+    await store.close()
+    const sharedFolderName = second.studyFolderName!
+    const firstPath = join(project.folderPath, 'studies', first.studyFolderName!)
+    await rm(firstPath, { recursive: true })
+    const sqlite = SqliteStorage.open(root)!
+    const existing = sqlite.listCampaignSnapshots().find((snap) => snap.campaign.id === first.id)!
+    existing.campaign.studyFolderName = sharedFolderName
+    sqlite.upsertCampaignSnapshot(existing)
+    sqlite.close()
+    const reopened = new Store(root)
+    cleanup.stores.push(reopened)
+    await reopened.deleteCampaign(first.id)
+    await reopened.flush()
+
+    const portable = new Store(await makeTempDir())
+    cleanup.stores.push(portable)
+    await portable.attachProjectFolder(project.folderPath)
+    expect(portable.listCampaigns().map(({ id }) => id)).toEqual([second.id])
+  })
+
+  it.each(['SQLite', 'JSON'])('keeps legacy files during unlink and reopens them on request with %s storage', async (backend) => {
+    if (backend === 'JSON') vi.spyOn(SqliteStorage, 'open').mockReturnValue(null)
+    const root = await makeTempDir()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const first = store.upsertCampaign(campaign('legacy'))
+    const second = store.upsertCampaign({ ...campaign('legacy-child'), projectId: first.id })
+    const directory = store.projectDirectory(first.id)
+    const knowledge = new KnowledgeEntries(store)
+    await knowledge.save(first.id, { statement: 'Local example', kind: 'finding', status: 'active', sources: [] })
+
+    await store.deleteProject(first.id, false)
+    expect(await readdir(directory)).toEqual(expect.arrayContaining(['snapshot.json', 'knowledge', 'studies']))
+    expect(store.listProjects()).toEqual([])
+    await store.close()
+
+    const reopened = new Store(root)
+    cleanup.stores.push(reopened)
+    expect(reopened.listProjects()).toEqual([])
+    expect(reopened.listCampaigns()).toEqual([])
+    expect((await reopened.attachProjectFolder(directory)).studiesLoaded).toBe(2)
+    expect(reopened.listCampaigns().map(({ id }) => id).sort()).toEqual([first.id, second.id])
+    expect((await new KnowledgeEntries(reopened).list(first.id))[0]?.statement).toBe('Local example')
+    await reopened.close()
+
+    const reattached = new Store(root)
+    cleanup.stores.push(reattached)
+    expect(reattached.listCampaigns().map(({ id }) => id).sort()).toEqual([first.id, second.id])
+    await reattached.deleteProject(first.id, true)
+    expect(existsSync(directory)).toBe(false)
+  })
+
   it('scaffolds an independent human-readable project folder and stores multiple studies under studies/', async () => {
     const root = await makeTempDir()
     const store = new Store(root)

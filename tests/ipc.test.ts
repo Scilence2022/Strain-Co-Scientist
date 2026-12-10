@@ -64,6 +64,16 @@ describe('privileged IPC boundary', () => {
     expect(removeProposal).toHaveBeenCalledWith('campaign1', 'proposal1')
   })
 
+  it('passes the study ID through the flag design IPC handler', async () => {
+    const flagDesign = vi.fn()
+    registerIpc({ flagDesign } as unknown as Engine, () => true)
+    const handler = state.handlers.get('flagDesign')!
+    await expect(handler({}, 'design1', true)).rejects.toThrow('Invalid flagDesign request')
+    expect(flagDesign).not.toHaveBeenCalled()
+    await handler({}, 'study1', 'design1', true)
+    expect(flagDesign).toHaveBeenCalledWith('study1', 'design1', true)
+  })
+
   it('exposes system storage status, maintenance channels, and validates simulation sidecar test payloads', async () => {
     const getSystemStatus = vi.fn(async () => ({
       storageBackend: 'sqlite',

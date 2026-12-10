@@ -64,7 +64,7 @@ export function ExpertView(): JSX.Element {
                 <button
                   className="btn btn-sm btn-ghost"
                   onClick={async () => {
-                    await window.api.flagDesign(d.id, false)
+                    await window.api.flagDesign(d.campaignId, d.id, false)
                     refreshSnapshot()
                   }}
                 >
@@ -88,7 +88,7 @@ export function ExpertView(): JSX.Element {
                 <button
                   className="btn btn-sm btn-ghost"
                   onClick={async () => {
-                    await window.api.flagDesign(d.id, d.status !== 'flagged')
+                    await window.api.flagDesign(d.campaignId, d.id, d.status !== 'flagged')
                     refreshSnapshot()
                   }}
                 >

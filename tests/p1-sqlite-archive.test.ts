@@ -61,8 +61,10 @@ describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', ()
     // Confirm SQLite database file exists and cross-project FTS5 finds both design and shared knowledge.
     expect((await stat(join(root, 'strain-co-scientist.db'))).isFile()).toBe(true)
     const hits = store.searchGlobal('HMG-CoA')
-    expect(hits.some((h) => h.kind === 'design' && h.campaignId === 'proj1')).toBe(true)
-    expect(hits.some((h) => h.kind === 'knowledge' && h.campaignId === '__shared__')).toBe(true)
+    expect(hits).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'design', campaignId: 'proj1', owner: { kind: 'study', id: 'proj1' } }),
+      expect.objectContaining({ kind: 'knowledge', campaignId: '__shared__', owner: { kind: 'shared' } })
+    ]))
 
     // Verify storage stats, FTS5 rebuild, and SQLite VACUUM compaction.
     const stats = await store.getStorageStats()
@@ -105,6 +107,9 @@ describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', ()
     const c = campaign('orig1')
     c.title = 'Lycopene Chassis Study'
     store.upsertCampaign(c)
+    store.recordUsage(c.id, 'generation', { inputTokens: 11, outputTokens: 2, cacheReadTokens: 4 })
+    store.recordUsage(c.id, 'generation', { inputTokens: 13, outputTokens: 4, cacheCreationTokens: 3 })
+    store.recordUsage(c.id, 'reflection', { inputTokens: 7, outputTokens: 1 })
     store.upsertDesign({ ...design('d1', 'orig1'), title: 'Balance idi and dxs' })
     store.addResult({
       id: 'r1',
@@ -142,11 +147,39 @@ describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', ()
     expect(snap.designs).toHaveLength(1)
     expect(snap.designs[0].campaignId).toBe(imported.campaign.id)
     expect(snap.results[0].campaignId).toBe(imported.campaign.id)
+    expect(snap.usage).toMatchObject({
+      calls: 3, inputTokens: 31, outputTokens: 7, cacheReadTokens: 4, cacheCreationTokens: 3,
+      byAgent: { generation: { calls: 2 }, reflection: { calls: 1 } }
+    })
     expect((await knowledge.list(imported.campaign.id))[0].statement).toContain('Excess dxs')
     expect((await literature.list(imported.campaign.id))[0].doi).toBe('10.1000/lycopene')
 
+    const legacy = JSON.parse(contents)
+    delete legacy.snapshot.usage.inputTokens
+    const { campaign: legacyCopy } = await importProjectArchive(store, knowledge, literature, JSON.stringify(legacy))
+    expect(store.getUsage(legacyCopy.id)).toEqual(snap.usage)
+
+    const directory = store.projectDirectory(imported.campaign.id)
+    await store.deleteProject(imported.campaign.id, false)
+    expect((await stat(join(directory, 'snapshot.json'))).isFile()).toBe(true)
+    expect(store.getSnapshot(imported.campaign.id)).toBeNull()
+
     await expect(importProjectArchive(store, knowledge, literature, '{"bad":true}'))
       .rejects.toThrow('Strain Co-Scientist archive format')
+  })
+
+  it('returns project ownership for a knowledge hit with global and study-filtered search', async () => {
+    const store = new Store(await makeRoot())
+    cleanup.stores.push(store)
+    const project = await store.createProject({ title: 'Project fixture', productTarget: 'Demo' })
+    const study = store.upsertCampaign({ ...campaign('study'), projectId: project.id })
+    const knowledge = new KnowledgeEntries(store)
+    const [entry] = await knowledge.save(project.id, { statement: 'Project-only fixture evidence', kind: 'finding', status: 'active', sources: [] })
+    for (const campaignId of [undefined, study.id]) {
+      expect(store.searchGlobal('fixture evidence', { campaignId })).toEqual([
+        expect.objectContaining({ recordId: entry.id, kind: 'knowledge', owner: { kind: 'project', id: project.id } })
+      ])
+    }
   })
 
   it('imports into a separate project without rewriting the source study or its archive references', async () => {

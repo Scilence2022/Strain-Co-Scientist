@@ -440,7 +440,7 @@ export class SqliteStorage {
     })
   }
 
-  searchGlobal(query: string, opts: { campaignId?: string; limit?: number } = {}): GlobalSearchHit[] {
+  searchGlobal(query: string, opts: { campaignId?: string; projectId?: string; limit?: number } = {}): GlobalSearchHit[] {
     if (this.closed) return []
     const ftsQuery = buildFtsQuery(query)
     if (!ftsQuery) return []
@@ -451,7 +451,7 @@ export class SqliteStorage {
                snippet(search_fts, 5, '[', ']', '…', 24) AS snippet,
                bm25(search_fts, 2.0, 1.0) AS rank
         FROM search_fts
-        WHERE search_fts MATCH ? AND (campaign_id = ? OR campaign_id = '__shared__')
+        WHERE search_fts MATCH ? AND (campaign_id = ? OR (kind = 'knowledge' AND campaign_id IN (?, '__shared__')))
         ORDER BY rank
         LIMIT ?
       `
@@ -465,18 +465,26 @@ export class SqliteStorage {
         LIMIT ?
       `
     const rows = opts.campaignId
-      ? this.db.prepare(sql).all(ftsQuery, opts.campaignId, limit)
+      ? this.db.prepare(sql).all(ftsQuery, opts.campaignId, opts.projectId ?? opts.campaignId, limit)
       : this.db.prepare(sql).all(ftsQuery, limit)
 
-    return rows.map((row) => ({
-      recordId: String(row.record_id),
-      kind: row.kind as GlobalSearchHit['kind'],
-      campaignId: String(row.campaign_id),
-      campaignTitle: String(row.campaign_title),
-      title: String(row.title),
-      snippet: String(row.snippet || row.title).slice(0, 260),
-      score: Math.round(Math.abs(Number(row.rank) || 0) * 1000) / 1000
-    }))
+    return rows.map((row): GlobalSearchHit => {
+      const id = String(row.campaign_id)
+      const kind = row.kind as GlobalSearchHit['kind']
+      const owner: GlobalSearchHit['owner'] = kind === 'knowledge'
+        ? (id === '__shared__' ? { kind: 'shared' } : { kind: 'project', id })
+        : { kind: 'study', id }
+      return {
+        recordId: String(row.record_id),
+        kind,
+        owner,
+        campaignId: id,
+        campaignTitle: String(row.campaign_title),
+        title: String(row.title),
+        snippet: String(row.snippet || row.title).slice(0, 260),
+        score: Math.round(Math.abs(Number(row.rank) || 0) * 1000) / 1000
+      }
+    })
   }
 
   listChatConversations(

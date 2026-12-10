@@ -126,13 +126,11 @@ function normalizeUsageCounter(raw: Partial<UsageCounter> | undefined): UsageCou
 
 function normalizeUsageTotals(raw: Partial<UsageTotals> | undefined): UsageTotals {
   const base = normalizeUsageCounter(raw)
-  const byAgent: Partial<Record<AgentRole, UsageCounter>> = {}
-  if (raw?.byAgent && typeof raw.byAgent === 'object') {
-    for (const [role, counter] of Object.entries(raw.byAgent)) {
-      if (counter && typeof counter === 'object') {
-        byAgent[role as AgentRole] = normalizeUsageCounter(counter)
-      }
-    }
+  const byAgent = Object.fromEntries(Object.entries(raw?.byAgent ?? {})
+    .filter(([, counter]) => counter && typeof counter === 'object')
+    .map(([role, counter]) => [role, normalizeUsageCounter(counter)]))
+  for (const key of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens'] as const) {
+    if (raw?.[key] === undefined) base[key] = Object.values(byAgent).reduce((total, counter) => total + counter[key], 0)
   }
   return { ...base, byAgent }
 }
@@ -156,6 +154,23 @@ function normalizeSnapshot(snap: CampaignSnapshot): CampaignSnapshot {
   return snap
 }
 
+function recoverInterrupted(snap: CampaignSnapshot): boolean {
+  let recovered = false
+  if (snap.campaign.status === 'running') {
+    snap.campaign.status = 'paused'
+    recovered = true
+  }
+  for (const task of snap.tasks) {
+    if (task.state === 'queued' || task.state === 'running') {
+      task.state = 'cancelled'
+      task.finishedAt = Date.now()
+      task.error = 'Interrupted by application shutdown or restart'
+      recovered = true
+    }
+  }
+  return recovered
+}
+
 export class Store {
   private root: string
   private rootOverridden: boolean
@@ -163,6 +178,8 @@ export class Store {
   private chatDir: string
   private settingsPath: string
   private projectsRegistryPath: string
+  private unlinkedLegacyProjectsPath: string
+  private unlinkedLegacyProjects = new Set<string>()
   private projects = new Map<string, Project>()
   private explicitProjectIds = new Set<string>()
   private cache = new Map<string, CampaignSnapshot>()
@@ -186,6 +203,7 @@ export class Store {
     this.chatDir = join(this.root, 'chat')
     this.settingsPath = join(this.root, 'settings.json')
     this.projectsRegistryPath = join(this.root, 'projects.json')
+    this.unlinkedLegacyProjectsPath = join(this.root, 'unlinked-legacy-projects.json')
     mkdirSync(this.campaignsDir, { recursive: true })
     this.sqlite = SqliteStorage.open(this.root)
     this.loadAll()
@@ -364,6 +382,14 @@ export class Store {
         this.settings = structuredClone(DEFAULT_SETTINGS)
       }
     }
+    if (existsSync(this.unlinkedLegacyProjectsPath)) {
+      try {
+        const ids: unknown = JSON.parse(readFileSync(this.unlinkedLegacyProjectsPath, 'utf8'))
+        if (Array.isArray(ids)) this.unlinkedLegacyProjects = new Set(ids.filter((id) => typeof id === 'string'))
+      } catch (error) {
+        console.error('Could not load unlinked legacy projects', error)
+      }
+    }
     // 0) Load explicit Projects from SQLite + projects.json registry.
     const registerExplicitProject = (raw: Project): void => {
       if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || typeof raw.folderPath !== 'string') return
@@ -426,28 +452,12 @@ export class Store {
     }
 
     // 1) Load campaigns persisted in SQLite (primary indexed store when available).
-    const recoverInterrupted = (snap: CampaignSnapshot): boolean => {
-      let recovered = false
-      if (snap.campaign.status === 'running') {
-        snap.campaign.status = 'paused'
-        recovered = true
-      }
-      for (const task of snap.tasks) {
-        if (task.state === 'queued' || task.state === 'running') {
-          task.state = 'cancelled'
-          task.finishedAt = Date.now()
-          task.error = 'Interrupted by application shutdown or restart'
-          recovered = true
-        }
-      }
-      return recovered
-    }
-
     if (this.sqlite) {
       for (const rawSnap of this.sqlite.listCampaignSnapshots()) {
         try {
           const snap = normalizeSnapshot(rawSnap)
           this.assertId(snap.campaign.id)
+          if (this.unlinkedLegacyProjects.has(projectIdOf(snap.campaign))) continue
           const recovered = recoverInterrupted(snap)
           this.cache.set(snap.campaign.id, snap)
           if (recovered) this.markDirty(snap.campaign.id)
@@ -492,54 +502,34 @@ export class Store {
       }
     }
 
-    // 3) Scan legacy snapshot.json directories and migrate any missing or newer snapshots into SQLite.
-    if (existsSync(this.campaignsDir)) {
-      for (const dir of readdirSync(this.campaignsDir)) {
-        const file = join(this.campaignsDir, dir, 'snapshot.json')
-        if (existsSync(file)) {
-          try {
-            const snap = normalizeSnapshot(JSON.parse(readFileSync(file, 'utf8')) as CampaignSnapshot)
-            this.assertId(snap.campaign.id)
-            if (snap.campaign.id !== dir) throw new Error('Campaign directory does not match its id')
-            const existing = this.cache.get(snap.campaign.id)
-            if (!existing || existing.campaign.updatedAt < snap.campaign.updatedAt) {
-              const recovered = recoverInterrupted(snap)
-              this.cache.set(snap.campaign.id, snap)
-              this.sqlite?.upsertCampaignSnapshot(snap)
-              if (recovered) this.markDirty(snap.campaign.id)
-            }
-          } catch (err) {
-            console.error(`Could not load campaign snapshot: ${file}`, err)
-          }
-        }
-        // Also scan any secondary studies added to a legacy-wrapped project folder.
-        const legacyStudiesDir = join(this.campaignsDir, dir, 'studies')
-        if (existsSync(legacyStudiesDir)) {
-          for (const sub of readdirSync(legacyStudiesDir)) {
-            const studyFile = join(legacyStudiesDir, sub, 'study.json')
-            if (!existsSync(studyFile)) continue
-            try {
-              const snap = normalizeSnapshot(JSON.parse(readFileSync(studyFile, 'utf8')) as CampaignSnapshot)
-              this.assertId(snap.campaign.id)
-              snap.campaign.projectId = snap.campaign.projectId || dir
-              snap.campaign.studyFolderName = sub
-              const existing = this.cache.get(snap.campaign.id)
-              if (existing && existing.campaign.updatedAt >= snap.campaign.updatedAt) continue
-              const recovered = recoverInterrupted(snap)
-              this.cache.set(snap.campaign.id, snap)
-              this.sqlite?.upsertCampaignSnapshot(snap)
-              if (recovered) this.markDirty(snap.campaign.id)
-            } catch (err) {
-              console.error(`Could not load legacy study snapshot: ${studyFile}`, err)
-            }
-          }
-        }
+    // Load legacy snapshots unless the user previously unlinked their folder.
+    for (const dir of readdirSync(this.campaignsDir, { withFileTypes: true })) {
+      if (!dir.isDirectory() || this.unlinkedLegacyProjects.has(dir.name)) continue
+      for (const snap of this.readLegacySnapshots(dir.name)) {
+        if (this.unlinkedLegacyProjects.has(projectIdOf(snap.campaign))) continue
+        const existing = this.cache.get(snap.campaign.id)
+        if (existing && existing.campaign.updatedAt >= snap.campaign.updatedAt) continue
+        const recovered = recoverInterrupted(snap)
+        this.cache.set(snap.campaign.id, snap)
+        this.sqlite?.upsertCampaignSnapshot(snap)
+        if (recovered) this.markDirty(snap.campaign.id)
       }
     }
 
-    // 4) Backfill implicit Project wrappers for legacy campaigns without an explicit Project.
+    // Backfill wrappers and repair folder collisions from older releases on the next flush.
+    const assignedStudyFolders = new Map<string, string>()
     for (const snap of this.cache.values()) {
-      this.ensureProjectForCampaign(snap.campaign)
+      const project = this.ensureProjectForCampaign(snap.campaign)
+      const { id, studyFolderName } = snap.campaign
+      if (studyFolderName) {
+        const key = join(project.folderPath, 'studies', studyFolderName.toLowerCase())
+        const previous = assignedStudyFolders.get(key)
+        if (previous) {
+          this.markDirty(id)
+          this.markDirty(previous)
+        }
+        assignedStudyFolders.set(key, id)
+      }
     }
 
     // 5) A project owns the plan its studies share. One saved before the plan
@@ -552,6 +542,32 @@ export class Store {
       }
       this.mirrorProjectStudies(project)
     }
+  }
+
+  private readLegacySnapshots(projectId: string): CampaignSnapshot[] {
+    const directory = join(this.campaignsDir, projectId)
+    const studiesDir = join(directory, 'studies')
+    const files: Array<{ file: string; studyFolderName?: string }> = [{ file: join(directory, 'snapshot.json') }]
+    if (lstatSync(studiesDir, { throwIfNoEntry: false })?.isDirectory()) {
+      for (const entry of readdirSync(studiesDir, { withFileTypes: true })) {
+        if (entry.isDirectory()) files.push({ file: join(studiesDir, entry.name, 'study.json'), studyFolderName: entry.name })
+      }
+    }
+    const snapshots: CampaignSnapshot[] = []
+    for (const { file, studyFolderName } of files) {
+      try {
+        if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) continue
+        const snap = normalizeSnapshot(JSON.parse(readFileSync(file, 'utf8')) as CampaignSnapshot)
+        this.assertId(snap.campaign.id)
+        if (!studyFolderName && snap.campaign.id !== projectId) throw new Error('Campaign directory does not match its id')
+        snap.campaign.projectId ||= projectId
+        snap.campaign.studyFolderName = studyFolderName
+        snapshots.push(snap)
+      } catch (error) {
+        console.error(`Could not load legacy study snapshot: ${file}`, error)
+      }
+    }
+    return snapshots
   }
 
   /**
@@ -739,26 +755,31 @@ export class Store {
       const project = this.projects.get(projectId)
       if (!project) return []
       const isExplicit = this.explicitProjectIds.has(projectId)
-      if (isExplicit && deleteFiles && existsSync(project.folderPath)) {
+      const studies = [...this.cache.values()].filter(({ campaign }) => projectIdOf(campaign) === projectId)
+      const studyIds = studies.map(({ campaign }) => campaign.id)
+      if (deleteFiles && lstatSync(project.folderPath, { throwIfNoEntry: false })) {
         const actual = realpathSync(project.folderPath)
         const metaPath = join(actual, 'project.json')
-        const marker = lstatSync(metaPath, { throwIfNoEntry: false })
+        const matchesProject = isExplicit
+          ? lstatSync(metaPath, { throwIfNoEntry: false })?.isFile() && JSON.parse(readFileSync(metaPath, 'utf8'))?.id === projectId
+          : actual === join(realpathSync(this.campaignsDir), projectId)
         const nestedPath = (target: string) => {
           const rel = relative(actual, realpathSync(target))
           return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`)
         }
-        if (lstatSync(project.folderPath).isSymbolicLink() || !marker?.isFile() ||
-            JSON.parse(readFileSync(metaPath, 'utf8'))?.id !== projectId ||
-            nestedPath(this.root) ||
+        if (lstatSync(project.folderPath).isSymbolicLink() || !matchesProject || nestedPath(this.root) ||
             this.listProjects().some((other) => other.id !== projectId && existsSync(other.folderPath) && nestedPath(other.folderPath))) {
           throw new Error('Cannot safely delete this project folder. Unlink it without deleting files instead.')
         }
         // Do not unlink the project in the app if deleting the folder fails.
         await fs.rm(actual, { recursive: true, force: true })
       }
-      const studyIds = Array.from(this.cache.values())
-        .filter((snap) => snap.campaign.projectId === projectId || snap.campaign.id === projectId)
-        .map((snap) => snap.campaign.id)
+      if (!deleteFiles && !isExplicit) {
+        // Legacy folders are automatically discovered on startup. Save their
+        // pending studies and record the unlink before dropping the local index.
+        for (const snap of studies) await this.persistCampaignSnapshot(snap, project)
+        await this.setLegacyProjectLinked(projectId, false)
+      }
       const chatScopes = new Set([projectId, chatScopeForProject(projectId), ...studyIds])
       if (!this.sqlite) {
         const conversations = this.readConversationsFallback()
@@ -785,11 +806,7 @@ export class Store {
         this.chatFallbackCache.delete(scopeId)
         await fs.rm(join(this.chatDir, `${scopeId}.json`), { force: true }).catch(() => {})
       }
-      if (isExplicit) {
-        await this.persistProjectsRegistry()
-      } else {
-        await fs.rm(join(this.campaignsDir, projectId), { recursive: true, force: true })
-      }
+      if (isExplicit) await this.persistProjectsRegistry()
       return studyIds
     })
   }
@@ -802,6 +819,10 @@ export class Store {
 
       const metaPath = join(resolved, 'project.json')
       if (!lstatSync(metaPath, { throwIfNoEntry: false })?.isFile()) {
+        const legacyId = basename(resolved)
+        if (this.unlinkedLegacyProjects.has(legacyId) && resolved === join(realpathSync(this.campaignsDir), legacyId)) {
+          return this.reattachLegacyProject(legacyId)
+        }
         throw new Error('Selected folder does not contain a Strain Co-Scientist project')
       }
       const raw = JSON.parse(readFileSync(metaPath, 'utf8')) as Partial<Project> | null
@@ -883,21 +904,53 @@ export class Store {
       // Studies of the folder that were loaded earlier follow the project's plan as well.
       this.mirrorProjectStudies(project)
 
-      // Sync project knowledge into SQLite FTS5 if present.
-      const knowledgeFile = join(resolved, 'knowledge', 'entries.json')
-      if (existsSync(knowledgeFile)) {
-        try {
-          const entries = JSON.parse(readFileSync(knowledgeFile, 'utf8')) as KnowledgeEntry[]
-          if (Array.isArray(entries) && entries.length) {
-            this.sqlite?.syncKnowledgeEntries('project', project.id, project.title, entries)
-          }
-        } catch {
-          // Ignore malformed knowledge file during attach.
-        }
-      }
+      this.indexAttachedKnowledge(project)
 
       return { project: structuredClone(project), studiesLoaded }
     })
+  }
+
+  private async setLegacyProjectLinked(id: string, linked: boolean): Promise<void> {
+    const next = new Set(this.unlinkedLegacyProjects)
+    if (linked) next.delete(id)
+    else next.add(id)
+    await this.atomicWrite(this.unlinkedLegacyProjectsPath, [...next])
+    this.unlinkedLegacyProjects = next
+  }
+
+  private async reattachLegacyProject(id: string): Promise<{ project: Project; studiesLoaded: number }> {
+    const snapshots = this.readLegacySnapshots(id)
+    if (!snapshots.length) throw new Error('Selected folder does not contain a readable legacy study')
+    const ids = new Set<string>()
+    for (const { campaign } of snapshots) {
+      if (projectIdOf(campaign) !== id || ids.has(campaign.id) || this.cache.has(campaign.id) || this.projects.has(campaign.id)) {
+        throw new Error(`Study ID is already registered or belongs to a different project: ${campaign.id}`)
+      }
+      ids.add(campaign.id)
+    }
+    if (this.projects.has(id)) throw new Error('The project ID is already registered')
+    await this.setLegacyProjectLinked(id, true)
+    const project = this.ensureProjectForCampaign(snapshots[0].campaign)
+    for (const snap of snapshots) {
+      recoverInterrupted(snap)
+      this.cache.set(snap.campaign.id, snap)
+      this.markDirty(snap.campaign.id)
+    }
+    this.adoptProjectPlan(project, snapshots.map(({ campaign }) => campaign))
+    this.mirrorProjectStudies(project)
+    this.indexAttachedKnowledge(project)
+    return { project: structuredClone(project), studiesLoaded: snapshots.length }
+  }
+
+  private indexAttachedKnowledge(project: Project): void {
+    const knowledgeFile = join(project.folderPath, 'knowledge', 'entries.json')
+    if (!existsSync(knowledgeFile)) return
+    try {
+      const entries: unknown = JSON.parse(readFileSync(knowledgeFile, 'utf8'))
+      if (Array.isArray(entries)) this.syncKnowledgeIndex('project', project.id, entries)
+    } catch (error) {
+      console.warn('Could not read knowledge from the attached project', error)
+    }
   }
 
   async getProjectFolderSummary(projectId: string): Promise<ProjectFolderSummary> {
@@ -998,18 +1051,8 @@ export class Store {
       this.mirrorProjectStudies(project)
     }
     mirrorPlan(campaign, project)
-    if (this.explicitProjectIds.has(project.id) && !campaign.studyFolderName) {
-      campaign.studyFolderName = uniqueFolderSlug(
-        join(project.folderPath, 'studies'),
-        campaign.title || campaign.productTarget,
-        campaign.id
-      )
-    } else if (!this.explicitProjectIds.has(project.id) && campaign.id !== project.id && !campaign.studyFolderName) {
-      campaign.studyFolderName = uniqueFolderSlug(
-        join(project.folderPath, 'studies'),
-        campaign.title || campaign.productTarget,
-        campaign.id
-      )
+    if (!campaign.studyFolderName && (this.explicitProjectIds.has(project.id) || campaign.id !== project.id)) {
+      campaign.studyFolderName = this.allocateStudyFolder(project, campaign)
     }
     if (existing) {
       existing.campaign = campaign
@@ -1026,6 +1069,32 @@ export class Store {
     }
     this.markDirty(campaign.id)
     return campaign
+  }
+
+  private allocateStudyFolder(project: Project, campaign: Campaign): string {
+    const titleSlug = slugifyFolderName(campaign.title || campaign.productTarget, campaign.id).slice(0, 48)
+    const reserved = new Set([...this.cache.values()].map((snap) => snap.campaign)
+      .filter((study) => projectIdOf(study) === project.id && study.id !== campaign.id)
+      .map((study) => study.studyFolderName?.toLowerCase()))
+    return uniqueFolderSlug(join(project.folderPath, 'studies'), `${titleSlug}-${campaign.id}`, campaign.id,
+      (name) => reserved.has(name.toLowerCase()))
+  }
+
+  private ownedStudyDirectory(project: Project, campaign: Campaign): string | undefined {
+    const name = campaign.studyFolderName
+    if (!name || name === '.' || name === '..' || /[/\\]/.test(name)) return
+    if (!lstatSync(project.folderPath, { throwIfNoEntry: false })?.isDirectory()) return
+    const studiesDir = join(project.folderPath, 'studies')
+    if (!lstatSync(studiesDir, { throwIfNoEntry: false })?.isDirectory()) return
+    const directory = join(studiesDir, name)
+    const manifest = join(directory, 'study.json')
+    if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() ||
+        !lstatSync(manifest, { throwIfNoEntry: false })?.isFile()) return
+    try {
+      if (JSON.parse(readFileSync(manifest, 'utf8'))?.campaign?.id === campaign.id) return directory
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+    }
   }
 
   /**
@@ -1053,26 +1122,18 @@ export class Store {
         this.markDirty(other.campaign.id)
       }
 
-      if (isExplicit && project) {
-        if (snap?.campaign.studyFolderName) {
-          await fs.rm(join(project.folderPath, 'studies', snap.campaign.studyFolderName), { recursive: true, force: true })
+      const preserveKnowledge = isExplicit || remainingSiblings > 0
+      if (project && snap) {
+        const studyDir = this.ownedStudyDirectory(project, snap.campaign)
+        if (studyDir) await fs.rm(studyDir, { recursive: true, force: true })
+        if (!isExplicit && id === projectId) {
+          if (preserveKnowledge) await fs.rm(join(project.folderPath, 'snapshot.json'), { force: true })
+          else await fs.rm(project.folderPath, { recursive: true, force: true })
         }
-        await fs.rm(join(this.chatDir, `${id}.json`), { force: true })
-        this.sqlite?.deleteCampaign(id, true)
-      } else if (project && remainingSiblings > 0) {
-        if (snap?.campaign.studyFolderName) {
-          await fs.rm(join(project.folderPath, 'studies', snap.campaign.studyFolderName), { recursive: true, force: true })
-        } else {
-          await fs.rm(join(this.campaignsDir, id, 'snapshot.json'), { force: true })
-        }
-        await fs.rm(join(this.chatDir, `${id}.json`), { force: true })
-        this.sqlite?.deleteCampaign(id, true)
-      } else {
-        await fs.rm(join(this.campaignsDir, id), { recursive: true, force: true })
-        await fs.rm(join(this.chatDir, `${id}.json`), { force: true })
-        this.sqlite?.deleteCampaign(id, false)
-        if (!isExplicit) this.projects.delete(projectId)
+        if (!preserveKnowledge) this.projects.delete(projectId)
       }
+      await fs.rm(join(this.chatDir, `${id}.json`), { force: true })
+      this.sqlite?.deleteCampaign(id, preserveKnowledge)
       this.cache.delete(id)
       this.chatFallbackCache.delete(id)
       if (!this.sqlite) {
@@ -1141,7 +1202,8 @@ export class Store {
   /** Cross-project full-text search via SQLite FTS5 (falls back to in-memory scan). */
   searchGlobal(query: string, opts: { campaignId?: string; limit?: number } = {}): GlobalSearchHit[] {
     if (this.sqlite) {
-      return this.sqlite.searchGlobal(query, opts)
+      const campaign = opts.campaignId ? this.getCampaign(opts.campaignId) : undefined
+      return this.sqlite.searchGlobal(query, { ...opts, projectId: campaign ? projectIdOf(campaign) : undefined })
     }
     const needle = query.trim().toLowerCase()
     if (!needle) return []
@@ -1155,6 +1217,7 @@ export class Store {
           hits.push({
             recordId: d.id,
             kind: 'design',
+            owner: { kind: 'study', id: snap.campaign.id },
             campaignId: snap.campaign.id,
             campaignTitle: snap.campaign.title,
             title: d.title,
@@ -1377,6 +1440,13 @@ export class Store {
     add(perAgent)
     this.markDirty(campaignId)
     return structuredClone(totals)
+  }
+
+  restoreUsage(campaignId: string, usage: Partial<UsageTotals>): void {
+    const snap = this.cache.get(campaignId)
+    if (!snap) throw new Error('Study not found')
+    snap.usage = normalizeUsageTotals(usage)
+    this.markDirty(campaignId)
   }
 
   getUsage(campaignId: string): UsageTotals {
@@ -1696,36 +1766,40 @@ export class Store {
         if (!snap) continue
         this.dirty.delete(id)
         try {
-          const project = this.ensureProjectForCampaign(snap.campaign)
-          const contents = structuredClone(snap)
-          if (this.explicitProjectIds.has(project.id)) {
-            const studyFolder = snap.campaign.studyFolderName || uniqueFolderSlug(
-              join(project.folderPath, 'studies'),
-              snap.campaign.title || snap.campaign.productTarget,
-              snap.campaign.id
-            )
-            snap.campaign.studyFolderName = studyFolder
-            contents.campaign.studyFolderName = studyFolder
-            const studyDir = join(project.folderPath, 'studies', studyFolder)
-            await fs.mkdir(studyDir, { recursive: true, mode: 0o755 })
-            await this.atomicWrite(join(studyDir, 'study.json'), contents)
-            this.sqlite?.upsertProject(project)
-          } else if (snap.campaign.id !== project.id && snap.campaign.studyFolderName) {
-            const studyDir = join(project.folderPath, 'studies', snap.campaign.studyFolderName)
-            await fs.mkdir(studyDir, { recursive: true, mode: 0o700 })
-            await this.atomicWrite(join(studyDir, 'study.json'), contents)
-          } else {
-            const dir = join(this.campaignsDir, id)
-            await fs.mkdir(dir, { recursive: true, mode: 0o700 })
-            await this.atomicWrite(join(dir, 'snapshot.json'), contents)
-          }
-          this.sqlite?.upsertCampaignSnapshot(contents)
+          await this.persistCampaignSnapshot(snap, this.ensureProjectForCampaign(snap.campaign))
         } catch (err) {
           this.dirty.add(id)
           throw err
         }
       }
     })
+  }
+
+  private async persistCampaignSnapshot(snap: CampaignSnapshot, project: Project): Promise<void> {
+    const { campaign } = snap
+    const isExplicit = this.explicitProjectIds.has(project.id)
+    const info = lstatSync(project.folderPath, { throwIfNoEntry: false })
+    if (info && !info.isDirectory()) throw new Error('Expected a regular project directory')
+    let directory = project.folderPath
+    let filename = 'snapshot.json'
+    if (isExplicit || campaign.id !== project.id) {
+      const studiesDir = join(project.folderPath, 'studies')
+      const studiesInfo = lstatSync(studiesDir, { throwIfNoEntry: false })
+      if (studiesInfo && !studiesInfo.isDirectory()) throw new Error('Expected a regular studies directory')
+      const existing = this.ownedStudyDirectory(project, campaign)
+      if (existing) {
+        directory = existing
+      } else {
+        campaign.studyFolderName = this.allocateStudyFolder(project, campaign)
+        directory = join(studiesDir, campaign.studyFolderName)
+      }
+      filename = 'study.json'
+    }
+    const contents = structuredClone(snap)
+    await fs.mkdir(directory, { recursive: true, mode: isExplicit ? 0o755 : 0o700 })
+    await this.atomicWrite(join(directory, filename), contents)
+    if (isExplicit) this.sqlite?.upsertProject(project)
+    this.sqlite?.upsertCampaignSnapshot(contents)
   }
 
   /** Flush pending writes and close the SQLite handle cleanly. */
@@ -2008,14 +2082,15 @@ function slugifyFolderName(raw: string, fallback: string): string {
   return cleaned || fallback
 }
 
-function uniqueFolderSlug(parentDir: string, title: string, fallbackId: string): string {
+function uniqueFolderSlug(parentDir: string, title: string, fallbackId: string, reserved = (_name: string) => false): string {
   const base = slugifyFolderName(title, fallbackId)
-  if (!existsSync(join(parentDir, base))) return base
+  const available = (name: string) => !reserved(name) && !lstatSync(join(parentDir, name), { throwIfNoEntry: false })
+  if (available(base)) return base
   for (let i = 2; i < 1000; i++) {
     const candidate = `${base}-${i}`
-    if (!existsSync(join(parentDir, candidate))) return candidate
+    if (available(candidate)) return candidate
   }
-  return `${base}-${fallbackId.slice(0, 6)}`
+  throw new Error('Could not allocate a unique folder name')
 }
 
 async function countFilesAndBytes(dir: string): Promise<{ fileCount: number; totalBytes: number }> {

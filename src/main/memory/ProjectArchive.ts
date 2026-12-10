@@ -21,6 +21,14 @@ export interface ProjectArchive {
 
 const archivedRecord = z.object({ id: z.string().min(1) }).passthrough()
 const archivedRecords = z.array(archivedRecord).optional()
+const usageCount = z.number().int().nonnegative()
+const usageCounter = z.object({
+  calls: usageCount,
+  inputTokens: usageCount,
+  outputTokens: usageCount,
+  cacheReadTokens: usageCount,
+  cacheCreationTokens: usageCount
+})
 const archiveEnvelopeSchema = z.object({
   format: z.literal(ARCHIVE_FORMAT),
   version: z.literal(ARCHIVE_VERSION),
@@ -47,16 +55,9 @@ const archiveEnvelopeSchema = z.object({
     results: archivedRecords,
     strains: archivedRecords,
     calibration: z.array(z.object({}).passthrough()).optional(),
-    usage: z.object({
-      calls: z.number().finite().nonnegative(),
-      byAgent: z.record(z.string(), z.object({
-        calls: z.number().finite().nonnegative(),
-        inputTokens: z.number().finite().nonnegative(),
-        outputTokens: z.number().finite().nonnegative(),
-        cacheReadTokens: z.number().finite().nonnegative(),
-        cacheCreationTokens: z.number().finite().nonnegative()
-      })).optional()
-    }).passthrough().optional()
+    usage: usageCounter.partial().required({ calls: true }).extend({
+      byAgent: z.record(z.string(), usageCounter).optional()
+    }).optional()
   }).passthrough(),
   knowledgeEntries: z.array(z.object({ id: z.string().min(1), statement: z.string().min(1) }).passthrough()).default([]),
   literature: z.array(z.object({ id: z.string().min(1), title: z.string().min(1) }).passthrough()).default([])
@@ -147,13 +148,7 @@ export async function importProjectArchive(
     for (const res of src.results ?? []) store.addResult({ ...structuredClone(res), campaignId: newId })
     for (const strain of src.strains ?? []) store.upsertStrain({ ...structuredClone(strain), campaignId: newId })
     for (const cal of src.calibration ?? []) store.addCalibration({ ...structuredClone(cal), campaignId: newId })
-    if (src.usage && src.usage.calls > 0) {
-      for (const [agent, counter] of Object.entries(src.usage.byAgent ?? {})) {
-        if (counter && counter.calls > 0) {
-          store.recordUsage(newId, agent as keyof typeof src.usage.byAgent, counter)
-        }
-      }
-    }
+    if (validated.data.snapshot.usage) store.restoreUsage(newId, validated.data.snapshot.usage)
     await store.flush()
 
     // Restore project knowledge entries (preserving original ids so design/result source links stay valid).

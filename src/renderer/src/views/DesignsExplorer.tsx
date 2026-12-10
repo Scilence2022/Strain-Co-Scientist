@@ -60,7 +60,7 @@ export function ShortlistButton({ design }: { design: StrainDesign }): JSX.Eleme
           setBusy(true)
           setError('')
           try {
-            await window.api.flagDesign(design.id, design.status !== 'flagged')
+            await window.api.flagDesign(design.campaignId, design.id, design.status !== 'flagged')
             await refreshSnapshot()
           } catch (err) {
             setError(err instanceof Error ? err.message : String(err))
@@ -227,7 +227,7 @@ export function DesignsExplorer(): JSX.Element {
                 try {
                   for (const id of batchRec.designIds) {
                     const target = snapshot.designs.find((d) => d.id === id)
-                    if (target && target.status === 'active') await window.api.flagDesign(id, true)
+                    if (target && target.status === 'active') await window.api.flagDesign(target.campaignId, id, true)
                   }
                   await refreshSnapshot()
                 } finally {
