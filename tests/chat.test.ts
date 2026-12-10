@@ -55,7 +55,7 @@ import { Engine } from '../src/main/engine/Engine'
 import { registerIpc } from '../src/main/ipc'
 import { createChatStore } from '../src/renderer/src/store/useChatStore'
 import { buildEffectiveAiContext } from '../src/renderer/src/hooks/useAiContext'
-import { campaign, design } from './fixtures'
+import { campaign, deferred, design } from './fixtures'
 
 const cleanup: { roots: string[]; stores: Store[]; engines: Engine[] } = {
   roots: [],
@@ -78,6 +78,52 @@ afterEach(async () => {
 })
 
 describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
+  it('keeps overlapping proposal updates and applies a confirmation only once', async () => {
+    const root = await makeRoot()
+    const store = new Store(root)
+    const study = store.upsertCampaign(campaign('chat-study'))
+    const conversationId = 'fixture-conversation'
+    const message: ChatMessage = {
+      id: 'message', conversationId, scopeId: study.id, role: 'assistant', content: '', createdAt: 1, status: 'complete',
+      proposals: [
+        { id: 'save', kind: 'save-knowledge-entry', summary: 'Save entry', status: 'pending', payload: {
+          campaignId: study.id, entry: { kind: 'finding', status: 'active', statement: 'Fixture entry', sources: [] }
+        } },
+        { id: 'dismiss', kind: 'refine-goal', summary: 'Refine goal', status: 'pending', payload: {
+          campaignId: study.id, addendum: 'Fixture detail'
+        } }
+      ]
+    }
+    await store.upsertChatConversation({
+      id: conversationId, scopeId: study.id, title: 'Fixture', createdAt: 1, updatedAt: 1, messageCount: 0
+    })
+    await store.upsertChatMessage(message)
+    await store.close()
+
+    const engine = new Engine(() => {}, root)
+    cleanup.engines.push(engine)
+    const entered = deferred<void>()
+    const proceed = deferred<void>()
+    const save = engine.knowledge.save.bind(engine.knowledge)
+    const saveSpy = vi.spyOn(engine.knowledge, 'save').mockImplementationOnce(async (...args) => {
+      entered.resolve()
+      await proceed.promise
+      return save(...args)
+    })
+    const confirmed = engine.chat.executeAction(study.id, message.id, 'save', conversationId)
+    await entered.promise
+    const dismissed = engine.chat.dismissAction(study.id, message.id, 'dismiss', conversationId)
+    const duplicate = engine.chat.executeAction(study.id, message.id, 'save', conversationId)
+    proceed.resolve()
+    await Promise.all([confirmed, dismissed, duplicate])
+    await engine.chat.executeAction(study.id, message.id, 'dismiss', conversationId)
+
+    const [latest] = engine.chat.listMessages(study.id, conversationId)
+    expect(latest.proposals?.map(({ status }) => status)).toEqual(['applied', 'dismissed'])
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    expect(engine.getSnapshot(study.id)?.campaign.goal).toBe(study.goal)
+  })
+
   it.each(['SQLite', 'JSON'])('recovers and searches project conversation history in %s', async (backend) => {
     if (backend === 'JSON') vi.spyOn(SqliteStorage, 'open').mockReturnValue(null)
     const root = await makeRoot()

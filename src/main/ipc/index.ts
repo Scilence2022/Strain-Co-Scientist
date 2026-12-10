@@ -207,7 +207,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     refineGoal: (id, addendum) => engine.refineGoal(id, addendum),
     submitExpertDesign: (input) => engine.submitExpertDesign(input),
     submitExpertReview: (input) => engine.submitExpertReview(input),
-    flagDesign: (designId, flagged) => engine.flagDesign(designId, flagged),
+    flagDesign: (campaignId, designId, flagged) => engine.flagDesign(campaignId, designId, flagged),
 
     recordExperimentalResult: (input) => engine.recordExperimentalResult(input),
     importExperimentalBatch: (campaignId, inputs) => engine.importExperimentalBatch(campaignId, inputs),

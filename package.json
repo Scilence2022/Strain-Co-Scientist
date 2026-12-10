@@ -5,6 +5,9 @@
   "main": "out/main/index.js",
   "author": "Strain Co-Scientist",
   "license": "MIT",
+  "engines": {
+    "node": ">=22.16.0"
+  },
   "scripts": {
     "dev": "electron-vite dev",
     "start": "electron-vite preview",

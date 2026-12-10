@@ -156,6 +156,7 @@ use by academic users under its [API terms](https://www.kegg.jp/kegg/rest/).
 
 ## Running
 
+Use Node.js 22.16.0 or newer for development and tests.
 On Macs, the Electron 45 desktop runtime requires macOS 13 (Ventura) or later.
 
 ```bash

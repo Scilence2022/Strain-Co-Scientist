@@ -221,6 +221,8 @@ export interface ExportFileResult {
 export interface GlobalSearchHit {
   recordId: string
   kind: 'design' | 'review' | 'result' | 'roadmap' | 'knowledge'
+  owner: { kind: 'study' | 'project'; id: string } | { kind: 'shared' }
+  /** The indexed owner ID, retained for existing MCP callers. */
   campaignId: string
   campaignTitle: string
   title: string
@@ -400,7 +402,7 @@ export interface IpcApi {
   refineGoal(campaignId: string, addendum: string): Promise<Campaign>
   submitExpertDesign(input: ExpertDesignInput): Promise<StrainDesign>
   submitExpertReview(input: ExpertReviewInput): Promise<Review>
-  flagDesign(designId: string, flagged: boolean): Promise<StrainDesign>
+  flagDesign(campaignId: string, designId: string, flagged: boolean): Promise<StrainDesign>
 
   // Experimental-results feedback loop (DBTL "Learn")
   /** Record a wet-lab result; re-derives the design's evidence grade + campaign calibration. */

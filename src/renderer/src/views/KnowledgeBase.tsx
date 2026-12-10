@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { CampaignSnapshot } from '@shared/domain'
+import type { Campaign, CampaignSnapshot } from '@shared/domain'
 import type { GlobalSearchHit } from '@shared/ipc'
 import type { KnowledgeEntry, KnowledgeProposal } from '@shared/knowledge'
 import type { LiteratureFullTextResult, LiteratureRecord } from '@shared/literature'
@@ -39,11 +39,13 @@ function globalKindLabelKey(kind: GlobalSearchHit['kind']): MessageKey {
 export function KnowledgeBase(): JSX.Element {
   const { t } = useI18n()
   const { snapshot, projects, selectedProjectId, setView } = useStore()
-  const activeProject = projects.find((p) => p.id === selectedProjectId) ?? null
+  const activeProject = projects.find((p) => p.id === selectedProjectId) ?? snapshot?.campaign
+  const projectId = activeProject?.id
   const tab = useStore((state) => state.knowledgeTab)
   const selectTab = useStore((state) => state.selectKnowledgeTab)
   const sourceRecordId = useStore((state) => state.sourceRecordId)
-  const [proposals, setProposals] = useState<KnowledgeProposal[]>([])
+  const [proposalState, setProposalState] = useState<{ projectId: string; proposals: KnowledgeProposal[] }>()
+  const proposals = proposalState && proposalState.projectId === projectId ? proposalState.proposals : []
   useAiContext({
     subView: tab,
     ...(tab === 'entries' && sourceRecordId ? { selectedKnowledgeEntryId: sourceRecordId } : {}),
@@ -51,28 +53,28 @@ export function KnowledgeBase(): JSX.Element {
   })
 
   useEffect(() => {
-    if (!snapshot) return
+    if (!projectId) return
     let cancelled = false
-    void window.api.listKnowledgeProposals(snapshot.campaign.id).then(
-      (list) => { if (!cancelled) setProposals(list) },
-      () => { if (!cancelled) setProposals([]) }
+    void window.api.listKnowledgeProposals(projectId).then(
+      (proposals) => { if (!cancelled) setProposalState({ projectId, proposals }) },
+      () => { if (!cancelled) setProposalState({ projectId, proposals: [] }) }
     )
     return () => { cancelled = true }
-  }, [snapshot?.campaign.id])
+  }, [projectId])
 
   return (
     <div className="page col gap-lg">
       <header className="page-heading">
         <div>
-          {(activeProject || snapshot) && (
+          {activeProject && (
             <div className="eyebrow">
-              {activeProject ? activeProject.title : snapshot?.campaign.title}
+              {activeProject.title}
             </div>
           )}
           <h1>{t('knowledge.title')}</h1>
         </div>
       </header>
-      {snapshot ? (
+      {activeProject ? (
         <>
           <div className="page literature-nav row gap-sm wrap" role="group" aria-label={t('knowledge.title')}>
             <button className={tab === 'search' ? 'btn btn-primary' : 'btn'} aria-pressed={tab === 'search'}
@@ -82,8 +84,9 @@ export function KnowledgeBase(): JSX.Element {
               {t('knowledge.tabs.entries')}{proposals.length > 0 ? ` (${proposals.length})` : ''}
             </button>
           </div>
-          {tab === 'search' ? <ProjectKnowledge snapshot={snapshot} /> : (
-            <KnowledgeEntriesView snapshot={snapshot} proposals={proposals} onProposalsChange={setProposals} />
+          {tab === 'search' ? <ProjectKnowledge key={activeProject.id} project={activeProject} snapshot={snapshot} /> : (
+            <KnowledgeEntriesView key={activeProject.id} project={activeProject} snapshot={snapshot} proposals={proposals}
+              onProposalsChange={(proposals) => setProposalState({ projectId: activeProject.id, proposals })} />
           )}
         </>
       ) : (
@@ -95,12 +98,13 @@ export function KnowledgeBase(): JSX.Element {
   )
 }
 
-function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Element {
+function ProjectKnowledge({ project, snapshot }: {
+  project: Pick<Campaign, 'id' | 'engineering'>
+  snapshot: CampaignSnapshot | null
+}): JSX.Element {
   const { t, date } = useI18n()
   const openSource = useStore((state) => state.openKnowledgeSource)
-  const selectCampaign = useStore((state) => state.selectCampaign)
-  const selectTab = useStore((state) => state.selectKnowledgeTab)
-  const { campaign, designs, results, reviews, metaReviews } = snapshot
+  const openGlobalHit = useStore((state) => state.openGlobalKnowledgeHit)
   const [scope, setScope] = useState<SearchScope>('project')
   const [literature, setLiterature] = useState<LiteratureRecord[] | null>(null)
   const [entries, setEntries] = useState<KnowledgeEntry[]>([])
@@ -117,12 +121,12 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
 
   useEffect(() => {
     let cancelled = false
-    void Promise.all([window.api.listLiterature(campaign.id), window.api.listKnowledgeEntries(campaign.id)]).then(
+    void Promise.all([window.api.listLiterature(project.id), window.api.listKnowledgeEntries(project.id)]).then(
       ([records, list]) => { if (!cancelled) { setLiterature(records); setEntries(list) } },
       () => { if (!cancelled) setLiteratureFailed(true) }
     )
     return () => { cancelled = true }
-  }, [campaign.id, retry])
+  }, [project.id, retry])
 
   // The main process indexes attachments on first use, so an empty query still
   // warms the full-text index when the page opens.
@@ -130,12 +134,12 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
     if (scope !== 'project') return
     let cancelled = false
     setFullTextFailed(false)
-    void window.api.searchLiteratureFullText(campaign.id, query).then(
+    void window.api.searchLiteratureFullText(project.id, query).then(
       (result) => { if (!cancelled) setFullText({ query, result }) },
       () => { if (!cancelled) setFullTextFailed(true) }
     )
     return () => { cancelled = true }
-  }, [campaign.id, query, retry, scope])
+  }, [project.id, query, retry, scope])
 
   useEffect(() => {
     if (scope !== 'global') return
@@ -155,8 +159,9 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
   }, [query, retry, scope])
 
   const search = useMemo(() => createKnowledgeSearch(knowledgeRecords(
-    { campaign, designs, results, reviews, metaReviews }, literature ?? [], entries, t
-  )), [campaign, designs, results, reviews, metaReviews, literature, entries, t])
+    snapshot ?? { campaign: project, designs: [], results: [], reviews: [], metaReviews: [] },
+    literature ?? [], entries, t
+  )), [snapshot, project, literature, entries, t])
   const fullTextResult = fullText?.query === query ? fullText.result : null
   const searchingFullText = scope === 'project' && !!query.trim() && !fullTextResult && !fullTextFailed
   const matches = useMemo(() => withFullText(search(query, kind), literature ?? [], fullTextResult, query, kind),
@@ -168,28 +173,6 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
     if (scope !== 'global' || !trimmedQuery || globalHits?.query !== trimmedQuery) return []
     return globalKind ? globalHits.hits.filter((h) => h.kind === globalKind) : globalHits.hits
   }, [scope, trimmedQuery, globalHits, globalKind])
-
-  const openGlobalHit = async (hit: GlobalSearchHit) => {
-    if (hit.campaignId === '__shared__') {
-      selectTab('entries')
-      return
-    }
-    if (hit.campaignId !== campaign.id) {
-      await selectCampaign(hit.campaignId)
-    }
-    if (hit.kind === 'review') {
-      const loaded = useStore.getState().snapshot
-      const review = loaded?.reviews.find((r) => r.id === hit.recordId)
-      if (review) {
-        openSource('design', review.designId)
-      } else {
-        useStore.getState().setView('designs')
-      }
-      return
-    }
-    const mappedKind: KnowledgeKind = hit.kind === 'knowledge' ? 'entry' : hit.kind
-    openSource(mappedKind, hit.recordId)
-  }
 
   return (
     <>
@@ -308,7 +291,7 @@ function ProjectKnowledge({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Ele
                       <div className="row gap-sm wrap">
                         <span className="badge accent">{t(globalKindLabelKey(hit.kind))}</span>
                         <span className="badge">
-                          {hit.campaignId === '__shared__' ? t('knowledge.sharedScope') : hit.campaignTitle}
+                          {hit.owner.kind === 'shared' ? t('knowledge.sharedScope') : hit.campaignTitle}
                         </span>
                       </div>
                       <button

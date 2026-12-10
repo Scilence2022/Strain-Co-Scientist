@@ -299,6 +299,7 @@ function previewOf(content: string): string | undefined {
 }
 
 export class ChatService {
+  private proposalUpdates = new Map<string, Promise<ChatMessage>>()
   private activeRuns = new Map<string, {
     controller: AbortController
     scopeId: string
@@ -742,54 +743,67 @@ export class ChatService {
     }
   }
 
-  async executeAction(
+  executeAction(
     scopeId: string,
     messageId: string,
     proposalId: string,
     conversationId?: string
   ): Promise<ChatMessage> {
-    const messages = this.deps.store.listChatMessages(scopeId, 200, conversationId)
-    const message = messages.find((m) => m.id === messageId)
-    if (!message) throw new Error('Chat message not found')
-    const proposal = message.proposals?.find((p) => p.id === proposalId)
-    if (!proposal) throw new Error('Action proposal not found')
-    if (proposal.status === 'applied') return message
-
-    try {
-      const resultSummary = await executeChatActionProposal(proposal, this.deps.executors)
-      proposal.status = 'applied'
-      proposal.executedAt = Date.now()
-      proposal.resultSummary = resultSummary
-      proposal.error = undefined
-    } catch (err) {
-      proposal.status = 'failed'
-      proposal.error = err instanceof Error ? err.message : String(err)
-    }
-
-    const convId = message.conversationId || conversationId || legacyConversationId(scopeId)
-    await this.deps.store.upsertChatMessage(message)
-    this.emitUpsert(scopeId, convId, message)
-    return message
+    return this.updateProposal(scopeId, messageId, proposalId, 'execute', conversationId)
   }
 
-  async dismissAction(
+  dismissAction(
     scopeId: string,
     messageId: string,
     proposalId: string,
     conversationId?: string
   ): Promise<ChatMessage> {
-    const messages = this.deps.store.listChatMessages(scopeId, 200, conversationId)
-    const message = messages.find((m) => m.id === messageId)
-    if (!message) throw new Error('Chat message not found')
-    const proposal = message.proposals?.find((p) => p.id === proposalId)
-    if (!proposal) throw new Error('Action proposal not found')
-    if (proposal.status === 'pending' || proposal.status === 'failed') {
-      proposal.status = 'dismissed'
+    return this.updateProposal(scopeId, messageId, proposalId, 'dismiss', conversationId)
+  }
+
+  private async updateProposal(
+    scopeId: string,
+    messageId: string,
+    proposalId: string,
+    action: 'execute' | 'dismiss',
+    conversationId?: string
+  ): Promise<ChatMessage> {
+    // Every update writes the entire message. Read it after the previous
+    // proposal on this message finishes, so its status is carried forward.
+    const previous = this.proposalUpdates.get(messageId)
+    const update = Promise.resolve(previous).catch(() => {}).then(async () => {
+      const messages = this.deps.store.listChatMessages(scopeId, 200, conversationId)
+      const message = messages.find((item) => item.id === messageId)
+      if (!message) throw new Error('Chat message not found')
+      const proposal = message.proposals?.find((item) => item.id === proposalId)
+      if (!proposal) throw new Error('Action proposal not found')
+      if (proposal.status !== 'pending' && proposal.status !== 'failed') return message
+
+      if (action === 'dismiss') {
+        proposal.status = 'dismissed'
+      } else {
+        try {
+          proposal.resultSummary = await executeChatActionProposal(proposal, this.deps.executors)
+          proposal.status = 'applied'
+          proposal.executedAt = Date.now()
+          proposal.error = undefined
+        } catch (error) {
+          proposal.status = 'failed'
+          proposal.error = error instanceof Error ? error.message : String(error)
+        }
+      }
+
       const convId = message.conversationId || conversationId || legacyConversationId(scopeId)
       await this.deps.store.upsertChatMessage(message)
       this.emitUpsert(scopeId, convId, message)
+      return message
+    })
+    this.proposalUpdates.set(messageId, update)
+    try {
+      return await update
+    } finally {
+      if (this.proposalUpdates.get(messageId) === update) this.proposalUpdates.delete(messageId)
     }
-    return message
   }
 
   private async refreshConversationMeta(conversationId: string, latestMessage: ChatMessage): Promise<void> {

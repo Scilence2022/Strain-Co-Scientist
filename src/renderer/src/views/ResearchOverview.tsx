@@ -189,7 +189,7 @@ export function ResearchOverview(): JSX.Element {
     setExportError(null)
     setFlaggingIds((prev) => new Set(prev).add(design.id))
     try {
-      await window.api.flagDesign(design.id, flagged)
+      await window.api.flagDesign(design.campaignId, design.id, flagged)
     } catch (err) {
       setExportError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -210,7 +210,7 @@ export function ResearchOverview(): JSX.Element {
       return next
     })
     try {
-      await Promise.all(designs.map((d) => window.api.flagDesign(d.id, true)))
+      await Promise.all(designs.map((d) => window.api.flagDesign(d.campaignId, d.id, true)))
     } catch (err) {
       setExportError(err instanceof Error ? err.message : String(err))
     } finally {

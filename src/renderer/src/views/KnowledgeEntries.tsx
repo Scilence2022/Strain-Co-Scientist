@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import type { CampaignSnapshot } from '@shared/domain'
+import type { CampaignSnapshot, Project } from '@shared/domain'
 import {
   knowledgeEntryHosts, knowledgeEntryInputSchema, knowledgeEntryKinds, knowledgeEntryStatuses, knowledgeScope,
   knowledgeSourceKinds,
@@ -22,13 +22,13 @@ export function EntryStatusBadge({ status }: { status: KnowledgeEntryStatus }): 
   </span>
 }
 
-export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }: {
-  snapshot: CampaignSnapshot
+export function KnowledgeEntriesView({ project, snapshot, proposals, onProposalsChange }: {
+  project: Pick<Project, 'id' | 'host' | 'engineering'>
+  snapshot: CampaignSnapshot | null
   proposals: KnowledgeProposal[]
   onProposalsChange: (proposals: KnowledgeProposal[]) => void
 }): JSX.Element {
   const { t, date } = useI18n()
-  const { campaign, designs, results, metaReviews } = snapshot
   const sourceRecordId = useStore((state) => state.sourceRecordId)
   const setView = useStore((state) => state.setView)
   const openSource = useStore((state) => state.openKnowledgeSource)
@@ -45,33 +45,33 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
   } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const pathways = useMemo(() => new Map(campaign.engineering?.pathways.map(({ id, title }) => [id, title])),
-    [campaign.engineering?.pathways])
+  const pathways = useMemo(() => new Map(project.engineering?.pathways.map(({ id, title }) => [id, title])),
+    [project.engineering?.pathways])
 
   useEffect(() => {
     let cancelled = false
     setFailed(false)
     void Promise.all([
-      window.api.listKnowledgeEntries(campaign.id),
-      window.api.listLiterature(campaign.id),
+      window.api.listKnowledgeEntries(project.id),
+      window.api.listLiterature(project.id),
       window.api.listSharedKnowledgeEntries().catch(() => [] as KnowledgeEntry[])
     ]).then(
       ([list, papers, shared]) => { if (!cancelled) { setEntries(list); setLiterature(papers); setSharedEntries(shared) } },
       () => { if (!cancelled) setFailed(true) }
     )
     return () => { cancelled = true }
-  }, [campaign.id, retry])
+  }, [project.id, retry])
 
   const options = useMemo(() => ({
-    design: designs.map(({ id, title }) => ({ id, label: title })),
-    result: results.map((result) => ({
+    design: (snapshot?.designs ?? []).map(({ id, title }) => ({ id, label: title })),
+    result: (snapshot?.results ?? []).map((result) => ({
       id: result.id,
-      label: [result.runLabel || designs.find(({ id }) => id === result.designId)?.title, result.observations.slice(0, 60)]
+      label: [result.runLabel || snapshot?.designs.find(({ id }) => id === result.designId)?.title, result.observations.slice(0, 60)]
         .filter(Boolean).join(' — ') || t('notebook.record', { id: result.id })
     })),
     literature: literature.map(({ id, title }) => ({ id, label: title })),
-    roadmap: metaReviews.map((meta) => ({ id: meta.id, label: t('knowledge.roadmapCycle', { cycle: meta.cycle }) }))
-  }), [designs, results, literature, metaReviews, t])
+    roadmap: (snapshot?.metaReviews ?? []).map((meta) => ({ id: meta.id, label: t('knowledge.roadmapCycle', { cycle: meta.cycle }) }))
+  }), [snapshot, literature, t])
   const sourceLabel = (source: KnowledgeSource) => options[source.kind].find(({ id }) => id === source.id)?.label
 
   const visible = useMemo(() => (entries ?? [])
@@ -106,14 +106,14 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
   const remove = (entry: KnowledgeEntry) => {
     if (!window.confirm(t('knowledge.confirmDeleteEntry'))) return
     void run(async () => {
-      setEntries(await window.api.removeKnowledgeEntry(campaign.id, entry.id))
+      setEntries(await window.api.removeKnowledgeEntry(project.id, entry.id))
       if (sourceRecordId === entry.id) setView('knowledge')
     })
   }
 
   const dismiss = (proposal: KnowledgeProposal) => {
     if (!window.confirm(t('knowledge.confirmDismissProposal'))) return
-    void run(async () => onProposalsChange(await window.api.removeKnowledgeProposal(campaign.id, proposal.id)))
+    void run(async () => onProposalsChange(await window.api.removeKnowledgeProposal(project.id, proposal.id)))
   }
 
   return (
@@ -128,7 +128,7 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
             <div className="row gap-sm wrap">
               <span className="badge blue">{t(`knowledge.entryKind.${proposal.kind}`)}</span>
               <span className="hint">{t('knowledge.proposalFrom', {
-                design: designs.find(({ id }) => id === proposal.designId)?.title ?? t('knowledge.sourceUnavailable')
+                design: snapshot?.designs.find(({ id }) => id === proposal.designId)?.title ?? t('knowledge.sourceUnavailable')
               })}</span>
             </div>
             <p className="knowledge-entry-statement">{proposal.statement}</p>
@@ -199,11 +199,11 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
             <div className="row gap-sm wrap">
               <span className="hint">{entry.author} · {t('knowledge.updatedAt', { date: date(entry.updatedAt) })}</span>
               <span className="spacer" />
-              {entry.status === 'active' && (entry.host || campaign.host.preset !== 'agnostic') && (
+              {entry.status === 'active' && (entry.host || (project.host && project.host.preset !== 'agnostic')) && (
                 <button
                   className="btn btn-sm"
                   disabled={busy}
-                  onClick={() => void run(async () => setSharedEntries(await window.api.promoteKnowledgeEntry(campaign.id, entry.id, 'chassis')))}
+                  onClick={() => void run(async () => setSharedEntries(await window.api.promoteKnowledgeEntry(project.id, entry.id, 'chassis')))}
                 >
                   {t('knowledge.promoteToChassis')}
                 </button>
@@ -212,7 +212,7 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
                 <button
                   className="btn btn-sm"
                   disabled={busy}
-                  onClick={() => void run(async () => setSharedEntries(await window.api.promoteKnowledgeEntry(campaign.id, entry.id, 'lab')))}
+                  onClick={() => void run(async () => setSharedEntries(await window.api.promoteKnowledgeEntry(project.id, entry.id, 'lab')))}
                 >
                   {t('knowledge.promoteToLab')}
                 </button>
@@ -263,8 +263,8 @@ export function KnowledgeEntriesView({ snapshot, proposals, onProposalsChange }:
       {editor && <EntryEditor key={editor.entry?.id ?? editor.proposal?.id ?? 'new'} entry={editor.entry} proposal={editor.proposal}
         status={editor.status} sourceOptions={options} pathways={pathways} disabled={busy}
         onSave={(input, id) => void run(async () => {
-          setEntries(await window.api.saveKnowledgeEntry(campaign.id, input, id))
-          if (editor.proposal) onProposalsChange(await window.api.removeKnowledgeProposal(campaign.id, editor.proposal.id))
+          setEntries(await window.api.saveKnowledgeEntry(project.id, input, id))
+          if (editor.proposal) onProposalsChange(await window.api.removeKnowledgeProposal(project.id, editor.proposal.id))
           setEditor(null)
         })}
         onClose={() => setEditor(null)} />}

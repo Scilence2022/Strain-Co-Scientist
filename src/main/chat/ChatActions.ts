@@ -202,7 +202,7 @@ export interface ChatActionExecutors {
   /** Replace the plan of the project `id` (a project id or one of its study ids) names; every study of it follows. */
   updateEngineeringPlan: (id: string, decision: EngineeringDecision) => Promise<Project>
   refineGoal: (campaignId: string, addendum: string) => Campaign
-  flagDesign: (designId: string, flagged: boolean) => StrainDesign
+  flagDesign: (campaignId: string, designId: string, flagged: boolean) => StrainDesign
   submitExpertReview: (input: ExpertReviewInput) => Review
   submitExpertDesign: (input: ExpertDesignInput) => StrainDesign
   recordExperimentalResult: (input: RecordResultInput) => Promise<unknown>
@@ -549,8 +549,8 @@ export async function executeChatActionProposal(
       return 'Refined project research goal.'
     }
     case 'flag-design': {
-      const parsed = flagDesignPayloadSchema.parse(p)
-      const updated = executors.flagDesign(parsed.designId, parsed.flagged)
+      const parsed = flagDesignPayloadSchema.extend({ campaignId: idSchema }).parse(p)
+      const updated = executors.flagDesign(parsed.campaignId, parsed.designId, parsed.flagged)
       return parsed.flagged
         ? `Shortlisted "${updated.title}" for wet-lab.`
         : `Removed "${updated.title}" from shortlist.`

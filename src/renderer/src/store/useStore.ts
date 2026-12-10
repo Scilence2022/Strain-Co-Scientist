@@ -7,7 +7,7 @@ import type {
   Project
 } from '@shared/domain'
 import type { PlanningStage } from '@shared/engineering'
-import type { EngineEvent, PreloadBridge } from '@shared/ipc'
+import type { EngineEvent, GlobalSearchHit, PreloadBridge } from '@shared/ipc'
 import type { MetabolicReference } from '@shared/metabolicReference'
 import { adoptPlan } from '@shared/projectPlan'
 import { studiesOfProject } from '@shared/studyTree'
@@ -77,6 +77,7 @@ interface State {
   sourceRecordId: string | null
   knowledgeTab: 'search' | 'entries'
   openKnowledgeSource: (kind: KnowledgeKind, id: string) => void
+  openGlobalKnowledgeHit: (hit: GlobalSearchHit) => Promise<void>
   /** Open the knowledge base on one of its tabs, clearing a focused record. */
   selectKnowledgeTab: (tab: 'search' | 'entries') => void
   ready: boolean
@@ -230,6 +231,29 @@ export function createAppStore(bridge: () => PreloadBridge) {
         ...(kind === 'result' ? { experimentSection: 'notebook' as const } : {}),
         ...(kind === 'entry' ? { knowledgeTab: 'entries' as const } : {})
       }),
+      openGlobalKnowledgeHit: async (hit) => {
+        const { owner, kind, recordId } = hit
+        if (owner.kind === 'shared') {
+          set({ view: 'knowledge', knowledgeTab: 'entries', sourceRecordId: null })
+          return
+        }
+        if (owner.kind === 'project') {
+          if (!get().projects.some((project) => project.id === owner.id)) return
+          if (get().selectedProjectId !== owner.id) await get().selectProject(owner.id)
+          if (get().selectedProjectId === owner.id) get().openKnowledgeSource('entry', recordId)
+          return
+        }
+        if (get().snapshot?.campaign.id !== owner.id) await get().selectCampaign(owner.id)
+        const { snapshot } = get()
+        if (snapshot?.campaign.id !== owner.id) return
+        if (kind === 'review') {
+          const review = snapshot.reviews.find((item) => item.id === recordId)
+          if (review) get().openKnowledgeSource('design', review.designId)
+          else get().setView('designs')
+        } else if (kind !== 'knowledge') {
+          get().openKnowledgeSource(kind, recordId)
+        }
+      },
       selectKnowledgeTab: (knowledgeTab) => set({ view: 'knowledge', sourceRecordId: null, knowledgeTab }),
       settingsTab: 'engine',
       openSettings: (tab) => set((state) => ({

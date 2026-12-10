@@ -56,6 +56,31 @@ describe('renderer synchronization', () => {
     expect(store.getState()).toMatchObject({ knowledgeTab: 'search', sourceRecordId: null })
   })
 
+  it.each([true, false])('opens a project-owned knowledge hit when the project has studies (%s)', async (hasStudy) => {
+    const { store, api } = setup()
+    const target = project('target-project')
+    const study = { ...campaign('target-study'), projectId: target.id }
+    const targetSnapshot = { ...snapshot(study.id), campaign: study }
+    await store.getState().init()
+    store.setState({
+      projects: [...store.getState().projects, target],
+      campaigns: hasStudy ? [...store.getState().campaigns, study] : store.getState().campaigns
+    })
+    api.getSnapshot.mockClear().mockResolvedValue(targetSnapshot)
+
+    await store.getState().openGlobalKnowledgeHit({
+      recordId: 'entry', kind: 'knowledge', owner: { kind: 'project', id: target.id },
+      campaignId: target.id, campaignTitle: target.title, title: 'Fixture entry', snippet: '', score: 1
+    })
+
+    expect(store.getState()).toMatchObject({
+      selectedProjectId: target.id, selectedId: hasStudy ? study.id : null,
+      view: 'knowledge', knowledgeTab: 'entries', sourceRecordId: 'entry'
+    })
+    if (hasStudy) expect(api.getSnapshot.mock.calls).toEqual([[study.id]])
+    else expect(api.getSnapshot).not.toHaveBeenCalled()
+  })
+
   it('initializes once and has one subscription under StrictMode', async () => {
     const { store, api, unsubscribe } = setup()
     await Promise.all([store.getState().init(), store.getState().init()])
