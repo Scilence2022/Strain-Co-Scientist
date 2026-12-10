@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -116,7 +116,7 @@ describe('knowledge entries', () => {
 
     const first = await proposals.add('one', { designId: 'design1', reviewId: 'review1', sources, host: 'custom', hostName: ' Mycobacterium ' }, [
       { statement: 'ldhA knockout lowers lactate', kind: 'negative-result', scope: 'M9', notes: 'Batch A' },
-      { statement: 'ldhA is essential in M9', kind: 'constraint' },
+      { statement: 'ldhA is essential in M9', kind: 'constraint', scope: input.scope },
       { statement: '  ', kind: 'lesson' }
     ])
     expect(first).toHaveLength(1)
@@ -128,10 +128,12 @@ describe('knowledge entries', () => {
     expect(await entries.list('one')).toHaveLength(1)
 
     // A repeated calibration review of the same results adds only what is new.
-    expect(await proposals.add('one', { designId: 'design1', reviewId: 'review2', sources }, [
-      { statement: 'LDHA knockout lowers lactate.', kind: 'finding' },
+    expect(await proposals.add('one', {
+      designId: 'design1', reviewId: 'review2', sources, host: 'custom', hostName: 'Mycobacterium'
+    }, [
+      { statement: 'LDHA knockout lowers lactate.', kind: 'finding', scope: 'M9' },
       { statement: 'Acetate accumulates', kind: 'finding' }
-    ])).toMatchObject([{ statement: 'Acetate accumulates', reviewId: 'review2', host: undefined }])
+    ])).toMatchObject([{ statement: 'Acetate accumulates', reviewId: 'review2', host: 'custom' }])
     expect(await proposals.list('one')).toMatchObject([{ statement: 'Acetate accumulates' }, { statement: 'ldhA knockout lowers lactate' }])
     expect(await proposals.remove('one', first[0].id)).toMatchObject([{ statement: 'Acetate accumulates' }])
     await store.deleteCampaign('one')
@@ -147,6 +149,60 @@ describe('knowledge entries', () => {
     await expect(proposals.add('one', { ...origin, pathwayId: 'route-b' }, [draft]))
       .resolves.toMatchObject([{ statement: draft.statement, pathwayId: 'route-b' }])
     await expect(proposals.add('one', { ...origin, pathwayId: 'route-b' }, [draft])).resolves.toEqual([])
+  })
+
+  it('serializes promotions by host, preserves their origin, and respects local refutations', async () => {
+    const [first] = await entries.save('one', { ...input, host: 'ecoli' })
+    const [second] = await entries.save('two', { ...input, host: 'scerevisiae' })
+    await Promise.all([
+      entries.promoteToShared('one', first.id, 'chassis'),
+      entries.promoteToShared('one', first.id, 'chassis'),
+      entries.promoteToShared('two', second.id, 'chassis')
+    ])
+    const shared = await entries.listShared()
+    expect(shared.map(({ host }) => host).sort()).toEqual(['ecoli', 'scerevisiae'])
+    const firstCopy = shared.find(({ host }) => host === 'ecoli')!
+    expect(firstCopy.origin).toEqual({ projectId: 'one', entryId: first.id })
+    expect(firstCopy.sources).toEqual([])
+
+    const widened = await entries.promoteToShared('one', first.id, 'lab')
+    expect(widened).toHaveLength(2)
+    expect(widened).toContainEqual(expect.objectContaining({
+      id: firstCopy.id, tier: 'lab', host: undefined, origin: firstCopy.origin
+    }))
+    expect(widened).toContainEqual(expect.objectContaining({ tier: 'chassis', host: 'scerevisiae' }))
+    await entries.save('one', { ...input, host: 'ecoli', status: 'refuted', refutation: 'Brighter control' }, first.id)
+    expect(await entries.listEffective('one', { preset: 'ecoli' })).toEqual([])
+    expect(await entries.listEffective('two', { preset: 'scerevisiae' })).toMatchObject([{ id: second.id }])
+    expect(await entries.listEffective('one', { preset: 'agnostic' })).toMatchObject([{ id: firstCopy.id }])
+  })
+
+  it('accepts a proposal once, including retries after the entry was written and before the queue was saved', async () => {
+    const proposals = new KnowledgeProposals(store, entries)
+    const [proposal] = await proposals.add('one', { designId: 'design1', reviewId: 'review1', sources: [] }, [input])
+    const accepted = await Promise.all([
+      entries.acceptProposal('one', proposal.id, input),
+      entries.acceptProposal('one', proposal.id, { ...input, statement: 'A retry must preserve the first save' })
+    ])
+    expect(accepted[0]).toEqual(accepted[1])
+    expect(accepted[0].entries).toMatchObject([{ id: proposal.id, statement: input.statement }])
+    expect(accepted[0].proposals).toEqual([])
+
+    await writeFile(join(root, 'campaigns', 'one', 'knowledge', 'proposals.json'), JSON.stringify([proposal]))
+    await expect(entries.acceptProposal('one', proposal.id, input)).resolves.toEqual(accepted[0])
+    expect(await proposals.list('one')).toEqual([])
+    await expect(entries.acceptProposal('one', 'missing', input)).rejects.toThrow('Knowledge proposal not found')
+  })
+
+  it('preserves conclusions under numerically distinct conditions', async () => {
+    const proposals = new KnowledgeProposals(store, entries)
+    const draft = { statement: 'The reading changed', kind: 'finding' as const }
+    const origin = { designId: 'design1', reviewId: 'review1', sources: [] }
+    await entries.save('one', { ...draft, status: 'active', sources: [], scope: '1.5 units' })
+    await expect(proposals.add('one', origin, [
+      { ...draft, scope: '15 units' },
+      { ...draft, scope: '１．５ units' }
+    ])).resolves.toMatchObject([{ scope: '15 units' }])
   })
 })
 

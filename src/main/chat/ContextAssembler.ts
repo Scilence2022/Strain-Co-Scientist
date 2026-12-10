@@ -22,6 +22,7 @@ import {
   selectedPathway
 } from '@shared/engineering'
 import { literatureResearch, type LiteratureRecord } from '@shared/literature'
+import type { KnowledgeEntry } from '@shared/knowledge'
 import { currentBatch } from '@shared/resultNotebook'
 import { scopedMetaReviews } from '@shared/roadmap'
 import { formatResearchProgress, researchProgress } from '@shared/researchRounds'
@@ -412,19 +413,23 @@ async function buildModuleSection(
     }
 
     case 'knowledge': {
-      if (!snap) {
-        const shared = await deps.knowledge.listShared().catch(() => [])
-        return `## Module: Knowledge Base (Shared)\nShared entries: ${shared.length}\n${shared.slice(0, 8).map((e) => `- [${e.id}] (${e.tier ?? 'chassis'}/${e.kind}) ${clip(e.statement, 180)}`).join('\n')}`
-      }
+      // Knowledge belongs to the project: its studies share it and it outlives
+      // them, so it is described even when no study is selected.
+      const projectId = snap ? projectIdOf(snap.campaign) : project?.id
       const [projectEntries, sharedEntries, proposals] = await Promise.all([
-        deps.knowledge.list(snap.campaign.id).catch(() => []),
-        deps.knowledge.listShared().catch(() => []),
-        deps.knowledgeProposals.list(snap.campaign.id).catch(() => [])
+        projectId ? deps.knowledge.list(projectId).catch(() => [] as KnowledgeEntry[]) : [],
+        deps.knowledge.listShared().catch(() => [] as KnowledgeEntry[]),
+        projectId ? deps.knowledgeProposals.list(projectId).catch(() => []) : []
       ])
       const all = [...projectEntries, ...sharedEntries]
+      // Active conclusions first: a refuted or retired entry is history, not a prior.
+      const ordered = [...all].sort((a, b) => Number(a.status !== 'active') - Number(b.status !== 'active'))
+      const activeCount = (entries: KnowledgeEntry[]) => entries.filter((entry) => entry.status === 'active').length
       const lines = [
         `## Module: Knowledge Base (${ctx.subView ?? 'search'})`,
-        `Counts: ${projectEntries.length} project entries, ${sharedEntries.length} shared entries, ${proposals.length} pending calibration proposals`
+        `Counts: ${projectEntries.length} project entries (${activeCount(projectEntries)} active), ` +
+          `${sharedEntries.length} shared chassis/lab entries (${activeCount(sharedEntries)} active), ` +
+          `${proposals.length} pending calibration proposals`
       ]
       if (ctx.selectedKnowledgeEntryId) {
         const hit = all.find((e) => e.id === ctx.selectedKnowledgeEntryId)
@@ -432,7 +437,7 @@ async function buildModuleSection(
           lines.push(`Selected Entry [${hit.id}]: (${hit.tier ?? 'project'}/${hit.kind}/${hit.status}) ${hit.statement}${hit.notes ? ` — Notes: ${clip(hit.notes, 240)}` : ''}`)
         }
       }
-      for (const e of all.slice(0, 8)) {
+      for (const e of ordered.slice(0, 10)) {
         lines.push(`- [${e.id}] (${e.tier ?? 'project'}/${e.kind}/${e.status}) ${clip(e.statement, 160)}`)
       }
       return lines.join('\n')

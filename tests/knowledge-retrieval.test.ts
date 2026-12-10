@@ -62,7 +62,7 @@ describe('knowledge retrieval for agent prompts', () => {
       '- [negative result] ldhA knockout abolishes lactate formation (scope: E. coli BL21) Notes: Tested twice ' +
         'Sources: design "ldhA knockout" (No fluorescence detected); result "Batch A: No fluorescence detected"',
       "Passages from the project's attached literature (check the paper and its conditions before relying on them):",
-      '- Lactate regulation review, full-text.txt): ldhA is repressed by glucose.'
+      '- Lactate regulation review [full-text.txt]: ldhA is repressed by glucose.'
     ].join('\n'))
     expect(found!.text).not.toContain('essential')
     expect(found!.text).not.toContain('Plasmid copy number')

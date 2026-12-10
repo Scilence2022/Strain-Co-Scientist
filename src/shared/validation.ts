@@ -363,9 +363,13 @@ export const ipcArguments = {
   promoteKnowledgeEntry: z.tuple([id, id, z.enum(['chassis', 'lab'])]),
   searchGlobalKnowledge: z.union([
     z.tuple([z.string().trim().max(300)]),
-    z.tuple([z.string().trim().max(300), z.object({ campaignId: id.optional(), limit: integer(1, 100).optional() }).optional()])
+    z.tuple([z.string().trim().max(300), z.object({
+      campaignId: id.optional(), kind: z.enum(['design', 'review', 'result', 'roadmap', 'knowledge']).optional(),
+      limit: integer(1, 100).optional()
+    }).optional()])
   ]),
   listKnowledgeProposals: z.tuple([id]),
+  acceptKnowledgeProposal: z.tuple([id, id, knowledgeEntryInputSchema]),
   removeKnowledgeProposal: z.tuple([id, id]),
   exportProjectArchive: z.tuple([id]),
   importProjectArchive: z.union([z.tuple([]), z.tuple([z.string().max(50_000_000).optional()])]),
@@ -378,6 +382,7 @@ export const ipcArguments = {
   pickProjectDirectory: z.tuple([]),
   attachProjectFolder: z.union([z.tuple([]), z.tuple([z.string().trim().max(1000).optional()])]),
   listCampaigns: z.tuple([]), createCampaign: z.tuple([campaignInputSchema]), deleteCampaign: z.tuple([id]), getSnapshot: z.tuple([id]),
+  listStudyRecords: z.tuple([id]),
   updateStudyParameters: z.tuple([id, studyParametersSchema]),
   updateStudyParent: z.tuple([id, id.nullable()]),
   updateTournamentConfig: z.tuple([id, tournamentConfigSchema]),

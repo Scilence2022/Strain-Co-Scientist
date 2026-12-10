@@ -55,7 +55,7 @@ export function buildEffectiveAiContext(params: {
 
   const defaultSelectedLit = view === 'literature' && sourceRecordId ? sourceRecordId : undefined
   const defaultSelectedEntry =
-    view === 'knowledge' && knowledgeTab === 'entries' && sourceRecordId ? sourceRecordId : undefined
+    view === 'knowledge' && knowledgeTab !== 'search' && sourceRecordId ? sourceRecordId : undefined
   const defaultSelectedMeta = view === 'overview' && sourceRecordId ? sourceRecordId : undefined
   const defaultSelectedResult =
     view === 'experiments' && experimentSection === 'notebook' && sourceRecordId ? sourceRecordId : undefined

@@ -1568,6 +1568,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
   gap: 16px;
 }
 .knowledge-filters .field { margin: 0; }
+.knowledge-filters-three { grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); }
+.knowledge-entry { padding: 16px; }
+.knowledge-focused { border-color: var(--accent); }
+.knowledge-link { cursor: pointer; }
+.knowledge-warning, .knowledge-repeated { color: var(--amber); }
+.knowledge-feedback:empty { display: none; }
 .knowledge-list { list-style: none; margin: 0; padding: 0; }
 .knowledge-item { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
 .knowledge-item > .col { min-width: 0; overflow-wrap: anywhere; }

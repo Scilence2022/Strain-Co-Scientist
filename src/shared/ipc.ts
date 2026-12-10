@@ -2,7 +2,7 @@ import type { EngineeringDecision, MetabolicTargetDraft, PlanningStage } from '.
 import type { MetabolicReference, MetabolicSearchHit } from './metabolicReference'
 import type { CitationReviewInput, CitationReviewResult } from './citationReview'
 import type { DownloadableGemHost } from './gemModels'
-import type { KnowledgeEntry, KnowledgeEntryInput, KnowledgeProposal } from './knowledge'
+import type { KnowledgeEntry, KnowledgeEntryInput, KnowledgeEntryStatus, KnowledgeEntryTier, KnowledgeProposal } from './knowledge'
 import type {
   LiteratureCandidate, LiteratureCollection, LiteratureEdit, LiteratureFullTextResult, LiteratureImport,
   LiteraturePreview, LiteratureRecord, LiteratureResearchStatus
@@ -229,9 +229,20 @@ export interface GlobalSearchHit {
   campaignId: string
   campaignTitle: string
   title: string
+  /** The passage that matched, with the matched words in `[...]`; the title when only it matched. */
   snippet: string
   score: number
+  knowledgeStatus?: KnowledgeEntryStatus
+  knowledgeTier?: KnowledgeEntryTier
 }
+
+export type GlobalSearchOptions = { campaignId?: string; kind?: GlobalSearchHit['kind']; limit?: number }
+
+/**
+ * What the knowledge base searches in a study: its designs, reviews, results
+ * and roadmaps. Matches, tasks, events and telemetry stay out of the payload.
+ */
+export type StudyRecords = Pick<CampaignSnapshot, 'campaign' | 'designs' | 'reviews' | 'results' | 'metaReviews'>
 
 export interface ProjectArchiveImportResult {
   ok: boolean
@@ -352,9 +363,12 @@ export interface IpcApi {
   removeSharedKnowledgeEntry(entryId: string): Promise<KnowledgeEntry[]>
   promoteKnowledgeEntry(projectId: string, entryId: string, tier: 'chassis' | 'lab'): Promise<KnowledgeEntry[]>
   /** Cross-project SQLite FTS5 search (falls back to in-memory scan if SQLite is unavailable). */
-  searchGlobalKnowledge(query: string, opts?: { campaignId?: string; limit?: number }): Promise<GlobalSearchHit[]>
+  searchGlobalKnowledge(query: string, opts?: GlobalSearchOptions): Promise<GlobalSearchHit[]>
   /** Entries proposed by calibration reviews, awaiting confirmation. */
   listKnowledgeProposals(projectId: string): Promise<KnowledgeProposal[]>
+  acceptKnowledgeProposal(projectId: string, proposalId: string, input: KnowledgeEntryInput): Promise<{
+    entries: KnowledgeEntry[]; proposals: KnowledgeProposal[]
+  }>
   removeKnowledgeProposal(projectId: string, proposalId: string): Promise<KnowledgeProposal[]>
 
   // Portable project archives (.scs)
@@ -385,6 +399,8 @@ export interface IpcApi {
   /** Move a study in its project's tree: under `parentStudyId`, or to the top level when null. */
   updateStudyParent(studyId: string, parentStudyId: string | null): Promise<Campaign>
   getSnapshot(campaignId: string): Promise<CampaignSnapshot | null>
+  /** The searchable records of every study in a project; accepts a Project ID or a Study ID. */
+  listStudyRecords(projectId: string): Promise<StudyRecords[]>
   /** Update tournament scoring config and replay the Elo ladder (no LLM re-run). */
   updateTournamentConfig(campaignId: string, config: TournamentConfig): Promise<Campaign>
 
@@ -464,6 +480,7 @@ export type EngineEvent =
   | { kind: 'statistics'; campaignId: string; stats: SystemStatistics }
   | { kind: 'design-upsert'; campaignId: string; design: StrainDesign }
   | { kind: 'review-added'; campaignId: string; review: Review }
+  | { kind: 'knowledge-proposals-changed'; campaignId: string }
   | { kind: 'match-added'; campaignId: string; match: Match }
   | { kind: 'meta-review'; campaignId: string; metaReview: MetaReview }
   | { kind: 'task-upsert'; campaignId: string; task: TaskRecord }

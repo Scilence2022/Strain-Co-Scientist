@@ -1,11 +1,13 @@
 import MiniSearch from 'minisearch'
-import type { CampaignSnapshot } from '@shared/domain'
+import type { StudyRecords } from '@shared/ipc'
 import type { KnowledgeEntry, KnowledgeEntryKind, KnowledgeSource } from '@shared/knowledge'
 import { knowledgeScope } from '@shared/knowledge'
 import { prefixSearch, tokenize } from '@shared/knowledgeText'
 import { canonicalBioTerm, expandBioQueryTerms } from '@shared/bioSynonyms'
-import { effectiveHost, selectedPathway } from '@shared/engineering'
+import { effectiveHost, hostKey, selectedPathway } from '@shared/engineering'
+import { hostDisplayName } from '@shared/hosts'
 import type { LiteraturePassageHit, LiteratureRecord } from '@shared/literature'
+import { projectIdOf } from '@shared/studyTree'
 import type { Store } from '../memory/Store'
 import type { LiteratureFullText } from '../reference/LiteratureFullText'
 import type { LiteratureLibrary } from '../reference/LiteratureLibrary'
@@ -26,7 +28,7 @@ const STOPWORDS = new Set([
 
 export type KnowledgeContext = { text: string; entries: number; passages: number }
 
-type IndexedDoc = KnowledgeEntry & { bioTokens: string }
+type IndexedDoc = KnowledgeEntry & { bioTokens: string; scopeLabels: string }
 type EntryIndex = {
   signature: string
   strictIndex: MiniSearch<IndexedDoc>
@@ -134,12 +136,12 @@ export class KnowledgeRetrieval {
   async context(campaignId: string, queries: string[]): Promise<KnowledgeContext | undefined> {
     const terms = [...new Set(queries.map((query) => query.trim()).filter(Boolean))]
     if (!terms.length) return
-    const snapshot = this.store.getSnapshot(campaignId)
-    if (!snapshot) return
-    const host = effectiveHost(snapshot.campaign)
-    const pathway = selectedPathway(snapshot.campaign)
+    const campaign = this.store.getCampaign(campaignId)
+    if (!campaign) return
+    const host = effectiveHost(campaign)
+    const pathway = selectedPathway(campaign)
     const active = await this.entries.listEffective(campaignId, host, pathway?.id)
-    const bundle = this.indexFor(campaignId, active)
+    const bundle = this.indexFor(campaignId, active, { hostKey: hostKey(host), pathwayTitle: pathway?.title })
     const byId = new Map(active.map((entry) => [entry.id, entry]))
     const literature = await this.library.list(campaignId)
 
@@ -195,6 +197,8 @@ export class KnowledgeRetrieval {
 
     const lines: string[] = []
     if (found.length) {
+      const studies = found.some(({ sources }) => sources.some(({ kind }) => kind !== 'literature'))
+        ? this.store.listStudyRecords(projectIdOf(campaign)) : []
       const limited = host.preset === 'agnostic' ? '' : ' Host-scoped entries are limited to this project’s host.'
       lines.push(`Recorded conclusions (priors with a stated scope, not measurements of the design at hand; rely on them within scope and cite the sources).${limited}`)
       for (const entry of found) {
@@ -202,36 +206,46 @@ export class KnowledgeRetrieval {
         const scopeLine = knowledgeScope(entry, entry.pathwayId ? pathway?.title : undefined)
         const originNote = entry.originProjectTitle ? ` [from "${entry.originProjectTitle}"]` : ''
         lines.push(`- [${tierPrefix}${KIND_LABELS[entry.kind]}] ${entry.statement}${scopeLine ? ` (scope: ${scopeLine})` : ''}${originNote}` +
-          `${entry.notes ? ` Notes: ${entry.notes}` : ''}${sourcesLine(entry.sources, snapshot, literature)}`)
+          `${entry.notes ? ` Notes: ${entry.notes}` : ''}${sourcesLine(entry.sources, studies, literature)}`)
       }
     }
     if (passages.length) {
       lines.push("Passages from the project's attached literature (check the paper and its conditions before relying on them):")
       for (const { record, hit } of passages) {
-        lines.push(`- ${record.title}${record.firstAuthor ? ` (${record.firstAuthor}${record.year ? `, ${record.year}` : ''})` : ''}, ${hit.name}): ${hit.passage}`)
+        const origin = [record.firstAuthor, record.year].filter(Boolean).join(', ')
+        lines.push(`- ${record.title}${origin ? ` (${origin})` : ''} [${hit.name}]: ${hit.passage}`)
       }
     }
     return { text: lines.join('\n'), entries: found.length, passages: passages.length }
   }
 
-  private indexFor(campaignId: string, active: KnowledgeEntry[]): EntryIndex {
-    const signature = active.map(({ id, updatedAt, tier }) => `${tier ?? 'project'}:${id}:${updatedAt}`).join('|')
+  private indexFor(
+    campaignId: string, active: KnowledgeEntry[], scope: { hostKey: string; pathwayTitle?: string }
+  ): EntryIndex {
+    const signature = `${scope.hostKey}\n${scope.pathwayTitle ?? ''}\n` +
+      active.map(({ id, updatedAt, tier }) => `${tier ?? 'project'}:${id}:${updatedAt}`).join('|')
     const existing = this.indexes.get(campaignId)
     if (existing?.signature === signature) return existing
 
     const docs: IndexedDoc[] = active.map((entry) => ({
       ...entry,
+      // A structured scope is searched like a written one, so an entry bound
+      // to E. coli answers a query for the product in E. coli.
+      scopeLabels: [
+        entry.host ? hostDisplayName(entry.host, entry.hostName) : '',
+        entry.pathwayId ? scope.pathwayTitle : undefined
+      ].filter(Boolean).join(' '),
       bioTokens: expandBioQueryTerms(`${entry.statement} ${entry.scope ?? ''} ${entry.notes ?? ''}`, 16).join(' ')
     }))
     const strictIndex = new MiniSearch<IndexedDoc>({
-      fields: ['statement', 'scope', 'notes'],
+      fields: ['statement', 'scope', 'notes', 'scopeLabels'],
       tokenize,
       searchOptions: { boost: { statement: 3 }, combineWith: 'AND', prefix: prefixSearch }
     })
     strictIndex.addAll(docs)
 
     const relaxedIndex = new MiniSearch<IndexedDoc>({
-      fields: ['statement', 'scope', 'notes', 'bioTokens'],
+      fields: ['statement', 'scope', 'notes', 'scopeLabels', 'bioTokens'],
       tokenize,
       searchOptions: { boost: { statement: 3, bioTokens: 2 }, combineWith: 'AND', prefix: prefixSearch }
     })
@@ -244,24 +258,24 @@ export class KnowledgeRetrieval {
   }
 }
 
-function sourcesLine(sources: KnowledgeSource[], snapshot: CampaignSnapshot, literature: LiteratureRecord[]): string {
+function sourcesLine(sources: KnowledgeSource[], studies: StudyRecords[], literature: LiteratureRecord[]): string {
   const labels = sources.flatMap((source) => {
-    const title = sourceTitle(source, snapshot, literature)
+    const title = sourceTitle(source, studies, literature)
     return title === undefined ? [] : [`${source.kind} "${title}"${source.note ? ` (${source.note})` : ''}`]
   })
   return labels.length ? ` Sources: ${labels.join('; ')}` : ''
 }
 
-function sourceTitle({ kind, id }: KnowledgeSource, snapshot: CampaignSnapshot, literature: LiteratureRecord[]): string | undefined {
+function sourceTitle({ kind, id }: KnowledgeSource, studies: StudyRecords[], literature: LiteratureRecord[]): string | undefined {
   switch (kind) {
-    case 'design': return snapshot.designs.find(({ id: designId }) => designId === id)?.title
+    case 'design': return studies.flatMap(({ designs }) => designs).find(({ id: designId }) => designId === id)?.title
     case 'result': {
-      const result = snapshot.results.find(({ id: resultId }) => resultId === id)
+      const result = studies.flatMap(({ results }) => results).find(({ id: resultId }) => resultId === id)
       return result ? [result.runLabel, result.observations.slice(0, 120)].filter(Boolean).join(': ') || undefined : undefined
     }
     case 'literature': return literature.find(({ id: paperId }) => paperId === id)?.title
     case 'roadmap': {
-      const meta = snapshot.metaReviews.find(({ id: metaId }) => metaId === id)
+      const meta = studies.flatMap(({ metaReviews }) => metaReviews).find(({ id: metaId }) => metaId === id)
       return meta ? `cycle ${meta.cycle} roadmap` : undefined
     }
   }
