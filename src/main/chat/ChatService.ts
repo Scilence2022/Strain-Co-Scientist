@@ -366,13 +366,19 @@ export class ChatService {
 
     const now = Date.now()
     const newId = genId(12)
-    const clonedMessages: ChatMessage[] = toCopy.map((msg, i) => ({
-      ...structuredClone(msg),
-      id: genId(12),
-      conversationId: newId,
-      createdAt: now + i,
-      status: msg.status === 'streaming' ? 'complete' : msg.status
-    }))
+    const clonedMessages: ChatMessage[] = toCopy.map((msg, i) => {
+      const copy = structuredClone(msg)
+      for (const proposal of copy.proposals ?? []) {
+        if (proposal.status === 'pending' || proposal.status === 'failed') proposal.status = 'copied'
+      }
+      return {
+        ...copy,
+        id: genId(12),
+        conversationId: newId,
+        createdAt: now + i,
+        status: msg.status === 'streaming' ? 'complete' : msg.status
+      }
+    })
 
     const lastMsg = clonedMessages[clonedMessages.length - 1]
     const lastWithModel = [...clonedMessages].reverse().find((m) => m.model)

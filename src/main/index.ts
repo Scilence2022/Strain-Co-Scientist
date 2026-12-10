@@ -66,39 +66,55 @@ function emitEngineEvent(event: EngineEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(ENGINE_EVENT_CHANNEL, event)
 }
 
-app.whenReady().then(() => {
-  nativeTheme.themeSource = 'dark'
-  if (process.platform === 'darwin' && app.dock) {
-    const iconPath = resolveAppIconPath()
-    if (iconPath) {
-      const image = nativeImage.createFromPath(iconPath)
-      if (!image.isEmpty()) app.dock.setIcon(image)
+function startPrimaryInstance(): void {
+  app.on('second-instance', () => {
+    if (!engine) return
+    if (!mainWindow) {
+      createWindow()
+      return
     }
-  }
-  engine = new Engine(emitEngineEvent)
-  registerIpc(engine, (event) => {
-    return event.sender === mainWindow?.webContents &&
-      event.senderFrame === event.sender.mainFrame &&
-      event.senderFrame?.url === rendererUrl
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
   })
-  createWindow()
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  void app.whenReady().then(() => {
+    nativeTheme.themeSource = 'dark'
+    if (process.platform === 'darwin' && app.dock) {
+      const iconPath = resolveAppIconPath()
+      if (iconPath) {
+        const image = nativeImage.createFromPath(iconPath)
+        if (!image.isEmpty()) app.dock.setIcon(image)
+      }
+    }
+    engine = new Engine(emitEngineEvent)
+    registerIpc(engine, (event) => {
+      return event.sender === mainWindow?.webContents &&
+        event.senderFrame === event.sender.mainFrame &&
+        event.senderFrame?.url === rendererUrl
+    })
+    createWindow()
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
   })
-})
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
-})
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
 
-app.on('before-quit', createBeforeQuitHandler(
-  () => engine?.shutdown(),
-  () => {
-    engine = null
-    app.quit()
-  },
-  (err) => {
-    dialog.showErrorBox('Could not save application data', `The application remains open so you can retry quitting.\n\n${String(err)}`)
-  }
-))
+  app.on('before-quit', createBeforeQuitHandler(
+    () => engine?.shutdown(),
+    () => {
+      engine = null
+      app.quit()
+    },
+    (err) => {
+      dialog.showErrorBox('Could not save application data', `The application remains open so you can retry quitting.\n\n${String(err)}`)
+    }
+  ))
+}
+
+if (app.requestSingleInstanceLock()) startPrimaryInstance()
+else app.quit()

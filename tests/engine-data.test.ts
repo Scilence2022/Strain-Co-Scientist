@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { snapshot, design } from './fixtures'
@@ -37,6 +38,35 @@ afterEach(async () => {
 })
 
 describe('campaign data consistency', () => {
+  it('serializes project plan decisions against the latest committed plan', async () => {
+    const { engine } = await setup()
+    const project = await engine.createProject({ title: 'Shared project', productTarget: 'Demo' })
+    await Promise.all([
+      engine.updateEngineeringPlan(project.id, { action: 'set-host', host: { preset: 'custom', customName: 'First fixture' } }),
+      engine.updateEngineeringPlan(project.id, { action: 'set-host', host: { preset: 'custom', customName: 'Second fixture' } })
+    ])
+    const saved = engine.listProjects().find(({ id }) => id === project.id)!
+    expect(saved.engineering?.hosts.map(({ host }) => host.customName)).toEqual(['First fixture', 'Second fixture'])
+    expect(saved.engineering?.selectedHostId).toBe(saved.engineering?.hosts[1].id)
+  })
+
+  it('prevalidates result batches and leaves failed writes safe to retry', async () => {
+    const { engine, events } = await setup()
+    const row: RecordResultInput = { campaignId: 'campaign1', designId: 'a', outcome: 'confirmed', observations: 'Fixture observation' }
+    await expect(engine.importExperimentalBatch('campaign1', [row, { ...row, designId: 'missing' }])).rejects.toThrow('Design not found')
+    await expect(engine.importExperimentalBatch('campaign1', [row, { ...row, targetId: 'missing' }])).rejects.toThrow('does not belong')
+    vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('Test disk error'))
+    await expect(engine.importExperimentalBatch('campaign1', [row])).rejects.toThrow('Test disk error')
+    expect(engine.getSnapshot('campaign1')?.results).toEqual([])
+    expect(events.some((event) => event.kind === 'result-added')).toBe(false)
+
+    const saved = await engine.importExperimentalBatch('campaign1', [row])
+    const state = active.at(-1)!
+    await engine.shutdown()
+    state.engine = new Engine(() => {}, state.root)
+    expect(state.engine.getSnapshot('campaign1')?.results).toEqual(saved)
+  })
+
   it('flags only the requested study when an archive copy has the same design ID', async () => {
     const { engine, snap } = await setup()
     const archive = await engine.exportProjectArchive(snap.campaign.id)

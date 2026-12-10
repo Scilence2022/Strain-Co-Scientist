@@ -1211,6 +1211,8 @@ export interface StrainInstance {
 
 /** Everything the UI needs to render a campaign in detail. */
 export interface CampaignSnapshot {
+  /** Revision of the complete study, including changes outside campaign metadata. */
+  revision?: number
   campaign: Campaign
   designs: StrainDesign[]
   reviews: Review[]

@@ -42,6 +42,32 @@ describe('literature full-text index', () => {
 
   const cacheDir = () => join(root, 'campaigns', 'one', 'literature', 'fulltext')
 
+  it('refreshes a running index before returning a search after another save', async () => {
+    const entered = deferred<void>()
+    const release = deferred<void>()
+    extract.mockImplementationOnce(async () => {
+      entered.resolve()
+      await release.promise
+      return 'First reference text'
+    })
+    await library.save('one', { title: 'First', fullText: 'First reference text' })
+    await entered.promise
+    let search
+    try {
+      const records = await library.save('one', { title: 'Second', fullText: 'Searchable keyword' })
+      const second = records.find(({ title }) => title === 'Second')!
+      search = fullText.search('one', 'keyword')
+      release.resolve()
+      expect(await search).toMatchObject({
+        status: { total: 2, indexed: 2 },
+        matches: [{ recordId: second.id }]
+      })
+    } finally {
+      release.resolve()
+      await fullText.index('one')
+    }
+  })
+
   it('extracts each attachment once and returns the best passages of a record', async () => {
     const [record] = await library.save('one', {
       title: 'Lactate dehydrogenase regulation', doi: '10.1/ldha',

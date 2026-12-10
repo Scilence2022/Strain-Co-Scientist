@@ -103,6 +103,13 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
 
     const engine = new Engine(() => {}, root)
     cleanup.engines.push(engine)
+    const branch = await engine.chat.duplicateConversation(conversationId, message.id)
+    const [copied] = engine.chat.listMessages(study.id, branch.id)
+    expect(copied.proposals?.map(({ status }) => status)).toEqual(['copied', 'copied'])
+    const blocked = await engine.chat.executeAction(study.id, copied.id, 'save', branch.id)
+    expect(blocked.proposals?.[0].status).toBe('copied')
+    expect(await engine.knowledge.list(study.id)).toEqual([])
+
     const entered = deferred<void>()
     const proceed = deferred<void>()
     const save = engine.knowledge.save.bind(engine.knowledge)
@@ -122,6 +129,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     const [latest] = engine.chat.listMessages(study.id, conversationId)
     expect(latest.proposals?.map(({ status }) => status)).toEqual(['applied', 'dismissed'])
     expect(saveSpy).toHaveBeenCalledTimes(1)
+    expect(await engine.knowledge.list(study.id)).toHaveLength(1)
     expect(engine.getSnapshot(study.id)?.campaign.goal).toBe(study.goal)
   })
 

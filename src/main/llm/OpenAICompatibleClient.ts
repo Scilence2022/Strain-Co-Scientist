@@ -116,13 +116,19 @@ async function readSseCompletion(
   let buffer = ''
   let text = ''
   let stopReason: string | undefined
+  let doneSeen = false
   let usage: LLMUsage = { inputTokens: 0, outputTokens: 0 }
 
   const consumeLine = (line: string) => {
+    if (doneSeen) return
     const trimmed = line.trim()
     if (!trimmed.startsWith('data:')) return
     const payload = trimmed.slice(5).trim()
-    if (!payload || payload === '[DONE]') return
+    if (payload === '[DONE]') {
+      doneSeen = true
+      return
+    }
+    if (!payload) return
     let chunk: any
     try {
       chunk = JSON.parse(payload)
@@ -142,7 +148,7 @@ async function readSseCompletion(
   }
 
   try {
-    for (;;) {
+    while (!doneSeen) {
       const { value, done } = await reader.read()
       if (done) break
       buffer += decoder.decode(value, { stream: true })
@@ -158,6 +164,7 @@ async function readSseCompletion(
     await reader.cancel().catch(() => {})
   }
 
+  if (!doneSeen && !stopReason) throw new Error('LLM event stream ended before the response completed')
   if (!text.trim()) throw new Error('LLM returned no text content')
   return { text, model, stopReason, usage }
 }

@@ -70,6 +70,18 @@ export const knowledgeEntryInputSchema = z.object({
 }).refine(namedHost, { path: ['hostName'], message: 'Name the custom host' })
 export type KnowledgeEntryInput = z.infer<typeof knowledgeEntryInputSchema>
 
+export const knowledgeEntryRecordSchema = knowledgeEntryInputSchema.safeExtend({
+  id: recordId,
+  createdAt: z.number().nonnegative(),
+  updatedAt: z.number().nonnegative(),
+  author: text(300),
+  originProjectTitle: z.string().optional(),
+  // Persisted cross-references can predate the stricter input identifier rules.
+  sources: z.array(z.object({
+    kind: z.enum(knowledgeSourceKinds), id: z.string().min(1), note: z.string().optional()
+  }))
+})
+
 export type KnowledgeEntry = {
   id: string
   createdAt: number

@@ -231,6 +231,16 @@ describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', ()
       .rejects.toThrow('archive format')
     expect(store.listProjects().map((p) => p.id)).toEqual(['original'])
 
+    const incompleteEntry = JSON.parse(contents)
+    incompleteEntry.knowledgeEntries = [{ id: 'incomplete', statement: 'Incomplete record' }]
+    await expect(importProjectArchive(store, knowledge, literature, JSON.stringify(incompleteEntry)))
+      .rejects.toThrow('knowledgeEntries.0')
+    const incompleteDesign = JSON.parse(contents)
+    incompleteDesign.snapshot.designs = [{ id: 'incomplete' }]
+    await expect(importProjectArchive(store, knowledge, literature, JSON.stringify(incompleteDesign)))
+      .rejects.toThrow('snapshot.designs.0')
+    expect(store.listProjects().map((p) => p.id)).toEqual(['original'])
+
     vi.spyOn(store, 'withLiteratureDirectory').mockRejectedValueOnce(new Error('Disk is full'))
     await expect(importProjectArchive(store, knowledge, literature, contents)).rejects.toThrow('Disk is full')
     expect(store.listProjects().map((p) => p.id)).toEqual(['original'])

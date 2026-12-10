@@ -1850,6 +1850,7 @@ export const en = {
   'chat.action.status.applied': 'Applied',
   'chat.action.status.dismissed': 'Dismissed',
   'chat.action.status.failed': 'Failed',
+  'chat.action.status.copied': 'Copied for reference',
   'chat.action.kind.recommend-host': 'Recommend & select host',
   'chat.action.kind.recommend-pathway': 'Recommend & select pathway',
   'chat.action.kind.refine-goal': 'Refine research goal',

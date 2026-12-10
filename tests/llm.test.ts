@@ -152,6 +152,18 @@ describe('LLM request reliability', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('rejects clean EOF before a terminal event while preserving emitted deltas', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(
+      'data: {"choices":[{"delta":{"content":"Unfinished"},"finish_reason":null}]}\n\n',
+      { headers: { 'content-type': 'text/event-stream' } }
+    ))
+    vi.stubGlobal('fetch', fetch)
+    const onDelta = vi.fn()
+    await expect(client().complete({ ...request, stream: true, onDelta })).rejects.toThrow('ended before')
+    expect(onDelta).toHaveBeenCalledWith('Unfinished')
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
   it('aborts promptly while waiting on retry backoff', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response('Rate limited', { status: 429, headers: { 'retry-after': '10' } })))
     const controller = new AbortController()

@@ -36,6 +36,59 @@ async function makeTempDir(prefix = 'scs-projects-'): Promise<string> {
 }
 
 describe('independent project folders and multi-study architecture', () => {
+  it('recovers the newer portable snapshot when its SQLite update failed', async () => {
+    const root = await makeTempDir()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const project = await store.createProject({ title: 'Project', productTarget: 'Demo' })
+    const study = store.upsertCampaign({ ...campaign('study'), projectId: project.id })
+    await store.flush()
+    const before = store.getSnapshot(study.id)!
+
+    const index = vi.spyOn(SqliteStorage.prototype, 'upsertCampaignSnapshot')
+      .mockImplementationOnce(() => { throw new Error('Index unavailable') })
+    store.recordUsage(study.id, 'generation', { inputTokens: 8, outputTokens: 2 })
+    await expect(store.flush()).rejects.toThrow('Index unavailable')
+    index.mockRestore()
+
+    const recovered = new Store(root)
+    cleanup.stores.push(recovered)
+    expect(recovered.getCampaign(study.id)?.updatedAt).toBe(before.campaign.updatedAt)
+    expect(recovered.getSnapshot(study.id)?.revision).toBeGreaterThan(before.revision!)
+    expect(recovered.getUsage(study.id)).toMatchObject({ inputTokens: 8, outputTokens: 2, calls: 1 })
+  })
+
+  it('saves other studies when a project moves, then saves pending changes after relinking', async () => {
+    const root = await makeTempDir()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const moved = await store.createProject({ title: 'Moving project', productTarget: 'Demo' })
+    const healthy = await store.createProject({ title: 'Other project', productTarget: 'Demo' })
+    const first = store.upsertCampaign({ ...campaign('first'), projectId: moved.id })
+    const second = store.upsertCampaign({ ...campaign('second'), projectId: healthy.id })
+    await store.flush()
+    const newPath = join(root, 'relocated')
+    await rename(moved.folderPath, newPath)
+    const usage = { inputTokens: 1, outputTokens: 2 }
+    store.recordUsage(first.id, 'generation', usage)
+    store.recordUsage(second.id, 'generation', usage)
+    try {
+      await expect(store.flush()).rejects.toThrow('Could not save study first')
+      const otherStudy = JSON.parse(await readFile(join(healthy.folderPath, 'studies', second.studyFolderName!, 'study.json'), 'utf8'))
+      expect(otherStudy.usage.calls).toBe(1)
+      const knowledge = new KnowledgeEntries(store)
+      await expect(knowledge.save(moved.id, { statement: 'Note', kind: 'finding', status: 'active', sources: [] }))
+        .rejects.toThrow('folder is unavailable')
+      expect(existsSync(moved.folderPath)).toBe(false)
+      await store.attachProjectFolder(newPath)
+      await store.flush()
+      const firstStudy = JSON.parse(await readFile(join(newPath, 'studies', first.studyFolderName!, 'study.json'), 'utf8'))
+      expect(firstStudy.usage.calls).toBe(1)
+    } finally {
+      if (store.getProject(moved.id)?.folderPath === moved.folderPath) await rename(newPath, moved.folderPath)
+    }
+  })
+
   it('writes separate portable snapshots for same-title studies created before a flush', async () => {
     const root = await makeTempDir()
     const store = new Store(root)

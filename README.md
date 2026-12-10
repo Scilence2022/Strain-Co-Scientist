@@ -186,6 +186,8 @@ checks protect the IPC boundary, and the renderer runs in Electron's sandbox.
 
 **Open existing folder** requires a Strain Co-Scientist project (`project.json`).
 A folder copy with the same project or study ID cannot replace an open project.
+If you move a project folder while the app is open, use **Open existing folder**
+to relink it at the new location and retry pending study saves.
 To copy a study into this workspace, export and import its `.scs` archive:
 import creates an independent project, carrying the host and pathway the study
 was saved with, and does not overwrite the source study.

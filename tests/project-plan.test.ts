@@ -488,10 +488,15 @@ describe('one engineering plan per project (Store)', () => {
     expect(store.getCampaign('study')?.engineering).toBeUndefined()
     expect(await readFile(manifest, 'utf8')).toBe(original)
 
-    await rename(project.folderPath, join(root, 'moved-project'))
-    await expect(store.saveProjectPlan(project.id, { engineering })).rejects.toThrow('folder is unavailable')
-    expect(store.getProject(project.id)).toEqual(project)
-    expect(store.getCampaign('study')?.engineering).toBeUndefined()
+    const moved = join(root, 'moved-project')
+    await rename(project.folderPath, moved)
+    try {
+      await expect(store.saveProjectPlan(project.id, { engineering })).rejects.toThrow('folder is unavailable')
+      expect(store.getProject(project.id)).toEqual(project)
+      expect(store.getCampaign('study')?.engineering).toBeUndefined()
+    } finally {
+      await rename(moved, project.folderPath)
+    }
   })
 
   it('keeps a saved plan when the index and registry behind it cannot be updated', async () => {
