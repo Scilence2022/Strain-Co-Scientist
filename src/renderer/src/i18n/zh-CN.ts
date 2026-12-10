@@ -1855,6 +1855,7 @@ export const zhCN = {
   'chat.action.status.applied': '已执行',
   'chat.action.status.dismissed': '已忽略',
   'chat.action.status.failed': '执行失败',
+  'chat.action.status.copied': '副本，仅供查看',
   'chat.action.kind.recommend-host': '推荐并应用宿主',
   'chat.action.kind.recommend-pathway': '推荐并应用合成途径',
   'chat.action.kind.refine-goal': '细化研究目标',

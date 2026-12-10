@@ -206,7 +206,7 @@ export interface ChatActionProposal {
   kind: ChatActionKind
   summary: string
   payload: Record<string, unknown>
-  status: 'pending' | 'applied' | 'dismissed' | 'failed'
+  status: 'pending' | 'applied' | 'dismissed' | 'failed' | 'copied'
   executedAt?: number
   resultSummary?: string
   error?: string

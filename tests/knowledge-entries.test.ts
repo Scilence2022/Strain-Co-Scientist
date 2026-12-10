@@ -93,6 +93,22 @@ describe('knowledge entries', () => {
     expect(valid({ status: 'active', pathwayId: '../escape' })).toBe(false)
   })
 
+  it('promotes using the explicit project selection and records its title', async () => {
+    const project = await store.createProject({ title: 'Origin project', productTarget: 'Demo' })
+    const study = store.upsertCampaign({ ...campaign('new-study'), projectId: project.id, host: { preset: 'agnostic' } })
+    await store.saveProjectPlan(project.id, {
+      engineering: {
+        hosts: [{ id: 'host', host: { preset: 'ecoli' }, source: 'scientist', rationale: '', limitations: '' }],
+        selectedHostId: 'host', pathways: []
+      }
+    })
+    const [entry] = await entries.save(project.id, { ...input, sources: [] })
+    const [chassis] = await entries.promoteToShared(project.id, entry.id, 'chassis')
+    expect(chassis).toMatchObject({ tier: 'chassis', host: 'ecoli', originProjectTitle: project.title })
+    const [lab] = await entries.promoteToShared(study.id, entry.id, 'lab')
+    expect(lab).toMatchObject({ tier: 'lab', originProjectTitle: project.title })
+  })
+
   it('keeps agent proposals apart from entries and skips ones the project already records', async () => {
     const proposals = new KnowledgeProposals(store, entries)
     const sources = [{ kind: 'design' as const, id: 'design1' }, { kind: 'result' as const, id: 'result1' }]

@@ -1,4 +1,3 @@
-import { z } from 'zod'
 import type { Campaign, CampaignSnapshot } from '@shared/domain'
 import type { KnowledgeEntry } from '@shared/knowledge'
 import type { LiteratureRecord } from '@shared/literature'
@@ -7,8 +6,9 @@ import type { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
 import type { LiteratureLibrary } from '../reference/LiteratureLibrary'
 import { genId } from '../util/id'
 
-export const ARCHIVE_FORMAT = 'strain-co-scientist-archive'
-export const ARCHIVE_VERSION = 1
+import { ARCHIVE_FORMAT, ARCHIVE_VERSION, archiveEnvelopeSchema } from './ProjectArchiveSchema'
+
+export { ARCHIVE_FORMAT, ARCHIVE_VERSION }
 
 export interface ProjectArchive {
   format: typeof ARCHIVE_FORMAT
@@ -18,50 +18,6 @@ export interface ProjectArchive {
   knowledgeEntries: KnowledgeEntry[]
   literature: LiteratureRecord[]
 }
-
-const archivedRecord = z.object({ id: z.string().min(1) }).passthrough()
-const archivedRecords = z.array(archivedRecord).optional()
-const usageCount = z.number().int().nonnegative()
-const usageCounter = z.object({
-  calls: usageCount,
-  inputTokens: usageCount,
-  outputTokens: usageCount,
-  cacheReadTokens: usageCount,
-  cacheCreationTokens: usageCount
-})
-const archiveEnvelopeSchema = z.object({
-  format: z.literal(ARCHIVE_FORMAT),
-  version: z.literal(ARCHIVE_VERSION),
-  exportedAt: z.number().finite(),
-  snapshot: z.object({
-    campaign: z.object({
-      id: z.string().min(1),
-      title: z.string().min(1),
-      productTarget: z.string().min(1),
-      goal: z.string().min(1),
-      host: z.object({ preset: z.string().min(1) }).passthrough(),
-      objective: z.string().min(1),
-      constraints: z.object({ availableTools: z.array(z.string()) }).passthrough(),
-      computeBudget: z.object({ maxCycles: z.number().finite() }).passthrough(),
-      tournamentConfig: z.object({ kFactor: z.number().finite() }).passthrough()
-    }).passthrough(),
-    designs: archivedRecords,
-    reviews: archivedRecords,
-    matches: archivedRecords,
-    metaReviews: archivedRecords,
-    statistics: z.array(z.object({}).passthrough()).optional(),
-    tasks: archivedRecords,
-    events: archivedRecords,
-    results: archivedRecords,
-    strains: archivedRecords,
-    calibration: z.array(z.object({}).passthrough()).optional(),
-    usage: usageCounter.partial().required({ calls: true }).extend({
-      byAgent: z.record(z.string(), usageCounter).optional()
-    }).optional()
-  }).passthrough(),
-  knowledgeEntries: z.array(z.object({ id: z.string().min(1), statement: z.string().min(1) }).passthrough()).default([]),
-  literature: z.array(z.object({ id: z.string().min(1), title: z.string().min(1) }).passthrough()).default([])
-})
 
 export async function serializeProjectArchive(
   store: Store,
@@ -113,7 +69,9 @@ export async function importProjectArchive(
   }
   const validated = archiveEnvelopeSchema.safeParse(parsedJson)
   if (!validated.success) {
-    throw new Error('Archive file does not match the Strain Co-Scientist archive format')
+    const issue = validated.error.issues[0]
+    const field = issue.path.join('.') || 'archive'
+    throw new Error(`Archive file does not match the Strain Co-Scientist archive format (${field}: ${issue.message})`)
   }
 
   const archive = validated.data as unknown as ProjectArchive
@@ -149,7 +107,7 @@ export async function importProjectArchive(
     for (const strain of src.strains ?? []) store.upsertStrain({ ...structuredClone(strain), campaignId: newId })
     for (const cal of src.calibration ?? []) store.addCalibration({ ...structuredClone(cal), campaignId: newId })
     if (validated.data.snapshot.usage) store.restoreUsage(newId, validated.data.snapshot.usage)
-    await store.flush()
+    await store.flush([newId])
 
     // Restore project knowledge entries (preserving original ids so design/result source links stay valid).
     let importedEntries = 0

@@ -32,7 +32,7 @@ type ProjectIndex = {
   index: MiniSearch<Passage>
   status: LiteratureFullTextStatus
 }
-type Job = { done: Promise<void>; cancelled: boolean }
+type Job = { done: Promise<void>; cancelled: boolean; recheck: boolean }
 
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 const cachePath = (directory: string, file: LiteratureAttachment) => join(directory, 'fulltext', `${file.id}.json`)
@@ -74,17 +74,35 @@ export class LiteratureFullText {
   /** Bring a project's index up to date with its attachments; concurrent calls share one job. */
   index(projectId: string): Promise<void> {
     const key = this.resolveKey(projectId) ?? projectId
+    return this.ensureIndex(key, true)
+  }
+
+  private ensureIndex(key: string, recheck = false): Promise<void> {
     const running = this.jobs.get(key)
-    if (running) return running.done
-    const job: Job = { cancelled: false, done: Promise.resolve() }
-    job.done = this.build(key, job).finally(() => { this.jobs.delete(key) })
+    if (running && !running.cancelled) {
+      running.recheck ||= recheck
+      return running.done
+    }
+    const job: Job = { cancelled: false, recheck: false, done: Promise.resolve() }
     this.jobs.set(key, job)
+    job.done = this.buildUntilCurrent(key, job)
     return job.done
+  }
+
+  private async buildUntilCurrent(key: string, job: Job): Promise<void> {
+    try {
+      do {
+        job.recheck = false
+        await this.build(key, job)
+      } while (job.recheck && !job.cancelled)
+    } finally {
+      if (this.jobs.get(key) === job) this.jobs.delete(key)
+    }
   }
 
   async search(projectId: string, query: string): Promise<LiteratureFullTextResult> {
     const key = this.resolveKey(projectId) ?? projectId
-    await this.index(key)
+    await this.ensureIndex(key)
     const state = this.indexes.get(key)
     if (!state) return { matches: [], status: { total: 0, indexed: 0, unreadable: 0 } }
     const results = query.trim() ? state.index.search(query) : []
@@ -122,13 +140,16 @@ export class LiteratureFullText {
     const directory = this.store.literatureDirectory(projectId)
     const attachments = (await readIndex(directory)).flatMap((record) =>
       record.attachments.map((file) => ({ record, file })))
+    if (job.cancelled) return
     // Titles are indexed for boosting, so a metadata edit must refresh the index too.
     const signature = attachments.map(({ record, file }) => `${record.id}\n${record.title}\n${file.id}`).sort().join('\n')
     if (this.indexes.get(projectId)?.signature === signature) return
 
     const cache = join(directory, 'fulltext')
     const kept = new Set(attachments.map(({ file }) => file.id))
-    if (attachments.length) await mkdir(cache, { recursive: true, mode: 0o700 })
+    if (attachments.length) await mkdir(cache, { mode: 0o700 }).catch((error) => {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    })
     for (const { file } of attachments) {
       if (job.cancelled) return
       const path = cachePath(directory, file)
@@ -169,6 +190,7 @@ export class LiteratureFullText {
       tokenize,
       searchOptions: { boost: { title: 2 }, combineWith: 'AND', prefix: prefixSearch }
     })
+    if (job.cancelled) return
     index.addAll([...docs.values()])
     this.indexes.set(projectId, {
       signature, docs, index,

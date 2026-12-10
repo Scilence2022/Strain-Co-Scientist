@@ -164,6 +164,7 @@ export class Engine {
   private ctx: EngineContext
   private running = new Map<string, { supervisor: Supervisor; done: Promise<void> }>()
   private planning = new Map<string, AbortController>()
+  private planWrites = new Map<string, Promise<unknown>>()
   private closing = false
   private deleting = new Set<string>()
   private lifecycleVersions = new Map<string, number>()
@@ -361,7 +362,7 @@ export class Engine {
     this.ctx.log(campaignId, 'reflection', sim.verdict === 'infeasible' ? 'warning' : 'info',
       `Simulation (${sim.backend}) for "${design.title}" → ${sim.verdict}`,
       { designId, backend: sim.backend, verdict: sim.verdict })
-    await this.store.flush()
+    await this.store.flush([campaignId])
     return sim
   }
 
@@ -552,7 +553,7 @@ export class Engine {
         ? 'Scientist moved this study to the top of the project tree'
         : `Scientist moved this study under "${this.store.getCampaign(parentStudyId)?.title ?? parentStudyId}"`
     )
-    await this.store.flush()
+    await this.store.flush([id])
     this.emit({ kind: 'campaign-upsert', campaignId: id, campaign })
     return campaign
   }
@@ -610,22 +611,25 @@ export class Engine {
    * the project and its studies are announced.
    */
   private async shareProjectPlan(
-    project: Project,
-    plan: ProjectPlan,
+    projectId: string,
+    update: (current: Project) => ProjectPlan,
     note?: string
   ): Promise<{ project: Project; studies: Campaign[] }> {
-    const selectionChanged = project.engineering?.selectedHostId !== plan.engineering?.selectedHostId ||
-      project.engineering?.selectedPathwayId !== plan.engineering?.selectedPathwayId
-    const saved = await this.store.saveProjectPlan(project.id, plan, (study) => {
+    const write = this.store.saveProjectPlan(projectId, update, (study, previous, next) => {
       // The host or pathway changed, so a goal parsed against the old one no longer applies.
-      if (selectionChanged) study.researchPlan = undefined
+      if (previous.engineering?.selectedHostId !== next.engineering?.selectedHostId ||
+          previous.engineering?.selectedPathwayId !== next.engineering?.selectedPathwayId) study.researchPlan = undefined
+    })
+    this.planWrites.set(projectId, write)
+    const saved = await write.finally(() => {
+      if (this.planWrites.get(projectId) === write) this.planWrites.delete(projectId)
     })
     this.emit({ kind: 'project-upsert', project: saved.project })
     for (const study of saved.studies) {
       this.emit({ kind: 'campaign-upsert', campaignId: study.id, campaign: study })
       if (note) this.ctx.log(study.id, 'expert', 'info', note)
     }
-    await this.store.flush()
+    await this.store.flush(saved.studies.map((study) => study.id))
     return saved
   }
 
@@ -638,13 +642,15 @@ export class Engine {
     const before = planFields(project)
     try {
       const plan = await suggestEngineeringOptions(this.ctx.forRun(controller.signal), project, stage, brief)
-      // Look the project up again by its own id: the study the request came in with may be gone.
-      const current = this.projectForPlanning(project.id)
-      if (!samePlan(current, before) ||
-        projectBrief(current, studiesOfProject(this.store.listCampaigns(), current.id)) !== brief) {
-        throw new Error('The brief or selection changed. Generate suggestions again for the current context.')
-      }
-      return (await this.shareProjectPlan(current, { ...planFields(current), engineering: plan })).project
+      return (await this.shareProjectPlan(project.id, (current) => {
+        controller.signal.throwIfAborted()
+        this.projectForPlanning(current.id)
+        if (!samePlan(current, before) ||
+            projectBrief(current, studiesOfProject(this.store.listCampaigns(), current.id)) !== brief) {
+          throw new Error('The brief or selection changed. Generate suggestions again for the current context.')
+        }
+        return { ...planFields(current), engineering: plan }
+      })).project
     } finally {
       this.planning.delete(project.id)
     }
@@ -653,10 +659,12 @@ export class Engine {
   /** `id` is a project id, or the id of one of its studies. */
   async updateEngineeringPlan(id: string, decision: EngineeringDecision): Promise<Project> {
     const project = this.projectForPlanning(id)
-    const plan = decideEngineeringPlan(project, decision, () => genId(12))
     return (await this.shareProjectPlan(
-      project,
-      { ...planFields(project), engineering: plan },
+      project.id,
+      (current) => {
+        this.projectForPlanning(current.id)
+        return { ...planFields(current), engineering: decideEngineeringPlan(current, decision, () => genId(12)) }
+      },
       "Scientist updated the engineering plan shared by the project's studies"
     )).project
   }
@@ -664,13 +672,16 @@ export class Engine {
   /** `id` is a project id, or the id of one of its studies. */
   async setLiteratureResearchStatus(id: string, pathwayId: string, status: LiteratureResearchStatus): Promise<void> {
     const project = this.projectOf(id)
-    const research = literatureResearch(project)
-    if (!('pathway' in research) || research.pathway.id !== pathwayId) {
-      throw new Error('Select the host and confirm the current pathway before recording literature research progress')
-    }
-    await this.shareProjectPlan(project, {
-      ...planFields(project),
-      literatureResearchByPathway: { ...project.literatureResearchByPathway, [pathwayId]: status }
+    await this.shareProjectPlan(project.id, (current) => {
+      this.projectOf(current.id)
+      const research = literatureResearch(current)
+      if (!('pathway' in research) || research.pathway.id !== pathwayId) {
+        throw new Error('Select the host and confirm the current pathway before recording literature research progress')
+      }
+      return {
+        ...planFields(current),
+        literatureResearchByPathway: { ...current.literatureResearchByPathway, [pathwayId]: status }
+      }
     })
   }
 
@@ -697,9 +708,12 @@ export class Engine {
       // that worker has left, so immediate clicks neither vanish nor overlap.
       await previous.done
     }
-    if (this.closing || this.deleting.has(id) || this.lifecycleVersions.get(id) !== version || !this.store.getCampaign(id) || this.running.has(id)) return
+    const campaign = this.store.getCampaign(id)
+    if (this.closing || this.deleting.has(id) || this.lifecycleVersions.get(id) !== version || !campaign || this.running.has(id)) return
+    const projectId = projectIdOf(campaign)
+    if (this.planWrites.has(projectId)) throw new Error('Wait for the project plan to finish saving before starting research')
     // A running study keeps reading the project's plan, so none may be in the making.
-    this.planning.get(projectIdOf(this.store.getCampaign(id)!))?.abort()
+    this.planning.get(projectId)?.abort()
     this.ensureRunnableBudget(id)
     this.setStatus(id, 'running')
     const supervisor = new Supervisor(this.ctx, id)
@@ -762,7 +776,7 @@ export class Engine {
       }
     } finally {
       try {
-        await this.store.flush()
+        await this.store.flush([id])
       } catch (err) {
         ctx.log(id, 'system', 'error', `Could not save campaign: ${String(err)}`)
         this.setStatus(id, 'error')
@@ -800,7 +814,7 @@ export class Engine {
       }
       if (isEmptyOverview(meta)) {
         this.ctx.log(id, 'meta-review', 'warning', 'Manual overview generation returned no usable content')
-        await this.store.flush()
+        await this.store.flush([id])
         return {
           ok: false,
           message:
@@ -814,7 +828,7 @@ export class Engine {
         'success',
         `Research overview generated on request (cycle ${meta.cycle}): ${meta.overview.areas.length} roadmap areas`
       )
-      await this.store.flush()
+      await this.store.flush([id])
       return {
         ok: true,
         message: `Generated cycle ${meta.cycle} overview (${meta.overview.areas.length} roadmap areas).`,
@@ -823,7 +837,7 @@ export class Engine {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       this.ctx.log(id, 'meta-review', 'error', `Manual overview generation failed: ${message}`)
-      await this.store.flush().catch(() => {})
+      await this.store.flush([id]).catch(() => {})
       return { ok: false, message }
     }
   }
@@ -851,7 +865,7 @@ export class Engine {
       'Tournament weights updated — Elo ladder replayed from stored match scores'
     )
     this.emit({ kind: 'campaign-upsert', campaignId: id, campaign })
-    await this.store.flush()
+    await this.store.flush([id])
     return campaign
   }
 
@@ -919,7 +933,7 @@ export class Engine {
     campaign.researchPlan = undefined
     campaign.updatedAt = Date.now()
     this.store.upsertCampaign(campaign)
-    await this.store.flush()
+    await this.store.flush([id])
     this.emit({ kind: 'campaign-upsert', campaignId: id, campaign })
     this.ctx.log(id, 'expert', 'info', 'Scientist updated the experimental reference for future research')
     return campaign
@@ -1073,7 +1087,7 @@ export class Engine {
         'New experimental data recorded on a terminated campaign — re-open it to let the agents act on the results.'
       )
     }
-    await this.store.flush()
+    await this.store.flush([input.campaignId])
     return result
   }
 
@@ -1081,9 +1095,7 @@ export class Engine {
   async importExperimentalBatch(campaignId: string, inputs: RecordResultInput[]): Promise<ExperimentalResult[]> {
     const campaign = this.store.getCampaign(campaignId)
     if (!campaign) throw new Error('campaign not found')
-    const saved: ExperimentalResult[] = []
-    const touchedDesigns = new Set<string>()
-    for (const input of inputs) {
+    const saved = inputs.map((input): ExperimentalResult => {
       if (input.campaignId !== campaignId) {
         throw new Error('Batch result campaignId mismatch')
       }
@@ -1091,7 +1103,10 @@ export class Engine {
       if (!design) {
         throw new Error(`Design not found: ${input.designId}`)
       }
-      const res: ExperimentalResult = {
+      if (input.targetId !== undefined && !design.metabolicTargets?.some((target) => target.id === input.targetId)) {
+        throw new Error('Metabolic target does not belong to this design')
+      }
+      return {
         id: genId(12),
         campaignId,
         designId: input.designId,
@@ -1114,25 +1129,22 @@ export class Engine {
         conditions: input.conditions,
         status: 'recorded'
       }
-      this.ctx.addResult(res)
-      saved.push(res)
-      if (!res.targetId) touchedDesigns.add(res.designId)
-    }
+    })
+    if (!saved.length) return saved
+
+    await this.store.persistResultBatch(campaignId, saved)
+    for (const result of saved) this.emit({ kind: 'result-added', campaignId, result })
+    const touchedDesigns = new Set(saved.filter((result) => !result.targetId).map((result) => result.designId))
     for (const designId of touchedDesigns) {
       this.refreshEvidence(campaignId, designId)
     }
     if (touchedDesigns.size > 0) {
       this.recomputeCalibration(campaignId)
     }
-    if (saved.length > 0) {
-      this.ctx.log(
-        campaignId,
-        'expert',
-        'success',
-        `Imported ${saved.length} batch experimental result(s) via CSV/TSV parser.`
-      )
-      await this.store.flush()
-    }
+    this.ctx.log(campaignId, 'expert', 'success', `Imported ${saved.length} batch experimental result(s) via CSV/TSV parser.`)
+    await this.store.flush([campaignId]).catch((error) => {
+      this.ctx.log(campaignId, 'system', 'warning', `Results saved. Could not save the updated study summary: ${String(error)}`)
+    })
     return saved
   }
 
@@ -1161,7 +1173,7 @@ export class Engine {
       createdAt: existing?.createdAt ?? Date.now()
     }
     this.ctx.upsertStrain(strain)
-    await this.store.flush()
+    await this.store.flush([input.campaignId])
     return strain
   }
 
@@ -1170,7 +1182,7 @@ export class Engine {
     const campaign = this.store.getCampaign(campaignId)
     if (!campaign) throw new Error('campaign not found')
     this.ctx.removeStrain(campaignId, strainId)
-    await this.store.flush()
+    await this.store.flush([campaignId])
   }
 
   /** Mark a result disputed (drops it from the authoritative grade) or restore it. */
@@ -1191,7 +1203,7 @@ export class Engine {
       `${disputed ? 'Disputed' : 'Restored'} an experimental result`,
       { designId: result.designId, resultId }
     )
-    await this.store.flush()
+    await this.store.flush([campaignId])
     return result
   }
 
@@ -1217,7 +1229,7 @@ export class Engine {
     if (!campaign) throw new Error('campaign not found')
     const wasRunning = campaign.status === 'running' && this.running.has(id)
     const { round, from, to } = this.scheduleRound(campaign, input)
-    await this.store.flush()
+    await this.store.flush([id])
 
     if (!wasRunning) {
       await this.startCampaign(id)
@@ -1375,7 +1387,7 @@ export class Engine {
     } else {
       this.ctx.log(created.id, 'supervisor', 'info', `AI assistant created new study: "${created.title}"`)
     }
-    await this.store.flush()
+    await this.store.flush([created.id, ...(source ? [source.id] : [])])
     if (input.startNow !== false) await this.startCampaign(created.id)
     return this.store.getCampaign(created.id) ?? created
   }

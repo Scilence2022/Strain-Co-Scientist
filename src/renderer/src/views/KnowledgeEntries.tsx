@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { CampaignSnapshot, Project } from '@shared/domain'
+import { effectiveHost } from '@shared/engineering'
 import {
   knowledgeEntryHosts, knowledgeEntryInputSchema, knowledgeEntryKinds, knowledgeEntryStatuses, knowledgeScope,
   knowledgeSourceKinds,
@@ -29,6 +30,7 @@ export function KnowledgeEntriesView({ project, snapshot, proposals, onProposals
   onProposalsChange: (proposals: KnowledgeProposal[]) => void
 }): JSX.Element {
   const { t, date } = useI18n()
+  const projectHost = effectiveHost(project)
   const sourceRecordId = useStore((state) => state.sourceRecordId)
   const setView = useStore((state) => state.setView)
   const openSource = useStore((state) => state.openKnowledgeSource)
@@ -199,7 +201,7 @@ export function KnowledgeEntriesView({ project, snapshot, proposals, onProposals
             <div className="row gap-sm wrap">
               <span className="hint">{entry.author} · {t('knowledge.updatedAt', { date: date(entry.updatedAt) })}</span>
               <span className="spacer" />
-              {entry.status === 'active' && (entry.host || (project.host && project.host.preset !== 'agnostic')) && (
+              {entry.status === 'active' && (entry.host || projectHost.preset !== 'agnostic') && (
                 <button
                   className="btn btn-sm"
                   disabled={busy}

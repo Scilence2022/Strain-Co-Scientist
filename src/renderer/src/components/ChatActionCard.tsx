@@ -37,9 +37,9 @@ export function ChatActionCard({
       ? 'badge ok'
       : proposal.status === 'failed'
         ? 'badge err'
-        : proposal.status === 'dismissed'
-          ? 'badge'
-          : 'badge warn'
+        : proposal.status === 'pending'
+          ? 'badge warn'
+          : 'badge'
 
   const previewRows = formatPayloadPreview(proposal.payload)
   const canAct = proposal.status === 'pending' || proposal.status === 'failed'
