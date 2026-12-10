@@ -17,6 +17,7 @@ import {
   chatConversationIdSchema,
   chatListScopeIdSchema,
   chatScopeIdSchema,
+  continueChatAfterActionInputSchema,
   listChatConversationsOptionsSchema,
   sendChatMessageInputSchema,
   updateChatConversationInputSchema
@@ -416,5 +417,6 @@ export const ipcArguments = {
   dismissChatAction: z.union([
     z.tuple([chatScopeIdSchema, id, id]),
     z.tuple([chatScopeIdSchema, id, id, chatConversationIdSchema.optional()])
-  ])
+  ]),
+  continueChatAfterAction: z.tuple([continueChatAfterActionInputSchema])
 } satisfies Record<IpcApiChannel, z.ZodType<unknown[]>>

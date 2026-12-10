@@ -248,7 +248,8 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     dismissChatAction: (scopeId, messageId, proposalId, conversationId) =>
       conversationId !== undefined
         ? engine.chat.dismissAction(scopeId, messageId, proposalId, conversationId)
-        : engine.chat.dismissAction(scopeId, messageId, proposalId)
+        : engine.chat.dismissAction(scopeId, messageId, proposalId),
+    continueChatAfterAction: (input) => engine.chat.continueAfterAction(input)
   }
 
   for (const [channel, handler] of Object.entries(handlers)) {

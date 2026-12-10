@@ -2,10 +2,13 @@ import {
   CHAT_WORKSPACE_SCOPE,
   chatScopeForCampaign,
   deriveConversationTitle,
+  type ChatActionProposal,
   type ChatConversation,
   type ChatMessage,
   type ChatStreamPhase,
   type ChatToolTrace,
+  type ChatViewContext,
+  type ContinueChatAfterActionInput,
   type ListChatConversationsOptions,
   type SendChatMessageInput,
   type UpdateChatConversationInput
@@ -13,6 +16,7 @@ import {
 import {
   DEFAULT_ASSISTANT_SETTINGS,
   type AppSettings,
+  type AssistantEffort,
   type AssistantSettings,
   type ModelRef,
   type UiLocale
@@ -69,22 +73,75 @@ function redactError(message: string, settings: AppSettings, ref: ModelRef): str
   return key ? message.replaceAll(key, '[redacted]') : message
 }
 
+function formatMessageForHistory(m: ChatMessage): string {
+  const base = m.content.trim()
+  if (m.role !== 'assistant' || !m.proposals?.length) return base
+  const lines = m.proposals.map((p) => {
+    const detail =
+      p.status === 'applied' && p.resultSummary
+        ? ` -> ${p.resultSummary}`
+        : p.status === 'failed' && p.error
+          ? ` -> Error: ${p.error}`
+          : ''
+    return `- ${p.kind} [${p.status}]: ${p.summary}${detail}`
+  })
+  const block = `[Action proposals]\n${lines.join('\n')}`
+  return base ? `${base}\n\n${block}` : block
+}
+
+function buildActionContinuationPrompt(proposals: ChatActionProposal[]): string {
+  const lines = proposals.map((p) => {
+    if (p.status === 'applied') {
+      return `- ${p.kind} (applied): ${p.summary}${p.resultSummary ? ` — Result: ${p.resultSummary}` : ''}`
+    }
+    if (p.status === 'dismissed') {
+      return `- ${p.kind} (dismissed by scientist): ${p.summary}`
+    }
+    if (p.status === 'failed') {
+      return `- ${p.kind} (failed): ${p.summary}${p.error ? ` — Error: ${p.error}` : ''}`
+    }
+    return `- ${p.kind} (${p.status}): ${p.summary}`
+  })
+  return [
+    'The scientist confirmed and executed the proposed action(s) from your previous message:',
+    ...lines,
+    '',
+    'The workspace context has been refreshed with the updated state.',
+    'Continue the workflow from here:',
+    "- If the scientist's original request has a next dependent step (e.g. proposing a pathway after confirming a host, or proposing to start a study after confirming a pathway), proceed now using tools if needed and emit the next action proposal.",
+    '- Do NOT re-propose any action that was already applied.',
+    "- If the scientist's request is now fulfilled and no further action is needed, concisely confirm what was applied and suggest optional next steps without emitting redundant action proposals."
+  ].join('\n')
+}
+
 function buildConversationHistory(stored: ChatMessage[], maxMessages: number): ChatTurnMessage[] {
   const limit = Math.max(4, Math.min(40, maxMessages))
   const eligible = stored
-    .filter((m) => m.status === 'complete' && m.content.trim().length > 0)
+    .filter((m) => m.status === 'complete' && formatMessageForHistory(m).length > 0)
     .slice(-limit)
 
   const selected: ChatTurnMessage[] = []
   let charBudget = 0
   for (let i = eligible.length - 1; i >= 0; i--) {
     const m = eligible[i]
-    const len = m.content.length
+    const content = formatMessageForHistory(m)
+    const len = content.length
     if (selected.length > 0 && charBudget + len > MAX_HISTORY_CHARS) break
-    selected.unshift({ role: m.role, content: m.content })
+    selected.unshift({ role: m.role, content })
     charBudget += len
   }
-  return selected
+
+  // Merge consecutive same-role turns so providers requiring alternating user/assistant roles never reject the history.
+  const merged: ChatTurnMessage[] = []
+  for (const turn of selected) {
+    const prev = merged[merged.length - 1]
+    if (prev && prev.role === turn.role) {
+      prev.content = `${prev.content}\n\n${turn.content}`
+    } else {
+      merged.push({ ...turn })
+    }
+  }
+  return merged
 }
 
 export function resolveAssistantSettings(settings: AppSettings): AssistantSettings {
@@ -426,13 +483,79 @@ export class ChatService {
       }
     }
 
+    return this.runAssistantTurn({
+      conversation,
+      promptContent: input.content,
+      context: input.context,
+      locale: input.locale,
+      useTools: input.useTools,
+      effort: input.effort,
+      persistUserMessage: true,
+      now
+    })
+  }
+
+  async continueAfterAction(input: ContinueChatAfterActionInput): Promise<ChatMessage | null> {
+    const messages = this.deps.store.listChatMessages(input.scopeId, 200, input.conversationId)
+    const message = messages.find((m) => m.id === input.messageId)
+    if (!message || message.role !== 'assistant' || !message.proposals?.length) return null
+    if (message.proposals.some((p) => p.status === 'pending')) return null
+    if (!message.proposals.some((p) => p.status === 'applied')) return null
+
+    const now = Date.now()
+    const convId = message.conversationId || input.conversationId || legacyConversationId(input.scopeId)
+    let conversation = this.deps.store.getChatConversation(convId)
+    if (!conversation) {
+      conversation = {
+        id: convId,
+        scopeId: input.scopeId,
+        title: '',
+        createdAt: now,
+        updatedAt: now,
+        pinned: false,
+        archived: false,
+        messageCount: messages.length
+      }
+      await this.deps.store.upsertChatConversation(conversation)
+    }
+
+    const effectiveContext: ChatViewContext = {
+      ...input.context,
+      projectId: input.context.projectId ?? message.context?.projectId ?? null
+    }
+
+    return this.runAssistantTurn({
+      conversation,
+      promptContent: buildActionContinuationPrompt(message.proposals),
+      context: effectiveContext,
+      locale: input.locale,
+      useTools: input.useTools,
+      effort: input.effort,
+      persistUserMessage: false,
+      now
+    })
+  }
+
+  private async runAssistantTurn(params: {
+    conversation: ChatConversation
+    promptContent: string
+    context: ChatViewContext
+    locale?: UiLocale
+    useTools?: boolean
+    effort?: AssistantEffort
+    persistUserMessage: boolean
+    now: number
+  }): Promise<ChatMessage> {
+    let conversation = params.conversation
+    const { promptContent, context, locale, useTools, effort, persistUserMessage, now } = params
+    const campaignId = context.campaignId
     const conversationId = conversation.id
     const effectiveScopeId = conversation.scopeId
     const effectiveCampaignId = effectiveScopeId === CHAT_WORKSPACE_SCOPE ? null : effectiveScopeId
     // The host and pathway belong to the project in view, so the assistant can
     // discuss them before any study is selected.
     const scopedStudy = effectiveCampaignId ? this.deps.store.getCampaign(effectiveCampaignId) : undefined
-    const viewedProjectId = input.context.projectId ?? (scopedStudy ? projectIdOf(scopedStudy) : null)
+    const viewedProjectId = context.projectId ?? (scopedStudy ? projectIdOf(scopedStudy) : null)
     const activeProjectId = viewedProjectId && this.deps.store.getProject(viewedProjectId) ? viewedProjectId : null
 
     // Cancel any existing in-flight run for THIS conversation only; other conversations run in parallel.
@@ -446,18 +569,20 @@ export class ChatService {
     const priorMessages = this.deps.store.listChatMessages(effectiveScopeId, 200, conversationId)
     const history = buildConversationHistory(priorMessages, assistant.maxHistoryMessages)
 
-    const userMessage: ChatMessage = {
-      id: genId(12),
-      scopeId: effectiveScopeId,
-      conversationId,
-      role: 'user',
-      content: input.content,
-      createdAt: now,
-      status: 'complete',
-      context: input.context
+    if (persistUserMessage) {
+      const userMessage: ChatMessage = {
+        id: genId(12),
+        scopeId: effectiveScopeId,
+        conversationId,
+        role: 'user',
+        content: promptContent,
+        createdAt: now,
+        status: 'complete',
+        context
+      }
+      await this.deps.store.upsertChatMessage(userMessage)
+      this.emitUpsert(effectiveScopeId, conversationId, userMessage)
     }
-    await this.deps.store.upsertChatMessage(userMessage)
-    this.emitUpsert(effectiveScopeId, conversationId, userMessage)
 
     const assistantMessage: ChatMessage = {
       id: genId(12),
@@ -467,24 +592,28 @@ export class ChatService {
       content: '',
       createdAt: now + 1,
       status: 'streaming',
-      context: input.context
+      context
     }
     await this.deps.store.upsertChatMessage(assistantMessage)
     this.emitUpsert(effectiveScopeId, conversationId, assistantMessage)
 
     conversation = {
       ...conversation,
-      title: conversation.title.trim() ? conversation.title : deriveConversationTitle(input.content),
+      title: conversation.title.trim()
+        ? conversation.title
+        : persistUserMessage
+          ? deriveConversationTitle(promptContent)
+          : conversation.title,
       archived: false,
       updatedAt: now + 1,
-      messageCount: priorMessages.length + 2,
-      lastMessagePreview: previewOf(input.content)
+      messageCount: priorMessages.length + (persistUserMessage ? 2 : 1),
+      ...(persistUserMessage ? { lastMessagePreview: previewOf(promptContent) } : {})
     }
     await this.deps.store.upsertChatConversation(conversation)
     this.emitConversationUpsert(conversation)
 
     try {
-      const contextBlock = await assembleChatContext(input.context, {
+      const contextBlock = await assembleChatContext(context, {
         store: this.deps.store,
         literature: this.deps.literature,
         knowledge: this.deps.knowledge,
@@ -492,7 +621,7 @@ export class ChatService {
         assets: this.deps.assets
       })
 
-      const shouldUseTools = input.useTools ?? assistant.enableTools
+      const shouldUseTools = useTools ?? assistant.enableTools
       const { toolTraces, observations } =
         !shouldUseTools
           ? { toolTraces: [] as ChatToolTrace[], observations: [] as string[] }
@@ -502,7 +631,7 @@ export class ChatService {
               assistantMessage.id,
               effectiveCampaignId,
               activeProjectId,
-              input.content,
+              promptContent,
               contextBlock,
               controller.signal,
               settings,
@@ -522,13 +651,13 @@ export class ChatService {
       )
 
       const system = buildSystemPrompt(
-        input.locale,
+        locale,
         contextBlock,
         observations,
         Boolean(effectiveCampaignId ?? campaignId ?? activeProjectId),
         assistant
       )
-      const messages: ChatTurnMessage[] = [...history, { role: 'user', content: input.content }]
+      const messages: ChatTurnMessage[] = [...history, { role: 'user', content: promptContent }]
 
       const onDelta = (delta: string) => {
         if (!delta || controller.signal.aborted) return
@@ -545,9 +674,9 @@ export class ChatService {
 
       const res = await this.completeWithRef(chatRef, {
         system,
-        prompt: input.content,
+        prompt: promptContent,
         messages,
-        effort: input.effort ?? assistant.effort,
+        effort: effort ?? assistant.effort,
         ...(assistant.think ? { think: true } : {}),
         ...(assistant.maxTokens > 0 ? { maxTokens: assistant.maxTokens } : {}),
         stream: true,
