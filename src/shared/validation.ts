@@ -4,6 +4,7 @@ import {
   MAX_WORKER_CONCURRENCY, RESEARCH_STEPS
 } from './domain'
 import type { IpcApiChannel } from './ipc'
+import { GEM_MODEL_HOSTS } from './gemModels'
 import { MAX_COMPLETION_TIMEOUT_SECONDS, MIN_COMPLETION_TIMEOUT_SECONDS, PROVIDER_IDS } from './providers'
 import { citationReviewInputSchema } from './citationReview'
 import { knowledgeEntryInputSchema } from './knowledge'
@@ -313,6 +314,7 @@ export const ipcArguments = {
   compactStorage: z.tuple([]),
   testSimulationSidecar: z.union([z.tuple([]), z.tuple([simulationSettingsSchema.optional()])]),
   installSimulationSidecar: z.union([z.tuple([]), z.tuple([simulationSettingsSchema.optional()])]),
+  downloadSimulationModel: z.tuple([z.enum(GEM_MODEL_HOSTS)]),
   pickSimulationModelFile: z.tuple([]),
   pickSimulationPythonFile: z.tuple([]),
   testMcp: z.union([z.tuple([mcpServer]), z.tuple([mcpServer, server])]),
