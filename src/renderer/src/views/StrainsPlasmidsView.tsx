@@ -3,9 +3,10 @@ import { useI18n, type Translate } from '../i18n'
 import type { Campaign, CampaignSnapshot, Project, StrainDesign, StrainInstance } from '@shared/domain'
 import { formatGenotypeSummary } from '@shared/strainLineage'
 import { buildStudyTree, flattenStudyTree, indentedStudyLabel, studiesOfProject } from '@shared/studyTree'
-import type { Plasmid, PlasmidInput, ProjectAssetSource, ProjectStrain } from '@shared/projectAssets'
+import { projectAssetNotationLimits, type Plasmid, type PlasmidInput, type ProjectAssetSource, type ProjectStrain } from '@shared/projectAssets'
 import { useStore, type AssetTab } from '../store/useStore'
 import { useAiContext } from '../hooks/useAiContext'
+import { AssetNotation, AssetNotationEditor } from '../components/AssetNotation'
 import { Drawer } from '../components/Drawer'
 import { Empty } from '../components/ui'
 import { IconDna, IconEdit, IconPlus, IconTrash } from '../components/Icons'
@@ -13,6 +14,11 @@ import { IconDna, IconEdit, IconPlus, IconTrash } from '../components/Icons'
 /** Shown where a list column has nothing to show. */
 const NONE = '—'
 const TABS: readonly AssetTab[] = ['strains', 'plasmids']
+const PLASMID_FIELDS = [
+  { field: 'backbone', label: 'assets.backbone', placeholder: 'assets.backbonePlaceholder' },
+  { field: 'selectionMarker', label: 'assets.selectionMarker', placeholder: 'assets.selectionMarkerPlaceholder' },
+  { field: 'originOfReplication', label: 'assets.originOfReplication', placeholder: 'assets.originOfReplicationPlaceholder' }
+] as const
 
 type StudySource = Extract<ProjectAssetSource, { kind: 'study' }>
 
@@ -172,7 +178,7 @@ function ProjectAssetLists({ project }: { project: Project }): JSX.Element {
           <h1>{t('navigation.strainsPlasmids')}</h1>
           <p className="muted">{t(assetTab === 'strains' ? 'assets.strainsHint' : 'assets.plasmidsHint')}</p>
         </div>
-        <button type="button" className="btn btn-primary" disabled={strains === null} onClick={add}>
+        <button type="button" className="btn btn-primary" disabled={counts[assetTab] === undefined} onClick={add}>
           <IconPlus size={15} />{' '}{t(assetTab === 'strains' ? 'assets.addStrain' : 'assets.addPlasmid')}
         </button>
       </header>
@@ -212,15 +218,15 @@ function ProjectAssetLists({ project }: { project: Project }): JSX.Element {
         />
       ) : (
         <div className="table-scroll">
-          <table className="table">
+          <table className="table asset-table">
             <thead>
               <tr>
                 <th scope="col">{t('assets.name')}</th>
                 <th scope="col">{t('assets.host')}</th>
-                <th scope="col">{t('assets.genotype')}</th>
+                <th scope="col" className="asset-strain-genotype-column">{t('assets.genotype')}</th>
                 <th scope="col">{t('assets.plasmidsCarried')}</th>
                 <th scope="col">{t('assets.source')}</th>
-                <th scope="col"><span className="visually-hidden">{t('projects.actions')}</span></th>
+                <th scope="col" className="asset-actions-column"><span className="visually-hidden">{t('projects.actions')}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -233,7 +239,13 @@ function ProjectAssetLists({ project }: { project: Project }): JSX.Element {
                       {strain.notes && <div className="faint asset-notes" title={strain.notes}>{strain.notes}</div>}
                     </td>
                     <td className="muted">{strain.host || <span className="faint">{NONE}</span>}</td>
-                    <td className="mono">{strain.genotype || <span className="faint">{NONE}</span>}</td>
+                    <td>
+                      {strain.genotype?.trim() ? (
+                        <AssetNotation value={strain.genotype} label={t('assets.genotype')} name={strain.name} />
+                      ) : (
+                        <span className="asset-notation-empty">{t('assets.notRecorded')}</span>
+                      )}
+                    </td>
                     <td>
                       {carried.length ? (
                         <div className="row wrap" style={{ gap: 4 }}>
@@ -277,17 +289,14 @@ function ProjectAssetLists({ project }: { project: Project }): JSX.Element {
         />
       ) : (
         <div className="table-scroll">
-          <table className="table">
+          <table className="table asset-table">
             <thead>
               <tr>
                 <th scope="col">{t('assets.name')}</th>
-                <th scope="col">{t('assets.backbone')}</th>
-                <th scope="col">{t('assets.selectionMarker')}</th>
-                <th scope="col">{t('assets.originOfReplication')}</th>
-                <th scope="col">{t('assets.insert')}</th>
+                <th scope="col" className="asset-plasmid-construct-column">{t('assets.plasmidConstruct')}</th>
                 <th scope="col">{t('assets.usedInStrains')}</th>
                 <th scope="col">{t('assets.source')}</th>
-                <th scope="col"><span className="visually-hidden">{t('projects.actions')}</span></th>
+                <th scope="col" className="asset-actions-column"><span className="visually-hidden">{t('projects.actions')}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -299,10 +308,7 @@ function ProjectAssetLists({ project }: { project: Project }): JSX.Element {
                       <div style={{ fontWeight: 600 }}>{plasmid.name}</div>
                       {plasmid.notes && <div className="faint asset-notes" title={plasmid.notes}>{plasmid.notes}</div>}
                     </td>
-                    <td className="muted">{plasmid.backbone || <span className="faint">{NONE}</span>}</td>
-                    <td className="mono">{plasmid.selectionMarker || <span className="faint">{NONE}</span>}</td>
-                    <td className="mono">{plasmid.originOfReplication || <span className="faint">{NONE}</span>}</td>
-                    <td className="muted asset-insert">{plasmid.insert || <span className="faint">{NONE}</span>}</td>
+                    <td><PlasmidConstruct plasmid={plasmid} /></td>
                     <td>
                       {carriers.length ? (
                         <div className="row wrap" style={{ gap: 4 }}>
@@ -355,6 +361,34 @@ function ProjectAssetLists({ project }: { project: Project }): JSX.Element {
           onClose={() => setPlasmidForm(null)}
           onSaved={() => setPlasmidForm(null)}
         />
+      )}
+    </div>
+  )
+}
+
+function PlasmidConstruct({ plasmid }: { plasmid: Plasmid }): JSX.Element {
+  const { t } = useI18n()
+  const fields = PLASMID_FIELDS.filter(({ field }) => plasmid[field]?.trim())
+  const insert = plasmid.insert?.trim() ? plasmid.insert : undefined
+  if (!fields.length && !insert) return <span className="asset-notation-empty">{t('assets.notRecorded')}</span>
+
+  return (
+    <div className="asset-construct">
+      {fields.length > 0 && (
+        <dl className="asset-construct-facts">
+          {fields.map(({ field, label }) => (
+            <div key={field}>
+              <dt>{t(label)}</dt>
+              <dd><code>{plasmid[field]}</code></dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {insert && (
+        <div className="asset-construct-insert">
+          <span className="asset-construct-label">{t('assets.insert')}</span>
+          <AssetNotation value={insert} label={t('assets.insert')} name={plasmid.name} />
+        </div>
       )}
     </div>
   )
@@ -572,6 +606,7 @@ function StrainForm({
   const [tried, setTried] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const problem = sourceProblem(source, t)
+  const genotypeTooLong = genotype.length > projectAssetNotationLimits.genotype
 
   // Choosing what the study produced fills in the fields the scientist left empty.
   const applyPick = (design?: StrainDesign, record?: StrainInstance): void => {
@@ -584,7 +619,7 @@ function StrainForm({
   const submit = async () => {
     if (saving) return
     setTried(true)
-    if (!name.trim() || problem) return
+    if (!name.trim() || problem || genotypeTooLong) return
     setSaving(true)
     setError(null)
     try {
@@ -607,7 +642,14 @@ function StrainForm({
       subtitle={strain ? undefined : subtitle}
       onClose={() => { if (!saving) onClose() }}
     >
-      <div className="drawer-body col gap-md">
+      <form
+        id="strain-editor"
+        className="drawer-body col gap-md asset-form"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void submit()
+        }}
+      >
         <div className="grid grid-2">
           <div className="field">
             <label htmlFor="strain-name">{t('assets.name')}</label>
@@ -629,13 +671,14 @@ function StrainForm({
             />
           </div>
         </div>
-        <div className="field">
-          <label htmlFor="strain-genotype">{t('assets.genotype')}</label>
-          <input
+        <div className="asset-genetics-editor">
+          <AssetNotationEditor
             id="strain-genotype"
-            className="mono"
+            label={t('assets.genotype')}
             value={genotype}
-            onChange={(e) => setGenotype(e.target.value)}
+            onChange={setGenotype}
+            limit={projectAssetNotationLimits.genotype}
+            hint={t('assets.genotypeEditorHint')}
             placeholder={t('assets.genotypePlaceholder')}
           />
         </div>
@@ -675,15 +718,15 @@ function StrainForm({
           <textarea id="strain-notes" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
         {(error || (tried && problem)) && <div className="form-error" role="alert">{error ?? problem}</div>}
-      </div>
+      </form>
       <div className="drawer-footer">
         <span className="spacer" />
         <button type="button" className="btn" disabled={saving} onClick={onClose}>{t('common.cancel')}</button>
         <button
-          type="button"
+          type="submit"
+          form="strain-editor"
           className="btn btn-primary"
-          disabled={saving || !name.trim()}
-          onClick={() => void submit()}
+          disabled={saving || !name.trim() || genotypeTooLong}
         >
           {saving ? t('common.saving') : t('common.save')}
         </button>
@@ -728,6 +771,7 @@ function PlasmidForm({
   const [tried, setTried] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const problem = sourceProblem(input.source, t)
+  const insertTooLong = (input.insert?.length ?? 0) > projectAssetNotationLimits.insert
   const set = (field: keyof Omit<PlasmidInput, 'source' | 'name'>, value: string) =>
     setInput((current) => ({ ...current, [field]: value }))
   const optional = (value: string | undefined): string | undefined => value || undefined
@@ -748,7 +792,7 @@ function PlasmidForm({
   const submit = async () => {
     if (saving) return
     setTried(true)
-    if (!input.name.trim() || problem) return
+    if (!input.name.trim() || problem || insertTooLong) return
     setSaving(true)
     setError(null)
     try {
@@ -779,7 +823,14 @@ function PlasmidForm({
       subtitle={plasmid ? undefined : subtitle}
       onClose={() => { if (!saving) onClose() }}
     >
-      <div className="drawer-body col gap-md">
+      <form
+        id="plasmid-editor"
+        className="drawer-body col gap-md asset-form"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void submit()
+        }}
+      >
         <div className="field">
           <label htmlFor="plasmid-name">{t('assets.name')}</label>
           <input
@@ -790,39 +841,49 @@ function PlasmidForm({
             required
           />
         </div>
-        <div className="grid grid-3">
-          <div className="field">
-            <label htmlFor="plasmid-backbone">{t('assets.backbone')}</label>
-            <input id="plasmid-backbone" value={input.backbone ?? ''} onChange={(e) => set('backbone', e.target.value)} placeholder={t('assets.backbonePlaceholder')} />
+        <section className="asset-genetics-editor" aria-labelledby="plasmid-construct-heading">
+          <h3 id="plasmid-construct-heading">{t('assets.plasmidConstruct')}</h3>
+          <div className="grid grid-3">
+            {PLASMID_FIELDS.map(({ field, label, placeholder }) => (
+              <div className="field" key={field}>
+                <label htmlFor={`plasmid-${field}`}>{t(label)}</label>
+                <input
+                  id={`plasmid-${field}`}
+                  className="mono"
+                  value={input[field] ?? ''}
+                  onChange={(event) => set(field, event.target.value)}
+                  placeholder={t(placeholder)}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                />
+              </div>
+            ))}
           </div>
-          <div className="field">
-            <label htmlFor="plasmid-marker">{t('assets.selectionMarker')}</label>
-            <input id="plasmid-marker" className="mono" value={input.selectionMarker ?? ''} onChange={(e) => set('selectionMarker', e.target.value)} placeholder={t('assets.selectionMarkerPlaceholder')} />
-          </div>
-          <div className="field">
-            <label htmlFor="plasmid-ori">{t('assets.originOfReplication')}</label>
-            <input id="plasmid-ori" className="mono" value={input.originOfReplication ?? ''} onChange={(e) => set('originOfReplication', e.target.value)} placeholder={t('assets.originOfReplicationPlaceholder')} />
-          </div>
-        </div>
-        <div className="field">
-          <label htmlFor="plasmid-insert">{t('assets.insert')}</label>
-          <textarea id="plasmid-insert" rows={3} className="mono" value={input.insert ?? ''} onChange={(e) => set('insert', e.target.value)} />
-        </div>
+          <AssetNotationEditor
+            id="plasmid-insert"
+            label={t('assets.insert')}
+            value={input.insert ?? ''}
+            onChange={(value) => set('insert', value)}
+            limit={projectAssetNotationLimits.insert}
+            hint={t('assets.insertEditorHint')}
+          />
+        </section>
         <AssetSourceFields value={input.source} onChange={(source) => setInput((current) => ({ ...current, source }))} studies={studies} allowStrainRecord={false} onPick={applyPick} />
         <div className="field">
           <label htmlFor="plasmid-notes">{t('assets.notes')}</label>
           <textarea id="plasmid-notes" rows={3} value={input.notes ?? ''} onChange={(e) => set('notes', e.target.value)} />
         </div>
         {(error || (tried && problem)) && <div className="form-error" role="alert">{error ?? problem}</div>}
-      </div>
+      </form>
       <div className="drawer-footer">
         <span className="spacer" />
         <button type="button" className="btn" disabled={saving} onClick={onClose}>{t('common.cancel')}</button>
         <button
-          type="button"
+          type="submit"
+          form="plasmid-editor"
           className="btn btn-primary"
-          disabled={saving || !input.name.trim()}
-          onClick={() => void submit()}
+          disabled={saving || !input.name.trim() || insertTooLong}
         >
           {saving ? t('common.saving') : t('common.save')}
         </button>
