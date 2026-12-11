@@ -33,6 +33,41 @@ function brief(projectId: string | undefined, title: string, extra: Partial<Crea
 }
 
 describe('study tree', () => {
+  it('validates and persists an enzyme study alongside the project product', async () => {
+    const { engine, project, root } = await setup()
+    const input = brief(project.id, 'Enzyme activity', {
+      researchType: 'enzyme', researchTarget: 'Aspartokinase', objective: 'increase-enzyme-activity',
+      labContext: { metric: 'activity', unit: 'U/mg', referenceSample: 'Reference enzyme' }
+    })
+    expect(campaignInputSchema.parse(input)).toMatchObject({
+      researchType: input.researchType, researchTarget: input.researchTarget, labContext: input.labContext
+    })
+    expect(campaignInputSchema.safeParse({ ...input, researchTarget: undefined }).success).toBe(false)
+    expect(campaignInputSchema.safeParse({ ...input, objective: 'increase-titer' }).success).toBe(false)
+    const enzyme = engine.createCampaign(input)
+    const edited = await engine.updateStudyParameters(enzyme.id, {
+      ...input,
+      objective: 'reduce-feedback-inhibition',
+      labContext: { metric: 'inhibition', unit: '%', baselineValue: 50, referenceSample: 'Reference enzyme' }
+    })
+    const followUp = await engine.startNewStudy({
+      sourceCampaignId: enzyme.id, title: 'Assay study', goal: 'Assess detection sensitivity',
+      researchType: 'assay', researchTarget: 'Activity assay', startNow: false
+    })
+    expect(followUp).toMatchObject({
+      productTarget: input.productTarget, researchType: 'assay', researchTarget: 'Activity assay',
+      objective: 'improve-assay-sensitivity', labContext: { metric: 'detection-limit' }
+    })
+    expect(followUp.labContext?.baselineValue).toBeUndefined()
+    await engine.shutdown()
+    const reopened = new Engine(() => {}, root)
+    active[active.length - 1].engine = reopened
+    expect(reopened.getSnapshot(enzyme.id)?.campaign).toMatchObject({
+      researchType: input.researchType, researchTarget: input.researchTarget,
+      objective: edited.objective, labContext: edited.labContext
+    })
+  })
+
   it('files a sub-study under its parent with the parent’s findings and the project’s plan in it', async () => {
     const { engine, project } = await setup()
     const parent = engine.createCampaign(brief(project.id, 'Round 1'))

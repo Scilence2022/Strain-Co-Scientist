@@ -1,8 +1,10 @@
 import { z } from 'zod'
 import {
   CRITERIA_KEYS, OBJECTIVE_LABELS, INTERVENTION_LABELS, RESULT_OUTCOME_LABELS, AGENT_LABELS,
-  MAX_WORKER_CONCURRENCY, RESEARCH_STEPS
+  MAX_WORKER_CONCURRENCY, QUANT_METRICS, RESEARCH_STEPS, RESEARCH_TYPE_LABELS,
+  type EngineeringObjective, type ResearchType
 } from './domain'
+import { STUDY_OBJECTIVES } from './studyResearch'
 import type { IpcApiChannel } from './ipc'
 import { GEM_MODEL_HOSTS } from './gemModels'
 import { MAX_COMPLETION_TIMEOUT_SECONDS, MIN_COMPLETION_TIMEOUT_SECONDS, PROVIDER_IDS } from './providers'
@@ -157,9 +159,9 @@ export const settingsSchema = z.object({
 })
 
 export const labContextSchema = z.object({
-  metric: z.enum(['titer', 'rate', 'yield', 'tolerance', 'other']),
+  metric: z.enum(QUANT_METRICS),
   baselineValue: finite.optional(), targetValue: finite.optional(), unit: text.optional(),
-  baselineStrain: text.optional(), carbonSource: text.optional(), cultureMode: text.optional(),
+  baselineStrain: text.optional(), referenceSample: text.optional(), carbonSource: text.optional(), cultureMode: text.optional(),
   medium: text.optional(), conditions: text.optional(), assay: text.optional(), bottlenecks: text.optional()
 })
 
@@ -264,10 +266,23 @@ const computeBudgetShape = {
 const validBudget = (budget: { initialGeneration: number; targetDesigns: number }) =>
   budget.initialGeneration <= budget.targetDesigns
 
-export const studyParametersSchema = z.object({
+export const studyFocusShape = {
+  objective: z.enum(Object.keys(OBJECTIVE_LABELS) as EngineeringObjective[]),
+  researchType: z.enum(Object.keys(RESEARCH_TYPE_LABELS) as ResearchType[]).optional(),
+  researchTarget: required.max(1000).optional()
+}
+
+export const studyFocusSchema = z.object(studyFocusShape)
+  .refine(({ researchType, objective }) => STUDY_OBJECTIVES[researchType ?? 'strain'].includes(objective), {
+    path: ['objective'], message: 'The objective must match the research type'
+  })
+  .refine(({ researchType = 'strain', researchTarget }) => researchType === 'strain' || researchTarget !== undefined, {
+    path: ['researchTarget'], message: 'Enter the study target for this research type'
+  })
+
+export const studyParametersSchema = studyFocusSchema.safeExtend({
   // No host: a study shares the engineering plan of its project.
   title: text.trim(), productTarget: required, goal: required,
-  objective: z.enum(Object.keys(OBJECTIVE_LABELS) as [string, ...string[]]),
   constraints: z.object({ availableTools: strings, forbiddenInterventions: strings, biosafety: z.enum(['BSL-1', 'BSL-2', 'unspecified']), regulatoryNotes: text.optional(), onlyNovel: z.boolean() }),
   preferences: text,
   labContext: labContextSchema.optional(),
@@ -281,7 +296,7 @@ export const studyParametersSchema = z.object({
     .refine(validBudget, 'Initial generation cannot exceed target designs')
 })
 
-export const campaignInputSchema = studyParametersSchema.extend({
+export const campaignInputSchema = studyParametersSchema.safeExtend({
   computeBudget: z.object({
     ...computeBudgetShape,
     maxCycles: integer(1, 120),
@@ -313,7 +328,7 @@ const strainInstanceInputSchema = z.object({
 const result = z.object({
   campaignId: id, designId: id, targetId: id.optional(),
   outcome: z.enum(Object.keys(RESULT_OUTCOME_LABELS) as [string, ...string[]]),
-  metric: z.enum(['titer', 'rate', 'yield', 'tolerance', 'other']).optional(),
+  metric: z.enum(QUANT_METRICS).optional(),
   measuredValue: finite.optional(), baselineValue: finite.optional(),
   unit: text.optional(), replicates: integer(1, 1_000_000).optional(), observations: required, author: text.optional(),
   strainId: id.optional(),

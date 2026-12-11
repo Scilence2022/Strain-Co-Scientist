@@ -68,6 +68,21 @@ describe('scientist workbench', () => {
     expect(predictionLabel(design())).toBe('No quantified prediction')
   })
 
+  it('carries the study subject and its matching measurement into research and evidence', () => {
+    const c = campaign()
+    c.researchType = 'enzyme'
+    c.researchTarget = 'Aspartokinase'
+    c.objective = 'increase-enzyme-activity'
+    c.labContext = { metric: 'activity', unit: 'U/mg', referenceSample: 'Reference enzyme' }
+    const prompt = goalContext(c)
+    expect(prompt).toContain(`Product target: ${c.productTarget}`)
+    expect(prompt).toContain('Study target: Aspartokinase')
+    expect(prompt).toContain('Primary metric: Enzyme activity')
+    expect(prompt).toContain('Reference sample or control: Reference enzyme')
+    expect(ipcArguments.recordExperimentalResult.parse([{ ...result('confirmed'), metric: 'activity' }])[0].metric)
+      .toBe('activity')
+  })
+
   it.each(['draft', 'reviewing', 'rejected'] as const)(
     'does not shortlist a %s proposal',
     (status) => {

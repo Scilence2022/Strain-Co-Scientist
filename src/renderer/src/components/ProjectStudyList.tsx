@@ -5,7 +5,6 @@ import { useI18n } from '../i18n'
 import { useStore } from '../store/useStore'
 import { IconBranch, IconChevron, IconEdit, IconPlus, IconTrash } from './Icons'
 import { MoveStudyForm } from './MoveStudyForm'
-import { OBJECTIVES } from './StudyForm'
 import { CampaignStatusPill } from './ui'
 
 export function ProjectStudyList({ project, studies, topology = false }: {
@@ -144,7 +143,7 @@ export function ProjectStudyList({ project, studies, topology = false }: {
             <div className={`study-node${study.id === selectedId ? ' is-selected' : ''}`}>
               <div className="col gap-xs">
                 {title(study)}
-                <span className="hint">{study.productTarget}</span>
+                <span className="hint">{t(`researchType.${study.researchType ?? 'strain'}`)} · {study.researchTarget ?? study.productTarget}</span>
                 {parent && <span className="visually-hidden">{t('projects.basedOn', { study: parent.title })}</span>}
               </div>
               <CampaignStatusPill status={study.status} />
@@ -190,14 +189,24 @@ export function ProjectStudyList({ project, studies, topology = false }: {
                         <div className="col">
                           {title(study)}
                           {parent && <span className="hint">{t('projects.basedOn', { study: parent.title })}</span>}
-                          <span className="hint">{study.productTarget}</span>
+                          <span className="hint">{study.researchTarget ?? study.productTarget}</span>
                         </div>
                       </div>
                     </td>
-                    <td className="muted">{t(OBJECTIVES.find((option) => option.value === study.objective)?.label ?? 'projects.other')}</td>
+                    <td>
+                      <div className="col">
+                        {t(`objective.${study.objective}`)}
+                        <span className="hint">{t(`researchType.${study.researchType ?? 'strain'}`)}</span>
+                      </div>
+                    </td>
                     <td>
                       {study.labContext
-                        ? `${study.labContext.baselineValue ?? '?'} → ${study.labContext.targetValue ?? '?'} ${study.labContext.unit ?? ''}`
+                        ? <div className="col">
+                            <span>{t(`metric.${study.labContext.metric}`)}</span>
+                            {(study.labContext.baselineValue !== undefined || study.labContext.targetValue !== undefined) && (
+                              <span className="hint">{`${study.labContext.baselineValue ?? '?'} → ${study.labContext.targetValue ?? '?'} ${study.labContext.unit ?? ''}`}</span>
+                            )}
+                          </div>
                         : <span className="faint">{t('common.notSpecified')}</span>}
                     </td>
                     <td><CampaignStatusPill status={study.status} /></td>

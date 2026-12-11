@@ -1,32 +1,27 @@
 import { useState } from 'react'
 import {
   DEFAULT_TOURNAMENT_CONFIG,
+  QUANT_METRICS,
+  RESEARCH_TYPE_LABELS,
   type Campaign,
   type ComputeBudget,
   type EngineeringObjective,
   type LabContext,
   type Project,
+  type ResearchType,
   type TournamentConfig
 } from '@shared/domain'
 import type { StudyParameters } from '@shared/ipc'
 import { campaignInputSchema, studyParametersSchema } from '@shared/validation'
-import { METRIC_LABELS, METRIC_UNITS } from '@shared/workbench'
-import { useI18n, type MessageKey } from '../i18n'
+import { defaultLabContext, METRIC_UNITS } from '@shared/workbench'
+import { STUDY_OBJECTIVES, usesPathwayWorkflow } from '@shared/studyResearch'
+import { useI18n } from '../i18n'
 import { CULTURE_MODE_KEYS, cultureModeLabel } from '../i18n/display'
 import { useStore } from '../store/useStore'
 import { Drawer } from './Drawer'
 import { TournamentConfigEditor } from './TournamentConfigEditor'
 
-export const OBJECTIVES: { value: EngineeringObjective; label: MessageKey }[] = [
-  { value: 'increase-titer', label: 'projects.increaseTiter' },
-  { value: 'increase-rate', label: 'projects.increaseProductionRate' },
-  { value: 'increase-yield', label: 'projects.increaseYield' },
-  { value: 'broaden-substrate', label: 'projects.broadenSubstrateRange' },
-  { value: 'improve-tolerance', label: 'projects.improveToleranceRobustness' },
-  { value: 'reduce-byproduct', label: 'projects.reduceByproduct' },
-  { value: 'improve-stability', label: 'projects.improveStability' },
-  { value: 'other', label: 'projects.other' }
-]
+const RESEARCH_TYPES = Object.keys(RESEARCH_TYPE_LABELS) as ResearchType[]
 
 const DEPTHS = [
   {
@@ -47,7 +42,6 @@ const DEPTHS = [
 ] as const
 
 const referenceValue = (value: number | undefined): string => (value === undefined ? '' : String(value))
-const DEFAULT_LAB: LabContext = { metric: 'titer', unit: 'g/L' }
 
 export function StudyForm({
   project,
@@ -64,6 +58,12 @@ export function StudyForm({
   const { refreshProjects, selectCampaign, setView } = useStore()
   const [step, setStep] = useState(0)
   const initial = study ?? parent
+  const [researchType, setResearchType] = useState<ResearchType>(initial?.researchType ?? 'strain')
+  const [researchTargets, setResearchTargets] = useState<Partial<Record<ResearchType, string>>>(() =>
+    initial?.researchTarget ? { [initial.researchType ?? 'strain']: initial.researchTarget } : {}
+  )
+  const researchTarget = researchTargets[researchType] ?? ''
+  const strainStudy = researchType === 'strain'
   const [productTarget, setProductTarget] = useState(initial?.productTarget ?? project.productTarget)
   const [title, setTitle] = useState(study?.title ?? '')
   const [objective, setObjective] = useState<EngineeringObjective>(initial?.objective ?? 'increase-titer')
@@ -73,7 +73,10 @@ export function StudyForm({
   const [biosafety, setBiosafety] = useState<Campaign['constraints']['biosafety']>(initial?.constraints.biosafety ?? 'unspecified')
   const [onlyNovel, setOnlyNovel] = useState(initial?.constraints.onlyNovel ?? false)
   const [preferences, setPreferences] = useState(initial?.preferences ?? '')
-  const [lab, setLab] = useState(initial?.labContext ?? DEFAULT_LAB)
+  const [initialLab] = useState(() => initial?.labContext ?? defaultLabContext(objective))
+  const [lab, setLab] = useState(initialLab)
+  const cultureStudy = usesPathwayWorkflow(researchType) || researchType === 'process'
+  const showCultureReference = cultureStudy || !!(lab.baselineStrain || lab.cultureMode || lab.carbonSource || lab.medium)
   const [baseline, setBaseline] = useState(referenceValue(initial?.labContext?.baselineValue))
   const [target, setTarget] = useState(referenceValue(initial?.labContext?.targetValue))
   const [budget, setBudget] = useState<Pick<ComputeBudget, 'initialGeneration' | 'targetDesigns' | 'maxCycles'>>(
@@ -92,12 +95,29 @@ export function StudyForm({
   const [error, setError] = useState<string | null>(null)
   const setContext = (key: keyof LabContext, value: string) =>
     setLab((l) => ({ ...l, [key]: value }))
-  const validGoal = !!productTarget.trim() && !!goal.trim()
+  const subject = strainStudy ? productTarget.trim() : researchTarget.trim()
+  const validGoal = !!productTarget.trim() && !!subject && !!goal.trim()
   const validReference =
     (!baseline.trim() || Number.isFinite(Number(baseline))) &&
     (!target.trim() || Number.isFinite(Number(target))) &&
     (!(baseline.trim() || target.trim()) || !!lab.unit?.trim())
   const running = study?.status === 'running'
+
+  const changeMetric = (metric: LabContext['metric']) => {
+    setLab((l) => ({ ...l, metric, unit: METRIC_UNITS[metric] }))
+    setBaseline('')
+    setTarget('')
+  }
+
+  const changeResearchType = (value: ResearchType) => {
+    const objectives = STUDY_OBJECTIVES[value]
+    const nextObjective = objectives.includes(objective) && objective !== 'other' ? objective : objectives[0]
+    setResearchType(value)
+    setObjective(nextObjective)
+    changeMetric(defaultLabContext(nextObjective).metric)
+    // Organism and culture data can be reused, but this is a different comparison.
+    setLab((l) => ({ ...l, referenceSample: undefined }))
+  }
 
   const submit = async () => {
     if (!validGoal || !validReference || submitting || running) return
@@ -112,11 +132,13 @@ export function StudyForm({
       parsedMaxTokens = num
     }
     const parameters: StudyParameters = {
-      title: title.trim() || productTarget.trim(),
+      title: title.trim() || subject,
       productTarget: productTarget.trim(),
       objective,
+      researchType: strainStudy && study && !study.researchType ? undefined : researchType,
+      researchTarget: strainStudy ? undefined : subject,
       goal: goal.trim(),
-      labContext: study && lab === DEFAULT_LAB && !baseline.trim() && !target.trim() ? undefined : {
+      labContext: study && !study.labContext && lab === initialLab && !baseline.trim() && !target.trim() ? undefined : {
         ...lab,
         baselineValue: baseline.trim() ? Number(baseline) : undefined,
         targetValue: target.trim() ? Number(target) : undefined
@@ -198,7 +220,13 @@ export function StudyForm({
           <div className="col gap-md">
             <div className="section-intro">
               <h3>{t('projects.whatDoYouWantToImprove')}</h3>
-              <p>{t('projects.describeTheProductionProblemInYour')}</p>
+              <p>{t('projects.describeResearchGoal')}</p>
+            </div>
+            <div className="field">
+              <label htmlFor="study-type">{t('projects.researchType')}</label>
+              <select id="study-type" value={researchType} onChange={(e) => changeResearchType(e.target.value as ResearchType)}>
+                {RESEARCH_TYPES.map((type) => <option key={type} value={type}>{t(`researchType.${type}`)}</option>)}
+              </select>
             </div>
             <div className="field">
               <label htmlFor="project-title">{t('projects.studyNameOptional')}</label>
@@ -206,11 +234,11 @@ export function StudyForm({
                 id="project-title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder={t('projects.studyNamePlaceholder')}
+                placeholder={subject || t('projects.studyNamePlaceholder')}
               />
             </div>
             <div className="field">
-              <label htmlFor="project-product">{t('projects.productOrPhenotype')}</label>
+              <label htmlFor="project-product">{t(strainStudy ? 'projects.productOrPhenotype' : 'projects.associatedProduct')}</label>
               <input
                 id="project-product"
                 value={productTarget}
@@ -218,6 +246,19 @@ export function StudyForm({
                 placeholder={t('projects.productExamples')}
               />
             </div>
+            {!strainStudy && (
+              <div className="field">
+                <label htmlFor="study-target">{t(`researchTarget.${researchType}`)}</label>
+                <input
+                  id="study-target"
+                  value={researchTarget}
+                  maxLength={1000}
+                  onChange={(e) => setResearchTargets({ ...researchTargets, [researchType]: e.target.value })}
+                  placeholder={t(`researchTargetExample.${researchType}`)}
+                  required
+                />
+              </div>
+            )}
             <div className="field">
               <label htmlFor="project-objective">{t('projects.mainImprovement')}</label>
               <select
@@ -225,26 +266,12 @@ export function StudyForm({
                 value={objective}
                 onChange={(e) => {
                   const value = e.target.value as EngineeringObjective
-                  const metric: LabContext['metric'] =
-                    value === 'increase-yield'
-                      ? 'yield'
-                      : value === 'increase-rate'
-                        ? 'rate'
-                        : value === 'improve-tolerance'
-                          ? 'tolerance'
-                          : value === 'increase-titer' || value === 'reduce-byproduct'
-                            ? 'titer'
-                            : 'other'
                   setObjective(value)
-                  setLab((l) => ({ ...l, metric, unit: METRIC_UNITS[metric] }))
-                  setBaseline('')
-                  setTarget('')
+                  changeMetric(defaultLabContext(value).metric)
                 }}
               >
-                {OBJECTIVES.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {t(o.label)}
-                  </option>
+                {STUDY_OBJECTIVES[researchType].map((o) => (
+                  <option key={o} value={o}>{t(`objective.${o}`)}</option>
                 ))}
               </select>
             </div>
@@ -255,7 +282,7 @@ export function StudyForm({
                 rows={4}
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
-                placeholder={t('projects.whatLimitsProductionTodayWhatImprovement')}
+                placeholder={t(`researchGoalExample.${researchType}`)}
               />
             </div>
             {parent && (
@@ -274,7 +301,7 @@ export function StudyForm({
           <div className="col gap-md">
             <div className="section-intro">
               <h3>{t('projects.whatIsTheComparisonBasedOn')}</h3>
-              <p>{t('projects.keepBaselineAndTargetInThe')}</p>
+              <p>{t('projects.comparableMeasurements')}</p>
             </div>
             <div className="grid grid-2">
               <div className="field">
@@ -282,14 +309,9 @@ export function StudyForm({
                 <select
                   id="project-metric"
                   value={lab.metric}
-                  onChange={(e) => {
-                    const metric = e.target.value as LabContext['metric']
-                    setLab((l) => ({ ...l, metric, unit: METRIC_UNITS[metric] }))
-                    setBaseline('')
-                    setTarget('')
-                  }}
+                  onChange={(e) => changeMetric(e.target.value as LabContext['metric'])}
                 >
-                  {(Object.keys(METRIC_LABELS) as LabContext['metric'][]).map((v) => (
+                  {QUANT_METRICS.map((v) => (
                     <option value={v} key={v}>
                       {t(`metric.${v}`)}
                     </option>
@@ -302,7 +324,7 @@ export function StudyForm({
                   id="project-unit"
                   value={lab.unit ?? ''}
                   onChange={(e) => setContext('unit', e.target.value)}
-                  placeholder={t('projects.unitExamples')}
+                  placeholder={t(strainStudy ? 'projects.unitExamples' : 'projects.researchUnitExamples')}
                 />
               </div>
             </div>
@@ -330,58 +352,69 @@ export function StudyForm({
                 />
               </div>
             </div>
-            <div className="field">
-              <label htmlFor="project-reference">{t('projects.referenceParentalStrain')}</label>
-              <input
-                id="project-reference"
-                value={lab.baselineStrain ?? ''}
-                onChange={(e) => setContext('baselineStrain', e.target.value)}
-                placeholder={t('projects.whichStrainProducedTheBaseline')}
-              />
-            </div>
-            <div className="grid grid-2">
+            {!strainStudy && (
               <div className="field">
-                <label htmlFor="project-carbon">{t('projects.carbonSource')}</label>
-                <input
-                  id="project-carbon"
-                  value={lab.carbonSource ?? ''}
-                  onChange={(e) => setContext('carbonSource', e.target.value)}
-                  placeholder={t('projects.substrateAndConcentrationIfKnown')}
+                <label htmlFor="reference-sample">{t('reference.field.referenceSample')}</label>
+                <input id="reference-sample" value={lab.referenceSample ?? ''}
+                  onChange={(e) => setContext('referenceSample', e.target.value)}
+                  placeholder={t('projects.referenceSampleExample')}
                 />
               </div>
+            )}
+            {showCultureReference && <>
               <div className="field">
-                <label htmlFor="project-culture">{t('projects.cultureFormat')}</label>
-                <select
-                  id="project-culture"
-                  value={lab.cultureMode ?? ''}
-                  onChange={(e) => setContext('cultureMode', e.target.value)}
-                >
-                  <option value="">{t('common.notSpecified')}</option>
-                  {lab.cultureMode && !Object.hasOwn(CULTURE_MODE_KEYS, lab.cultureMode) && (
-                    <option value={lab.cultureMode}>{lab.cultureMode}</option>
-                  )}
-                  {Object.entries(CULTURE_MODE_KEYS).map(([value, key]) => (
-                    <option key={value} value={value}>{t(key)}</option>
-                  ))}
-                </select>
+                <label htmlFor="project-reference">{t('projects.referenceParentalStrain')}</label>
+                <input
+                  id="project-reference"
+                  value={lab.baselineStrain ?? ''}
+                  onChange={(e) => setContext('baselineStrain', e.target.value)}
+                  placeholder={t('projects.whichStrainProducedTheBaseline')}
+                />
               </div>
-            </div>
+              <div className="grid grid-2">
+                <div className="field">
+                  <label htmlFor="project-carbon">{t('projects.carbonSource')}</label>
+                  <input
+                    id="project-carbon"
+                    value={lab.carbonSource ?? ''}
+                    onChange={(e) => setContext('carbonSource', e.target.value)}
+                    placeholder={t('projects.substrateAndConcentrationIfKnown')}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="project-culture">{t('projects.cultureFormat')}</label>
+                  <select
+                    id="project-culture"
+                    value={lab.cultureMode ?? ''}
+                    onChange={(e) => setContext('cultureMode', e.target.value)}
+                  >
+                    <option value="">{t('common.notSpecified')}</option>
+                    {lab.cultureMode && !Object.hasOwn(CULTURE_MODE_KEYS, lab.cultureMode) && (
+                      <option value={lab.cultureMode}>{lab.cultureMode}</option>
+                    )}
+                    {Object.entries(CULTURE_MODE_KEYS).map(([value, key]) => (
+                      <option key={value} value={value}>{t(key)}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="field">
+                <label htmlFor="project-medium">{t('projects.medium')}</label>
+                <input
+                  id="project-medium"
+                  value={lab.medium ?? ''}
+                  onChange={(e) => setContext('medium', e.target.value)}
+                  placeholder={t('projects.definedComplexMediumKeySupplements')}
+                />
+              </div>
+            </>}
             <div className="field">
-              <label htmlFor="project-medium">{t('projects.medium')}</label>
-              <input
-                id="project-medium"
-                value={lab.medium ?? ''}
-                onChange={(e) => setContext('medium', e.target.value)}
-                placeholder={t('projects.definedComplexMediumKeySupplements')}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="project-conditions">{t('projects.cultureConditions')}</label>
+              <label htmlFor="project-conditions">{t(cultureStudy ? 'projects.cultureConditions' : 'reference.field.conditions')}</label>
               <input
                 id="project-conditions"
                 value={lab.conditions ?? ''}
                 onChange={(e) => setContext('conditions', e.target.value)}
-                placeholder={t('projects.temperaturePhAerationInductionSamplingTime')}
+                placeholder={t(cultureStudy ? 'projects.temperaturePhAerationInductionSamplingTime' : 'projects.experimentalConditionsExample')}
               />
             </div>
             <div className="field">
@@ -390,7 +423,7 @@ export function StudyForm({
                 id="project-assay"
                 value={lab.assay ?? ''}
                 onChange={(e) => setContext('assay', e.target.value)}
-                placeholder={t('projects.productAssaySubstrateConsumptionGrowthByproducts')}
+                placeholder={t(strainStudy ? 'projects.productAssaySubstrateConsumptionGrowthByproducts' : 'projects.researchMeasurementExample')}
               />
             </div>
             <div className="field">
@@ -412,12 +445,12 @@ export function StudyForm({
               <p>{t('projects.theseConstraintsSteerTheResearchSaving')}</p>
             </div>
             <div className="field">
-              <label htmlFor="project-tools">{t('projects.availableEngineeringMethods')}</label>
+              <label htmlFor="project-tools">{t(strainStudy ? 'projects.availableEngineeringMethods' : 'projects.availableResearchMethods')}</label>
               <input
                 id="project-tools"
                 value={tools}
                 onChange={(e) => setTools(e.target.value)}
-                placeholder={t('projects.methodExamples')}
+                placeholder={t(strainStudy ? 'projects.methodExamples' : 'projects.researchMethodExamples')}
               />
               <span className="hint">{t('projects.separateMethodsWithCommasLeaveBlank')}</span>
             </div>
@@ -427,7 +460,7 @@ export function StudyForm({
                 id="project-forbidden"
                 value={forbidden}
                 onChange={(e) => setForbidden(e.target.value)}
-                placeholder={t('projects.exclusionExamples')}
+                placeholder={t(strainStudy ? 'projects.exclusionExamples' : 'projects.researchExclusionExamples')}
               />
             </div>
             <div className="field">
@@ -437,7 +470,7 @@ export function StudyForm({
                 rows={2}
                 value={preferences}
                 onChange={(e) => setPreferences(e.target.value)}
-                placeholder={t('projects.maxEditsPerStrainAvailableScreening')}
+                placeholder={t(strainStudy ? 'projects.maxEditsPerStrainAvailableScreening' : 'projects.researchRequirementsExample')}
               />
             </div>
             <div className="field">
@@ -514,7 +547,8 @@ export function StudyForm({
               <TournamentConfigEditor value={tournamentConfig} onChange={setTournamentConfig} />
             </details>
             <div className="brief-summary">
-              <b>{title.trim() || productTarget.trim()}</b>
+              <b>{title.trim() || subject}</b>
+              <div className="muted">{t(`researchType.${researchType}`)} · {t(`objective.${objective}`)}</div>
               <p>{goal}</p>
               <span className="muted">{t('projects.referenceTargetSummary', { baseline: baseline || t('common.unspecified'), target: target || t('common.unspecified'), culture: lab.unit })}{' '}
                 · {lab.cultureMode ? cultureModeLabel(t, lab.cultureMode) : t('projects.cultureFormatUnspecified')}

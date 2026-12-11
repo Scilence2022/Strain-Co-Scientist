@@ -12,6 +12,7 @@ import {
   DEFAULT_TOURNAMENT_CONFIG,
   EVIDENCE_GRADE_LABELS,
   EVOLUTION_STRATEGY_LABELS,
+  QUANT_METRICS,
   RESULT_OUTCOME_LABELS
 } from '@shared/domain'
 import { HOST_PRESETS } from '@shared/hosts'
@@ -20,6 +21,7 @@ import { effectiveHost, engineeringScope, formatHost, hostKey, resultScopeLabel,
   METABOLIC_TARGET_CATEGORIES, METABOLIC_TARGET_LABELS, COFACTORS, PATHWAY_EVIDENCE_LABELS } from '@shared/engineering'
 import { hostDisplayName } from '@shared/hosts'
 import { labContextLines } from '@shared/workbench'
+import { studyFocusLines, usesPathwayWorkflow } from '@shared/studyResearch'
 import { activeResearchRound } from '@shared/researchRounds'
 import { formatSimulationEvidence } from '../../simulation/MetabolicVerifier'
 
@@ -102,20 +104,12 @@ function roundFocusBlock(campaign: Campaign): string {
 }
 
 export function goalContext(campaign: Campaign, includePlan = true): string {
-  const objectiveLabels: Record<string, string> = {
-    'increase-titer': 'increase product titer',
-    'increase-rate': 'increase production rate',
-    'increase-yield': 'increase product yield',
-    'broaden-substrate': 'broaden substrate range',
-    'improve-tolerance': 'improve tolerance/robustness',
-    'reduce-byproduct': 'reduce byproduct formation',
-    'improve-stability': 'improve genetic/phenotypic stability',
-    other: 'achieve the stated objective'
-  }
+  const focus = studyFocusLines(campaign).join('\n')
   return `RESEARCH GOAL
 Product target: ${campaign.productTarget}
-Objective: ${objectiveLabels[campaign.objective] ?? campaign.objective}
+${focus}
 ${hostBlock(campaign)}
+${usesPathwayWorkflow(campaign.researchType) ? '' : 'Keep the study target, its reference sample or control, and the stated measurement central. Treat the project host and pathway as context, and use strain-level readouts only where relevant.'}
 
 Full goal statement:
 ${campaign.goal}${includePlan ? researchPlanBlock(campaign) : ''}${roundFocusBlock(campaign)}
@@ -125,7 +119,7 @@ ${labContextLines(campaign.labContext).join("\n") || "Not supplied. Identify mis
 ${hostKey(effectiveHost(campaign)) === hostKey(campaign.host) ? '' : 'The selected host differs from the project brief. Apply reference observations to this host only when the scientist supplied a matching strain and conditions.'}
 
 Constraints:
-- Available genetic tools: ${campaign.constraints.availableTools.join(', ') || 'standard toolkit'}
+- Available research methods: ${campaign.constraints.availableTools.join(', ') || 'not specified'}
 - Forbidden interventions: ${campaign.constraints.forbiddenInterventions.join(', ') || 'none specified'}
 - Biosafety level: ${campaign.constraints.biosafety}
 - ${campaign.constraints.onlyNovel ? 'Only propose demonstrably NOVEL designs (not already published).' : 'Novel and established designs are both acceptable; prefer novel where possible.'}
@@ -146,6 +140,7 @@ export function knowledgeQueries(campaign: Campaign, targets: string[] = [], tit
   const scope = [campaign.productTarget, engineeringScope(campaign)?.pathway?.title,
     host.preset === 'agnostic' ? '' : hostDisplayName(host.preset, host.customName)]
   return [...new Set([
+    campaign.researchTarget ?? '',
     ...targets.slice(0, 4).map((target) => [target, campaign.productTarget].join(' ')),
     ...titles.slice(0, 2),
     ...targets.slice(0, 4),
@@ -162,8 +157,8 @@ const DESIGN_JSON_SCHEMA = `Return STRICT JSON (no prose outside the JSON) shape
   "chassis": "the specific chassis this design targets",
   "interventions": [
     { "type": "knockout|overexpression|knockdown|promoter-swap|rbs-tuning|heterologous-pathway|transporter-engineering|cofactor-balancing|dynamic-regulation|enzyme-engineering|other",
-      "targets": ["gene/operon names"],
-      "details": "what is done and why, at the molecular level" }
+      "targets": ["gene, process step, measurement, or other study target"],
+      "details": "what is evaluated or changed and why" }
   ],
   "metabolicTargets": [
     { "name": "specific bottleneck or target named in the proposal",
@@ -174,8 +169,8 @@ const DESIGN_JSON_SCHEMA = `Return STRICT JSON (no prose outside the JSON) shape
       "limitation": "principal uncertainty or tradeoff" }
   ],
   "mechanism": "the mechanistic rationale: why this should improve the objective (flux, redox, thermodynamics, regulation)",
-  "predictedEffect": "qualitative predicted effect on titer/rate/yield and the reasoning",
-  "quantPrediction": { "metric": "titer|rate|yield|tolerance|other", "direction": "increase|decrease", "relativeChange": <fraction vs baseline, e.g. 0.3 for +30%>, "confidence": <0-1>, "baselineNote": "what the change is measured against" },
+  "predictedEffect": "qualitative predicted effect on the study's readout and the reasoning",
+  "quantPrediction": { "metric": "${QUANT_METRICS.join('|')}", "direction": "increase|decrease", "relativeChange": <fraction vs baseline, e.g. 0.3 for +30%>, "confidence": <0-1>, "baselineNote": "what the change is measured against" },
   "experimentalPlan": [ { "phase": "design|build|test|learn", "description": "..." } ],
   "risks": ["metabolic burden, toxicity, genetic instability, biosafety, etc."],
   "novelty": <integer 0-10>,
@@ -189,7 +184,7 @@ const DESIGN_JSON_SCHEMA = `Return STRICT JSON (no prose outside the JSON) shape
 export function parseGoalPrompt(campaign: Campaign): string {
   return `${goalContext(campaign, false)}
 
-TASK: Parse this research goal into a structured research-plan configuration for a strain-engineering campaign.
+TASK: Parse this research goal into a structured research-plan configuration for the specified study type.
 
 Return STRICT JSON:
 {
@@ -197,7 +192,7 @@ Return STRICT JSON:
   "focusAreas": ["3-6 distinct engineering focus areas / strategy families to explore"],
   "derivedConstraints": ["constraints implied by the goal/host that designs must honour"],
   "evaluationRubric": "a short rubric describing what a high-quality design looks like for THIS goal",
-  "recommendedChassis": "${effectiveHost(campaign).preset === 'agnostic' ? 'recommend the best chassis for this product and justify briefly' : 'leave empty string'}"
+  "recommendedChassis": "${usesPathwayWorkflow(campaign.researchType) && effectiveHost(campaign).preset === 'agnostic' ? 'recommend the best chassis for this product and justify briefly' : 'leave empty string'}"
 }`
 }
 
@@ -243,8 +238,8 @@ ${opts.metaFeedback ? `\nMETA-REVIEW FEEDBACK (apply selectively, do not overfit
 ${opts.empiricalPriors ? `\nEMPIRICAL PRIORS FROM THIS CAMPAIGN'S WET-LAB RESULTS (compare controls and conditions before generalizing):\n${opts.empiricalPriors}\n` : ''}
 ${opts.existingTitles?.length ? `\nEXISTING DESIGN TITLES (avoid duplicating these):\n- ${opts.existingTitles.join('\n- ')}\n` : ''}
 
-TASK: Generate ${opts.count} distinct, concrete strain-design strategies for this goal. Each must be mechanistically grounded and experimentally testable in the specified host.
-Assess NADH/NADPH balance, regeneration of relevant cofactors, rate-limiting reactions, precursor supply, competing flux and compartment/transport constraints. Distribute plausible hypotheses across designs. Include only applicable targets and distinguish the intervention from the causal evidence needed to validate it. Describe growth, burden or essentiality tradeoffs when applicable.
+TASK: Generate ${opts.count} distinct, testable research proposals for the stated study target and success criterion. Use the supplied host or process context where relevant.
+${usesPathwayWorkflow(campaign.researchType) ? 'Assess NADH/NADPH balance, regeneration of relevant cofactors, rate-limiting reactions, precursor supply, competing flux and compartment/transport constraints.' : 'Use proposals that can be compared with the stated reference and readout. Leave metabolicTargets empty when the study does not concern a metabolic bottleneck.'} Distribute plausible hypotheses across proposals. Include only applicable targets and distinguish the intervention from the causal evidence needed to validate it. Describe tradeoffs relevant to the study.
 
 Return STRICT JSON: an array of ${opts.count} objects, each shaped as:
 ${DESIGN_JSON_SCHEMA}`

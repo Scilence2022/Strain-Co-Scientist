@@ -2,7 +2,6 @@ import {
   AGENT_LABELS,
   compareDesigns,
   CRITERIA_KEYS,
-  OBJECTIVE_LABELS,
   type AgentRole,
   type Campaign,
   type CampaignSnapshot,
@@ -10,6 +9,7 @@ import {
   type StrainDesign
 } from '@shared/domain'
 import { buildStudyTree, flattenStudyTree, projectIdOf, studiesOfProject } from '@shared/studyTree'
+import { studyFocusLines } from '@shared/studyResearch'
 import type { Plasmid, ProjectAssetSource, ProjectStrain } from '@shared/projectAssets'
 import type { ChatViewContext } from '@shared/chat'
 import {
@@ -168,7 +168,7 @@ function formatCampaignHeader(snap: CampaignSnapshot, store: Store): string {
       : []),
     ...(c.parentStudyId ? [`- This study builds on study [${c.parentStudyId}].`] : []),
     `- Research Progress: ${formatResearchProgress(prog)}`,
-    `- Target Product: ${c.productTarget} | Objective: ${OBJECTIVE_LABELS[c.objective] ?? c.objective}`,
+    `- Target Product: ${c.productTarget} | ${studyFocusLines(c).join(' | ')}`,
     `- Effective Host: ${host}${pathway ? ` | Selected Pathway: "${pathway.title}" (id: ${pathway.id})` : ' | Selected Pathway: none'} (the project's plan: every study of the project shares it)`,
     `- Goal: ${clip(c.goal, 900)}`,
     `- Constraints: biosafety=${c.constraints.biosafety}, onlyNovel=${c.constraints.onlyNovel}${c.constraints.availableTools.length ? `, tools=[${c.constraints.availableTools.join(', ')}]` : ''}${c.constraints.forbiddenInterventions.length ? `, forbidden=[${c.constraints.forbiddenInterventions.join(', ')}]` : ''}`
@@ -180,6 +180,7 @@ function formatCampaignHeader(snap: CampaignSnapshot, store: Store): string {
       lc.baselineValue !== undefined ? `baseline=${lc.baselineValue}${lc.unit ? ` ${lc.unit}` : ''}` : undefined,
       lc.targetValue !== undefined ? `target=${lc.targetValue}${lc.unit ? ` ${lc.unit}` : ''}` : undefined,
       lc.baselineStrain ? `strain=${lc.baselineStrain}` : undefined,
+      lc.referenceSample ? `reference=${lc.referenceSample}` : undefined,
       lc.carbonSource ? `carbon=${lc.carbonSource}` : undefined,
       lc.cultureMode ? `mode=${lc.cultureMode}` : undefined,
       lc.bottlenecks ? `bottlenecks=${clip(lc.bottlenecks, 160)}` : undefined
