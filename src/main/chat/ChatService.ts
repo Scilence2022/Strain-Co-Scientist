@@ -1,6 +1,5 @@
 import {
   CHAT_ACTION_KINDS,
-  CHAT_WORKSPACE_SCOPE,
   chatScopeForContext,
   threadScopeForConversation,
   deriveConversationTitle,
@@ -464,7 +463,15 @@ export class ChatService {
   }
 
   async sendMessage(input: SendChatMessageInput): Promise<ChatMessage> {
-    const scopeId = chatScopeForContext(input.context)
+    const study = input.context.campaignId ? this.deps.store.getCampaign(input.context.campaignId) : undefined
+    if (input.context.campaignId && !study) throw new Error('Chat context study not found')
+    const projectId = study ? projectIdOf(study) : input.context.projectId ?? null
+    if (input.context.projectId && input.context.projectId !== projectId) {
+      throw new Error('Chat context study belongs to a different project')
+    }
+    if (projectId && !this.deps.store.getProject(projectId)) throw new Error('Chat context project not found')
+    const context = { ...input.context, projectId }
+    const scopeId = chatScopeForContext(context)
     const now = Date.now()
     let conversation: ChatConversation
     if (input.conversationId) {
@@ -481,7 +488,7 @@ export class ChatService {
     return this.runAssistantTurn({
       conversation,
       promptContent: input.content,
-      context: input.context,
+      context,
       locale: input.locale,
       useTools: input.useTools,
       effort: input.effort,
@@ -502,7 +509,7 @@ export class ChatService {
     const convId = message.conversationId || input.conversationId || legacyConversationId(input.scopeId)
     let conversation = this.deps.store.getChatConversation(convId)
     if (!conversation) {
-      conversation = {
+      conversation = this.deps.store.withChatProject({
         id: convId,
         scopeId: input.scopeId,
         title: '',
@@ -511,11 +518,22 @@ export class ChatService {
         pinned: false,
         archived: false,
         messageCount: messages.length
-      }
+      })
       await this.deps.store.upsertChatConversation(conversation)
     }
 
-    const effectiveContext = { ...(message.context ?? input.context), summary: undefined }
+    const sourceContext = message.context ?? input.context
+    const projectId = projectIdFromChatScope(threadScopeForConversation(conversation)) ?? null
+    const sourceStudyId = message.context
+      ? message.context.campaignId
+      : this.deps.store.getCampaign(conversation.scopeId)?.id ?? sourceContext.campaignId
+    const study = sourceStudyId ? this.deps.store.getCampaign(sourceStudyId) : undefined
+    const effectiveContext: ChatViewContext = {
+      ...sourceContext,
+      campaignId: study && projectIdOf(study) === projectId ? study.id : null,
+      projectId,
+      summary: undefined
+    }
 
     return this.runAssistantTurn({
       conversation,
@@ -542,24 +560,11 @@ export class ChatService {
     now: number
   }): Promise<ChatMessage> {
     let conversation = params.conversation
-    const { promptContent, locale, useTools, effort, persistUserMessage, now } = params
+    const { promptContent, context, locale, useTools, effort, persistUserMessage, now } = params
     const conversationId = conversation.id
     const effectiveScopeId = conversation.scopeId
-    const effectiveCampaignId = effectiveScopeId === CHAT_WORKSPACE_SCOPE || projectIdFromChatScope(effectiveScopeId)
-      ? null
-      : effectiveScopeId
-    // The host and pathway belong to the project in view, so the assistant can
-    // discuss them before any study is selected.
-    const scopedStudy = effectiveCampaignId ? this.deps.store.getCampaign(effectiveCampaignId) : undefined
-    const viewedProjectId = scopedStudy
-      ? projectIdOf(scopedStudy)
-      : projectIdFromChatScope(effectiveScopeId) ?? conversation.projectId ?? params.context.projectId
-    const activeProjectId = viewedProjectId && this.deps.store.getProject(viewedProjectId) ? viewedProjectId : null
-    const context: ChatViewContext = {
-      ...params.context,
-      campaignId: scopedStudy?.id ?? null,
-      projectId: activeProjectId
-    }
+    const effectiveCampaignId = context.campaignId
+    const activeProjectId = context.projectId ?? null
 
     // Cancel any existing in-flight run for THIS conversation only; other conversations run in parallel.
     this.cancelStream(effectiveScopeId, conversationId)
@@ -665,7 +670,7 @@ export class ChatService {
         locale,
         contextBlock,
         observations,
-        Boolean(scopedStudy ?? activeProjectId),
+        Boolean(effectiveCampaignId ?? activeProjectId),
         assistant
       )
       const messages: ChatTurnMessage[] = [...history, { role: 'user', content: promptContent }]

@@ -54,7 +54,7 @@ import { LiteratureLibrary } from '../src/main/reference/LiteratureLibrary'
 import { McpManager } from '../src/main/mcp/McpManager'
 import { Engine } from '../src/main/engine/Engine'
 import { registerIpc } from '../src/main/ipc'
-import { createChatStore } from '../src/renderer/src/store/useChatStore'
+import { activeChatConversation, createChatStore } from '../src/renderer/src/store/useChatStore'
 import { buildEffectiveAiContext } from '../src/renderer/src/hooks/useAiContext'
 import { campaign, deferred, design } from './fixtures'
 
@@ -213,6 +213,93 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     expect(chat().conversationsById[removed.id]).toBeUndefined()
   })
 
+  it('restores a legacy selection before sending from a sibling study and keeps drafts and replies by conversation', async () => {
+    const projectId = 'project-one'
+    const scopeId = chatScopeForProject(projectId)
+    const otherScope = chatScopeForProject('project-two')
+    const legacy: ChatConversation = {
+      id: 'legacy-thread', scopeId: 'parent', projectId, title: 'Earlier discussion', createdAt: 1, updatedAt: 2, messageCount: 1
+    }
+    const newer = { ...legacy, id: 'newer-thread', scopeId, updatedAt: 3, pinned: true }
+    const storage = new Map([['chat-active-conversations', JSON.stringify({ parent: legacy.id, child: null })]])
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key), setItem: storage.set.bind(storage) })
+    const history = deferred<ChatConversation[]>()
+    const reply = deferred<ChatMessage>()
+    const listChatConversations = vi.fn<PreloadBridge['listChatConversations']>()
+      .mockReturnValueOnce(history.promise)
+      .mockResolvedValueOnce([])
+    const sendChatMessage = vi.fn<PreloadBridge['sendChatMessage']>().mockReturnValue(reply.promise)
+    const createChatConversation = vi.fn()
+    const chat = createChatStore(() => ({
+      listChatConversations, sendChatMessage, createChatConversation
+    }) as unknown as PreloadBridge).getState
+    const parent = { view: 'monitor', campaignId: 'parent', projectId } as const
+    const child = { ...parent, campaignId: 'child' }
+    expect(chatScopeForContext(child)).toBe(chatScopeForContext(parent))
+    expect(chatScopeForContext({ ...parent, campaignId: null })).toBe(scopeId)
+
+    const restoring = chat().loadConversations(scopeId, { includeArchived: true, preferredStudyId: child.campaignId })
+    const pendingReply = chat().sendMessage('Follow up on the new study', child)
+    expect(sendChatMessage).not.toHaveBeenCalled()
+    history.resolve([legacy, newer])
+    await restoring
+    await vi.waitFor(() => expect(sendChatMessage).toHaveBeenCalledWith(expect.objectContaining({
+      conversationId: legacy.id, context: child
+    })))
+    expect(listChatConversations).toHaveBeenCalledTimes(1)
+    expect(createChatConversation).not.toHaveBeenCalled()
+    expect(activeChatConversation(chat(), scopeId)?.id).toBe(legacy.id)
+    expect(JSON.parse(storage.get('chat-active-conversations')!)[scopeId]).toBe(legacy.id)
+    chat().setDraft(legacy.id, 'Unsent text')
+
+    // Simulate switching projects while the previous project is still streaming.
+    chat().setOpen(true)
+    chat().setViewedConversation(legacy.id)
+    chat().applyChatEvent({
+      kind: 'chat-status', campaignId: legacy.scopeId, scopeId: legacy.scopeId, conversationId: legacy.id, phase: 'streaming'
+    })
+    await chat().loadConversations(otherScope, { includeArchived: true })
+    chat().setViewedConversation(null)
+    chat().applyChatEvent({
+      kind: 'chat-status', campaignId: legacy.scopeId, scopeId: legacy.scopeId, conversationId: legacy.id, phase: 'idle'
+    })
+    reply.resolve({
+      id: 'reply', scopeId: legacy.scopeId, conversationId: legacy.id, content: 'Follow-up', createdAt: 4,
+      role: 'assistant', status: 'complete', context: child
+    })
+    await pendingReply
+    expect(chat().unreadConversations[legacy.id]).toBe(true)
+    expect(activeChatConversation(chat(), otherScope)).toBeUndefined()
+    expect(activeChatConversation(chat(), scopeId)?.id).toBe(legacy.id)
+    expect(chat().draftByKey[legacy.id]).toBe('Unsent text')
+    expect(chat().messagesByConversation[legacy.id].at(-1)?.context).toEqual(child)
+  })
+
+  it('ignores a history response invalidated by clearing the conversation during restoration', async () => {
+    const pending = deferred<ChatMessage[]>()
+    const current = deferred<ChatMessage[]>()
+    const listChatMessages = vi.fn<PreloadBridge['listChatMessages']>()
+      .mockReturnValueOnce(pending.promise)
+      .mockReturnValueOnce(current.promise)
+    const chat = createChatStore(() => ({ listChatMessages }) as unknown as PreloadBridge).getState
+    const message: ChatMessage = {
+      id: 'old-message', scopeId: 'study', conversationId: 'thread', content: 'Old content',
+      role: 'user', status: 'complete', createdAt: 1
+    }
+    const beforeClear = chat().loadMessages('study', 'thread')
+    chat().applyChatEvent({ kind: 'chat-cleared', campaignId: 'study', scopeId: 'study', conversationId: 'thread' })
+    const afterClear = chat().loadMessages('study', 'thread')
+    pending.resolve([message])
+    await beforeClear
+    expect(chat().messagesByConversation.thread).toEqual([])
+    expect(chat().loadingConversations.thread).toBe(true)
+    current.resolve([])
+    await afterClear
+    expect(chat().loadedConversations.thread).toBe(true)
+    expect(chat().messagesByConversation.thread).toEqual([])
+  })
+
   it('persists chat messages per scope in SQLite, preserves order, clears, and cascades on campaign delete', async () => {
     const root = await makeRoot()
     const store = new Store(root)
@@ -237,6 +324,12 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     await store.upsertChatMessage(msg('m1', c1.id, 100, 'First'))
     await store.upsertChatMessage(msg('m3', c2.id, 150, 'Other project'))
     await store.upsertChatMessage(msg('mw', CHAT_WORKSPACE_SCOPE, 50, 'Workspace question'))
+    const projectScope = chatScopeForProject(c1.id)
+    await store.upsertChatConversation({
+      id: 'project-thread', scopeId: projectScope, projectId: c1.id, title: 'Project chat',
+      createdAt: 1, updatedAt: 1, messageCount: 1
+    })
+    await store.upsertChatMessage({ ...msg('mp', projectScope, 75, 'Project question'), conversationId: 'project-thread' })
 
     expect(store.listChatMessages(c1.id).map((m) => m.id)).toEqual(['m1', 'm2'])
     expect(store.listChatMessages(c2.id).map((m) => m.id)).toEqual(['m3'])
@@ -248,6 +341,8 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
 
     // Cascade delete on campaign removal
     await store.deleteCampaign(c1.id)
+    expect(store.getChatConversation('project-thread')).toBeNull()
+    expect(store.listChatMessages(projectScope)).toEqual([])
     expect(store.listChatMessages(c1.id)).toEqual([])
     expect(store.listChatMessages(c2.id).map((m) => m.id)).toEqual(['m3'])
 
@@ -659,7 +754,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     // Verify cancellation leaves partial text cleanly with status='cancelled'
     mockLlm.completeWithModel.mockImplementationOnce(async (_ref, req) => {
       req.onDelta?.('Partial text ')
-      service.cancelStream(c.id)
+      service.cancelStream(reply.scopeId, reply.conversationId)
       req.signal?.throwIfAborted()
       return { text: 'Partial text ', usage: { inputTokens: 1, outputTokens: 1 }, model: 'high-mock' }
     })
@@ -746,20 +841,20 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
 
     const [pGoal, pFlag, pResult, pKnow] = assistantMsg.proposals!
 
-    const afterGoal = await engine.chat.executeAction(c.id, assistantMsg.id, pGoal.id)
+    const afterGoal = await engine.chat.executeAction(assistantMsg.scopeId, assistantMsg.id, pGoal.id, assistantMsg.conversationId)
     expect(afterGoal.proposals?.[0].status).toBe('applied')
     expect(engine.getSnapshot(c.id)?.campaign.goal).toContain('Target anaerobic fermentation >= 40 g/L.')
 
-    const afterFlag = await engine.chat.executeAction(c.id, assistantMsg.id, pFlag.id)
+    const afterFlag = await engine.chat.executeAction(assistantMsg.scopeId, assistantMsg.id, pFlag.id, assistantMsg.conversationId)
     expect(afterFlag.proposals?.[1].status).toBe('applied')
     expect(engine.getSnapshot(c.id)?.designs.find((x) => x.id === d.id)?.status).toBe('flagged')
 
-    const afterResult = await engine.chat.executeAction(c.id, assistantMsg.id, pResult.id)
+    const afterResult = await engine.chat.executeAction(assistantMsg.scopeId, assistantMsg.id, pResult.id, assistantMsg.conversationId)
     expect(afterResult.proposals?.[2].status).toBe('applied')
     expect(engine.getSnapshot(c.id)?.results).toHaveLength(1)
     expect(engine.getSnapshot(c.id)?.designs.find((x) => x.id === d.id)?.evidence).toBe('measured-confirmed')
 
-    const afterKnow = await engine.chat.executeAction(c.id, assistantMsg.id, pKnow.id)
+    const afterKnow = await engine.chat.executeAction(assistantMsg.scopeId, assistantMsg.id, pKnow.id, assistantMsg.conversationId)
     expect(afterKnow.proposals?.[3].status).toBe('applied')
     const entries = await engine.knowledge.list(c.id)
     expect(entries).toHaveLength(1)
@@ -1010,6 +1105,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     let conversationCount = 0
     const sendChatMessage = vi.fn(async (input: SendChatMessageInput) => ({ conversationId: input.conversationId }))
     const bridge = {
+      listChatConversations: vi.fn(async () => []),
       createChatConversation: vi.fn(async (scopeId: string): Promise<ChatConversation> => ({
         id: `thread-${++conversationCount}`, scopeId, title: '', createdAt: 1, updatedAt: 1, messageCount: 0
       })),
@@ -1398,18 +1494,18 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     expect(reply.proposals).toHaveLength(3)
 
     const [pSim, pStrain, pOverview] = reply.proposals!
-    const afterSim = await engine.chat.executeAction(c.id, reply.id, pSim.id)
+    const afterSim = await engine.chat.executeAction(reply.scopeId, reply.id, pSim.id, reply.conversationId)
     expect(afterSim.proposals?.[0].status).toBe('applied')
     expect(engine.getSnapshot(c.id)?.designs.find((x) => x.id === d.id)?.simulation).toBeDefined()
 
-    const afterStrain = await engine.chat.executeAction(c.id, reply.id, pStrain.id)
+    const afterStrain = await engine.chat.executeAction(reply.scopeId, reply.id, pStrain.id, reply.conversationId)
     expect(afterStrain.proposals?.[1].status).toBe('applied')
     expect(engine.getSnapshot(c.id)?.strains?.some((s) => s.label === 'SCS-PPC-01')).toBe(true)
 
     const regenSpy = vi
       .spyOn(engine, 'regenerateOverview')
       .mockResolvedValueOnce({ ok: true, message: 'Generated 1 roadmap area.' })
-    const afterOverview = await engine.chat.executeAction(c.id, reply.id, pOverview.id)
+    const afterOverview = await engine.chat.executeAction(reply.scopeId, reply.id, pOverview.id, reply.conversationId)
     expect(regenSpy).toHaveBeenCalledWith(c.id)
     expect(afterOverview.proposals?.[2].status).toBe('applied')
 
@@ -1470,7 +1566,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     expect(hostReply.proposals).toHaveLength(1)
     expect(hostReply.proposals?.[0].kind).toBe('recommend-host')
 
-    const appliedHost = await engine.chat.executeAction(c.id, hostReply.id, hostReply.proposals![0].id)
+    const appliedHost = await engine.chat.executeAction(hostReply.scopeId, hostReply.id, hostReply.proposals![0].id, hostReply.conversationId)
     expect(appliedHost.proposals?.[0].status).toBe('applied')
     const afterHostSnap = engine.getSnapshot(c.id)!
     expect(afterHostSnap.campaign.engineering?.hosts).toHaveLength(1)
@@ -1497,7 +1593,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     expect(pathwayReply.proposals?.[0].kind).toBe('recommend-pathway')
     expect((pathwayReply.proposals?.[0].payload.pathway as { evidence: string }).evidence).toBe('unknown')
 
-    const appliedPathway = await engine.chat.executeAction(c.id, pathwayReply.id, pathwayReply.proposals![0].id)
+    const appliedPathway = await engine.chat.executeAction(pathwayReply.scopeId, pathwayReply.id, pathwayReply.proposals![0].id, pathwayReply.conversationId)
     expect(appliedPathway.proposals?.[0].status).toBe('applied')
     const afterPathwaySnap = engine.getSnapshot(c.id)!
     expect(afterPathwaySnap.campaign.engineering?.pathways).toHaveLength(1)
@@ -1850,7 +1946,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     expect(pNewStudy.kind).toBe('start-new-study')
 
     // Confirm continue-research -> immediately schedules cycles 3–4 and starts Supervisor
-    const afterContinue = await engine.chat.executeAction(studyA.id, reply.id, pContinue.id)
+    const afterContinue = await engine.chat.executeAction(reply.scopeId, reply.id, pContinue.id, reply.conversationId)
     expect(afterContinue.proposals?.[0].status).toBe('applied')
     expect(afterContinue.proposals?.[0].resultSummary).toContain('cycles 3–4')
     expect(engine.getSnapshot(studyA.id)?.campaign.computeBudget.maxCycles).toBe(4)
@@ -1864,7 +1960,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     expect(finalSnapA.events.some((e) => e.message.includes('scheduled a continuation round: 2 cycle(s)'))).toBe(true)
 
     // Confirm start-new-study -> creates Study C in the same project with prior studies' digest
-    const afterNewStudy = await engine.chat.executeAction(studyA.id, reply.id, pNewStudy.id)
+    const afterNewStudy = await engine.chat.executeAction(reply.scopeId, reply.id, pNewStudy.id, reply.conversationId)
     expect(afterNewStudy.proposals?.[1].status).toBe('applied')
     const studyC = engine.listCampaigns().find((c) => c.title === 'Study C — Cofactor Balancing')
     expect(studyC).toBeDefined()

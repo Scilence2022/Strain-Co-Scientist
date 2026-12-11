@@ -1129,7 +1129,7 @@ export class Store {
    * re-attached to the deleted study's parent (or becomes a top-level study),
    * and the re-attached studies are returned so callers can announce them.
    */
-  async deleteCampaign(id: string): Promise<{ grafted: Campaign[] }> {
+  async deleteCampaign(id: string): Promise<{ grafted: Campaign[]; removedProjectId?: string }> {
     this.assertId(id)
     return this.enqueue(async () => {
       const snap = this.cache.get(id)
@@ -1150,6 +1150,8 @@ export class Store {
       }
 
       const preserveKnowledge = isExplicit || remainingSiblings > 0
+      const removedProjectId = project && snap && !preserveKnowledge ? projectId : undefined
+      const removedProjectScope = removedProjectId ? chatScopeForProject(removedProjectId) : undefined
       if (project && snap) {
         const studyDir = this.ownedStudyDirectory(project, snap.campaign)
         if (studyDir) await fs.rm(studyDir, { recursive: true, force: true })
@@ -1157,9 +1159,14 @@ export class Store {
           if (preserveKnowledge) await fs.rm(join(project.folderPath, 'snapshot.json'), { force: true })
           else await fs.rm(project.folderPath, { recursive: true, force: true })
         }
-        if (!preserveKnowledge) this.projects.delete(projectId)
       }
       await fs.rm(join(this.chatDir, `${id}.json`), { force: true })
+      if (removedProjectId && removedProjectScope) {
+        await fs.rm(join(this.chatDir, `${removedProjectScope}.json`), { force: true })
+        this.projects.delete(removedProjectId)
+        this.chatFallbackCache.delete(removedProjectScope)
+        this.sqlite?.deleteProject(removedProjectId)
+      }
       this.sqlite?.deleteCampaign(id, preserveKnowledge)
       this.cache.delete(id)
       this.chatFallbackCache.delete(id)
@@ -1167,8 +1174,11 @@ export class Store {
         const convs = this.readConversationsFallback()
         let changed = false
         for (const [convId, conv] of convs.entries()) {
-          if (conv.scopeId === id) {
+          if (conv.scopeId === id || conv.scopeId === removedProjectScope) {
             convs.delete(convId)
+            changed = true
+          } else if (removedProjectId && conv.projectId === removedProjectId) {
+            convs.set(convId, { ...conv, projectId: undefined })
             changed = true
           }
         }
@@ -1178,7 +1188,7 @@ export class Store {
         }
       }
       this.dirty.delete(id)
-      return { grafted }
+      return { grafted, removedProjectId }
     })
   }
 

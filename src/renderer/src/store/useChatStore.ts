@@ -28,7 +28,8 @@ export type ChatEngineEvent = Extract<
   }
 >
 
-export type ViewContextPatch = Omit<Partial<ChatViewContext>, 'view' | 'campaignId'>
+export type ViewContextPatch = Omit<Partial<ChatViewContext>, 'view' | 'campaignId' | 'projectId'>
+type ViewContextRegistration = Pick<ChatViewContext, 'view' | 'campaignId' | 'projectId'> & { patch: ViewContextPatch }
 
 export const CHAT_PANEL_MIN = 320
 export const CHAT_PANEL_MAX = 780
@@ -100,6 +101,14 @@ export function isConversationStreaming(
   return Boolean(msgs?.some((m) => m.status === 'streaming'))
 }
 
+export function activeChatConversation(
+  state: Pick<ChatStoreState, 'activeConversationIdByScope' | 'conversationsById'>,
+  scopeId: string
+): ChatConversation | undefined {
+  const conversation = state.conversationsById[state.activeConversationIdByScope[scopeId] ?? '']
+  return conversation && threadScopeForConversation(conversation) === scopeId ? conversation : undefined
+}
+
 export interface ChatActionContinueOptions {
   context: ChatViewContext
   locale?: UiLocale
@@ -132,7 +141,7 @@ function shouldContinueAfterAction(
 export interface ChatStoreState {
   open: boolean
   width: number
-  viewContext: ViewContextPatch | null
+  viewContext: ViewContextRegistration | null
   lockedContext: ChatViewContext | null
   conversationsById: Record<string, ChatConversation>
   loadedConversationScopes: Record<string, boolean>
@@ -143,6 +152,7 @@ export interface ChatStoreState {
   loadingConversations: Record<string, boolean>
   streamStatusByConversation: Record<string, ChatStreamStatus>
   unreadConversations: Record<string, boolean>
+  viewedConversationId: string | null
   draftByKey: Record<string, string>
   modelByKey: Record<string, ModelRef>
   busyActions: Record<string, boolean>
@@ -151,18 +161,18 @@ export interface ChatStoreState {
   setOpen: (open: boolean) => void
   toggleOpen: () => void
   setWidth: (width: number) => void
-  setViewContext: (patch: ViewContextPatch | null) => void
+  setViewContext: (registration: ViewContextRegistration | null) => void
   lockContext: (context: ChatViewContext) => void
   unlockContext: () => void
   detachProject: (projectId: string) => void
   clearError: () => void
   setDraft: (key: string, value: string) => void
   setModelOverride: (key: string, model?: ModelRef) => void
-  markConversationRead: (conversationId: string) => void
+  setViewedConversation: (conversationId: string | null) => void
 
   loadConversations: (
     scopeId: string,
-    opts?: ListChatConversationsOptions & { force?: boolean }
+    opts?: ListChatConversationsOptions & { force?: boolean; preferredStudyId?: string | null }
   ) => Promise<ChatConversation[]>
   createConversation: (scopeId: string, title?: string) => Promise<ChatConversation | null>
   selectConversation: (scopeId: string, conversationId: string | null) => void
@@ -221,6 +231,9 @@ export function createChatStore(bridge: () => PreloadBridge) {
       : 420
 
   return create<ChatStoreState>((set, get) => {
+    const conversationLoads = new Map<string, Promise<ChatConversation[]>>()
+    const messageLoads = new Map<string, symbol>()
+
     const removeConversations = (state: ChatStoreState, ids: string[]): Partial<ChatStoreState> => {
       const conversationsById = { ...state.conversationsById }
       const messagesByConversation = { ...state.messagesByConversation }
@@ -231,6 +244,7 @@ export function createChatStore(bridge: () => PreloadBridge) {
       const draftByKey = { ...state.draftByKey }
       const modelByKey = { ...state.modelByKey }
       for (const id of ids) {
+        messageLoads.delete(id)
         delete conversationsById[id]
         delete messagesByConversation[id]
         delete loadedConversations[id]
@@ -324,6 +338,7 @@ export function createChatStore(bridge: () => PreloadBridge) {
     loadingConversations: {},
     streamStatusByConversation: {},
     unreadConversations: {},
+    viewedConversationId: null,
     draftByKey: {},
     modelByKey: {},
     busyActions: {},
@@ -369,12 +384,12 @@ export function createChatStore(bridge: () => PreloadBridge) {
       else delete modelByKey[key]
       return { modelByKey }
     }),
-    markConversationRead: (conversationId) =>
+    setViewedConversation: (conversationId) =>
       set((state) => {
-        if (!state.unreadConversations[conversationId]) return state
+        if (!conversationId || !state.unreadConversations[conversationId]) return { viewedConversationId: conversationId }
         const next = { ...state.unreadConversations }
         delete next[conversationId]
-        return { unreadConversations: next }
+        return { viewedConversationId: conversationId, unreadConversations: next }
       }),
 
     loadConversations: async (scopeId, opts) => {
@@ -384,7 +399,9 @@ export function createChatStore(bridge: () => PreloadBridge) {
       const matches = (conversation: ChatConversation): boolean =>
         conversationMatchesScope(conversation, scopeId) && Boolean(includeArchived || !conversation.archived)
       const baseline = get().conversationsById
-      if (!query && (get().loadingConversationScopes[loadKey] || (!opts?.force && get().loadedConversationScopes[loadKey]))) {
+      const inFlight = conversationLoads.get(loadKey)
+      if (!query && inFlight) return inFlight
+      if (!query && !opts?.force && get().loadedConversationScopes[loadKey]) {
         return sortConversations(Object.values(baseline).filter(matches))
       }
 
@@ -394,51 +411,59 @@ export function createChatStore(bridge: () => PreloadBridge) {
           error: null
         }))
       }
-      try {
-        const list = await bridge().listChatConversations(scopeId, { includeArchived, ...(query ? { query } : {}) })
-        if (query) return list
-        set((state) => {
-          const listed = new Set(list.map((conversation) => conversation.id))
-          // Keep mutations delivered while this snapshot was in flight.
-          const missing = Object.values(state.conversationsById)
-            .filter((conversation) => baseline[conversation.id] === conversation && matches(conversation) && !listed.has(conversation.id))
-            .map((conversation) => conversation.id)
-          const removed = missing.length ? removeConversations(state, missing) : {}
-          const nextById = { ...(removed.conversationsById ?? state.conversationsById) }
-          for (const conversation of list) {
-            if (state.conversationsById[conversation.id] === baseline[conversation.id]) {
-              nextById[conversation.id] = conversation
+      const load = async (): Promise<ChatConversation[]> => {
+        try {
+          const list = await bridge().listChatConversations(scopeId, { includeArchived, ...(query ? { query } : {}) })
+          if (query) return list
+          set((state) => {
+            const listed = new Set(list.map((conversation) => conversation.id))
+            // Keep mutations delivered while this snapshot was in flight.
+            const missing = Object.values(state.conversationsById)
+              .filter((conversation) => baseline[conversation.id] === conversation && matches(conversation) && !listed.has(conversation.id))
+              .map((conversation) => conversation.id)
+            const removed = missing.length ? removeConversations(state, missing) : {}
+            const nextById = { ...(removed.conversationsById ?? state.conversationsById) }
+            for (const conversation of list) {
+              if (state.conversationsById[conversation.id] === baseline[conversation.id]) {
+                nextById[conversation.id] = conversation
+              }
             }
-          }
-          const nextActive = { ...(removed.activeConversationIdByScope ?? state.activeConversationIdByScope) }
-          const current = nextActive[scopeId] ? nextById[nextActive[scopeId]] : undefined
-          if (scopeId !== CHAT_ALL_SCOPES && nextActive[scopeId] !== null &&
-            (!current || threadScopeForConversation(current) !== scopeId)) {
-            const candidates = Object.values(nextById).filter(
-              (conversation) => !conversation.archived && threadScopeForConversation(conversation) === scopeId
-            )
-            // A cached selection may be archived and absent from an active-only result.
-            if (candidates.length || includeArchived) {
-              nextActive[scopeId] = sortConversations(candidates)[0]?.id ?? null
-              writeActiveMap(nextActive)
+            const nextActive = { ...(removed.activeConversationIdByScope ?? state.activeConversationIdByScope) }
+            if (scopeId !== CHAT_ALL_SCOPES &&
+              !activeChatConversation({ activeConversationIdByScope: nextActive, conversationsById: nextById }, scopeId)) {
+              const candidates = Object.values(nextById).filter((conversation) => threadScopeForConversation(conversation) === scopeId)
+              // Older versions saved the selection by study. Restore it the first time the project is opened.
+              const legacySelections = candidates.filter((conversation) => nextActive[conversation.scopeId] === conversation.id)
+              const preferred = legacySelections.find((conversation) => conversation.scopeId === opts?.preferredStudyId)
+                ?? legacySelections.sort((a, b) => b.updatedAt - a.updatedAt)[0]
+              const fallback = preferred ?? sortConversations(candidates.filter((conversation) => !conversation.archived))[0]
+              // A cached selection may be archived and absent from an active-only result.
+              if (fallback && (includeArchived || !nextActive[scopeId])) {
+                nextActive[scopeId] = fallback.id
+                writeActiveMap(nextActive)
+              }
             }
-          }
-          return {
-            ...removed,
-            conversationsById: nextById,
-            activeConversationIdByScope: nextActive,
-            loadedConversationScopes: { ...state.loadedConversationScopes, [loadKey]: true },
-            loadingConversationScopes: { ...state.loadingConversationScopes, [loadKey]: false }
-          }
-        })
-        return list
-      } catch (err) {
-        set((state) => ({
-          ...(!query ? { loadingConversationScopes: { ...state.loadingConversationScopes, [loadKey]: false } } : {}),
-          error: messageOf(err)
-        }))
-        return []
+            return {
+              ...removed,
+              conversationsById: nextById,
+              activeConversationIdByScope: nextActive,
+              loadedConversationScopes: { ...state.loadedConversationScopes, [loadKey]: true },
+              loadingConversationScopes: { ...state.loadingConversationScopes, [loadKey]: false }
+            }
+          })
+          return list
+        } catch (err) {
+          set((state) => ({
+            ...(!query ? { loadingConversationScopes: { ...state.loadingConversationScopes, [loadKey]: false } } : {}),
+            error: messageOf(err)
+          }))
+          return []
+        }
       }
+      if (query) return load()
+      const request = load().finally(() => conversationLoads.delete(loadKey))
+      conversationLoads.set(loadKey, request)
+      return request
     },
 
     createConversation: async (scopeId, title) => {
@@ -533,14 +558,16 @@ export function createChatStore(bridge: () => PreloadBridge) {
         return
       }
       const baseline = get().messagesByConversation[conversationId]
+      const request = Symbol()
+      messageLoads.set(conversationId, request)
       set((state) => ({
         loadingConversations: { ...state.loadingConversations, [conversationId]: true },
         error: null
       }))
       try {
         const list = await bridge().listChatMessages(scopeId, conversationId)
+        if (messageLoads.get(conversationId) !== request) return
         set((state) => {
-          if (!state.loadingConversations[conversationId]) return state
           const sinceLoad = (state.messagesByConversation[conversationId] ?? []).filter((message) => !baseline?.includes(message))
           const messages = sinceLoad.reduce(upsertMessage, list).sort((a, b) => a.createdAt - b.createdAt)
           return {
@@ -550,10 +577,13 @@ export function createChatStore(bridge: () => PreloadBridge) {
           }
         })
       } catch (err) {
+        if (messageLoads.get(conversationId) !== request) return
         set((state) => ({
           loadingConversations: { ...state.loadingConversations, [conversationId]: false },
           error: messageOf(err)
         }))
+      } finally {
+        if (messageLoads.get(conversationId) === request) messageLoads.delete(conversationId)
       }
     },
 
@@ -563,10 +593,12 @@ export function createChatStore(bridge: () => PreloadBridge) {
       const scopeId = chatScopeForContext(context)
       set({ error: null })
 
+      if (!opts?.conversationId && !activeChatConversation(get(), scopeId)) {
+        await get().loadConversations(scopeId, { includeArchived: true, preferredStudyId: context.campaignId })
+        if (!get().loadedConversationScopes[`${scopeId}:all`]) return undefined
+      }
       const state = get()
-      const selected = state.conversationsById[state.activeConversationIdByScope[scopeId] ?? '']
-      let conversationId = opts?.conversationId ??
-        (selected && threadScopeForConversation(selected) === scopeId ? selected.id : undefined)
+      let conversationId = opts?.conversationId ?? activeChatConversation(state, scopeId)?.id
       const model = state.modelByKey[conversationId ?? `draft:${scopeId}`]
       if (!conversationId) {
         const created = await get().createConversation(scopeId)
@@ -628,6 +660,7 @@ export function createChatStore(bridge: () => PreloadBridge) {
         await bridge().clearChatMessages(scopeId, conversationId)
         set((state) => {
           if (conversationId) {
+            messageLoads.delete(conversationId)
             return {
               messagesByConversation: { ...state.messagesByConversation, [conversationId]: [] },
               loadingConversations: { ...state.loadingConversations, [conversationId]: false },
@@ -785,8 +818,7 @@ export function createChatStore(bridge: () => PreloadBridge) {
         case 'chat-status':
           set((state) => {
             const prevPhase = state.streamStatusByConversation[event.conversationId]?.phase ?? 'idle'
-            const isActiveViewed =
-              state.open && Object.values(state.activeConversationIdByScope).includes(event.conversationId)
+            const isActiveViewed = state.open && state.viewedConversationId === event.conversationId
             const nextUnread = { ...state.unreadConversations }
             if (prevPhase !== 'idle' && event.phase === 'idle' && !isActiveViewed) {
               nextUnread[event.conversationId] = true
@@ -808,6 +840,7 @@ export function createChatStore(bridge: () => PreloadBridge) {
         case 'chat-cleared':
           set((state) => {
             if (event.conversationId) {
+              messageLoads.delete(event.conversationId)
               return {
                 messagesByConversation: { ...state.messagesByConversation, [event.conversationId]: [] },
                 loadingConversations: { ...state.loadingConversations, [event.conversationId]: false },

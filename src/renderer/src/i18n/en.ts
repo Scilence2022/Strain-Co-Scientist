@@ -1976,6 +1976,7 @@ export const en = {
   'chat.unlockContext': 'Follow active module',
   'chat.followLiveView': 'Follow live',
   'chat.contextSwitched': 'Context switched to {context}',
+  'chat.loadingConversation': 'Loading conversation…',
   'chat.focusedDesign': 'Design: {title}',
   'chat.workspaceScope': 'Workspace',
   'chat.emptyTitle': 'Context-aware research assistant',
