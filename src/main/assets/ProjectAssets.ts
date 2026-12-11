@@ -25,7 +25,10 @@ const optional = (value: string | undefined): string | undefined => value?.trim(
  * is not rewritten — but a deleted study can never be cited by a new record.
  */
 export class ProjectAssets {
-  constructor(private readonly store: Store) {}
+  constructor(
+    private readonly store: Store,
+    private readonly onChanged?: (projectId: string) => void
+  ) {}
 
   listStrains(id: string): Promise<ProjectStrain[]> {
     return this.store.withProjectFile(id, (directory) => readJson<ProjectStrain>(directory, STRAINS_FILE))
@@ -38,16 +41,17 @@ export class ProjectAssets {
   /** Create a strain, or replace the one with `strainId` keeping its creation time. */
   async saveStrain(id: string, input: ProjectStrainInput, strainId?: string): Promise<ProjectStrain[]> {
     const projectId = this.store.resolveProjectId(id)
-    const previous = (await this.listStrains(projectId)).find(({ id }) => id === strainId)
-    if (strainId && !previous) throw new Error('Strain not found')
-    this.assertSource(projectId, input.source, previous?.source)
-    const plasmids = await this.listPlasmids(projectId)
-    for (const plasmidId of input.plasmidIds) {
-      if (!plasmids.some((plasmid) => plasmid.id === plasmidId)) throw new Error('Plasmid not found in this project')
-    }
     return this.store.withProjectFile(projectId, async (directory, write) => {
       const current = await readJson<ProjectStrain>(directory, STRAINS_FILE)
       const index = current.findIndex(({ id }) => id === strainId)
+      if (strainId && index < 0) throw new Error('Strain not found')
+      this.assertSource(projectId, input.source, current[index]?.source)
+      if (input.plasmidIds.length) {
+        const plasmids = await readJson<Plasmid>(directory, PLASMIDS_FILE)
+        if (input.plasmidIds.some((id) => !plasmids.some((plasmid) => plasmid.id === id))) {
+          throw new Error('Plasmid not found in this project')
+        }
+      }
       const now = Date.now()
       const next: ProjectStrain = {
         id: strainId ?? genId(12),
@@ -63,15 +67,20 @@ export class ProjectAssets {
       if (index >= 0) current[index] = next
       else current.unshift(next)
       await write(STRAINS_FILE, current)
+      this.onChanged?.(projectId)
       return current
     })
   }
 
   async removeStrain(id: string, strainId: string): Promise<ProjectStrain[]> {
-    return this.store.withProjectFile(id, async (directory, write) => {
+    const projectId = this.store.resolveProjectId(id)
+    return this.store.withProjectFile(projectId, async (directory, write) => {
       const current = await readJson<ProjectStrain>(directory, STRAINS_FILE)
       const next = current.filter(({ id }) => id !== strainId)
-      if (next.length !== current.length) await write(STRAINS_FILE, next)
+      if (next.length !== current.length) {
+        await write(STRAINS_FILE, next)
+        this.onChanged?.(projectId)
+      }
       return next
     })
   }
@@ -79,12 +88,11 @@ export class ProjectAssets {
   /** Create a plasmid, or replace the one with `plasmidId` keeping its creation time. */
   async savePlasmid(id: string, input: PlasmidInput, plasmidId?: string): Promise<Plasmid[]> {
     const projectId = this.store.resolveProjectId(id)
-    const previous = (await this.listPlasmids(projectId)).find(({ id }) => id === plasmidId)
-    if (plasmidId && !previous) throw new Error('Plasmid not found')
-    this.assertSource(projectId, input.source, previous?.source)
     return this.store.withProjectFile(projectId, async (directory, write) => {
       const current = await readJson<Plasmid>(directory, PLASMIDS_FILE)
       const index = current.findIndex(({ id }) => id === plasmidId)
+      if (plasmidId && index < 0) throw new Error('Plasmid not found')
+      this.assertSource(projectId, input.source, current[index]?.source)
       const now = Date.now()
       const next: Plasmid = {
         id: plasmidId ?? genId(12),
@@ -101,13 +109,15 @@ export class ProjectAssets {
       if (index >= 0) current[index] = next
       else current.unshift(next)
       await write(PLASMIDS_FILE, current)
+      this.onChanged?.(projectId)
       return current
     })
   }
 
   /** Remove a plasmid and detach it from every strain that carried it. */
   async removePlasmid(id: string, plasmidId: string): Promise<Plasmid[]> {
-    return this.store.withProjectFile(id, async (directory, write) => {
+    const projectId = this.store.resolveProjectId(id)
+    return this.store.withProjectFile(projectId, async (directory, write) => {
       const current = await readJson<Plasmid>(directory, PLASMIDS_FILE)
       const next = current.filter(({ id }) => id !== plasmidId)
       if (next.length !== current.length) await write(PLASMIDS_FILE, next)
@@ -120,6 +130,7 @@ export class ProjectAssets {
             : strain
         ))
       }
+      if (next.length !== current.length || carriers.length) this.onChanged?.(projectId)
       return next
     })
   }

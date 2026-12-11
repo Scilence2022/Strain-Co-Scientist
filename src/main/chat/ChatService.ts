@@ -1,4 +1,5 @@
 import {
+  CHAT_ACTION_KINDS,
   CHAT_WORKSPACE_SCOPE,
   chatScopeForContext,
   threadScopeForConversation,
@@ -227,8 +228,9 @@ ${studyTypes}`
     ? hasActiveScope
       ? `
 MUTATION & RESEARCH ORCHESTRATION PROPOSALS (HUMAN-IN-THE-LOOP):
-- You CANNOT mutate project state or start runs silently. When the scientist asks to continue running more research cycles, start a new/follow-up study, recommend/select a host or synthesis pathway, refine the research goal, shortlist/unshortlist a design, submit an expert review, propose a new design, record an experimental result, save a knowledge entry, update lab reference conditions, run a metabolic simulation, record a constructed strain, or regenerate the DBTL roadmap — OR when you have a concrete high-confidence action to suggest — emit one or more fenced \`\`\`action-proposal\`\`\` JSON blocks at the end of your reply so the UI renders a one-click confirmation card.
+- Emit a fenced \`\`\`action-proposal\`\`\` JSON block for each requested or high-confidence supported write. The confirmation card executes the action after the scientist confirms it. Report completion only when an applied action result confirms the write. Use the destination named in that result.
 - HOST AND PATHWAY ARE PROJECT-LEVEL DECISIONS: a project chooses its host and synthesis pathway once, and every study in it shares them. A \`recommend-host\` or \`recommend-pathway\` proposal changes the plan of the whole project. Never propose a host for a single study, and never suggest that a new study needs its own host.
+- PROJECT STRAINS & PLASMIDS: Use \`register-project-strain\` for a project stock, external or wild-type reference strain, or material produced by a study. Use \`register-project-plasmid\` for the project plasmid inventory. Use a custom source for external/reference materials and only name provenance supported by the scientist or project. A reference strain can have a different host from the project engineering plan. Use \`save-strain-instance\` only for an explicit study lineage or genotype-tracking request.
 - AUTONOMOUS RESEARCH WORKFLOW:
   - When asked to summarize the project, continue research (e.g. "run 2 more cycles"), or start a new study based on existing work:
     1. Synthesize the current project's studies, top designs, wet-lab results, DBTL roadmaps, open gaps, and recent activity logs (using \`summarize_project_research\` and other tools).
@@ -237,7 +239,7 @@ MUTATION & RESEARCH ORCHESTRATION PROPOSALS (HUMAN-IN-THE-LOOP):
 - Schema for each block:
 \`\`\`action-proposal
 {
-  "kind": "continue-research" | "start-new-study" | "recommend-host" | "recommend-pathway" | "refine-goal" | "flag-design" | "submit-expert-review" | "submit-expert-design" | "record-result" | "save-knowledge-entry" | "update-lab-context" | "run-simulation" | "save-strain-instance" | "regenerate-overview",
+  "kind": ${CHAT_ACTION_KINDS.map((kind) => JSON.stringify(kind)).join(' | ')},
   "summary": "Short one-line description for the scientist",
   "payload": { ... }
 }
@@ -255,11 +257,15 @@ ${studyFocus}
   - submit-expert-review: { "designId": "<exact id>", "verdict": "pass"|"revise"|"reject", "narrative": "...", "scores": { "effectiveness": 8, ... } }
   - submit-expert-design: { "title": "...", "summary": "...", "chassis": "...", "mechanism": "...", "predictedEffect": "...", "interventions": [{ "type": "knockout"|"overexpression"|..., "targets": ["gene"], "details": "..." }] }
   - record-result: { "designId": "<exact id>", "outcome": "confirmed"|"partial"|"refuted"|"inconclusive"|"build-failed", "observations": "...", "metric": ${QUANT_METRICS.map((metric) => JSON.stringify(metric)).join('|')}, "measuredValue": 1.2, "baselineValue": 0.4, "unit": "g/L", "replicates": 3 }
-  - save-knowledge-entry: { "entry": { "statement": "...", "kind": "finding"|"negative-result"|"constraint"|"lesson", "status": "active", "sources": [{ "kind": "design"|"result"|"literature"|"roadmap", "id": "<exact id>" }], "notes": "..." } }
+  - save-knowledge-entry: { "entry": { "statement": "...", "kind": "finding"|"negative-result"|"constraint"|"lesson", "status": "active", "tier": "project"|"chassis"|"lab", "sources": [{ "kind": "design"|"result"|"literature"|"roadmap", "id": "<exact id>" }], "notes": "..." } } (defaults to project; use a shared tier only when explicitly requested. Chassis entries require a host. Shared entries use empty sources and no project pathway.)
   - update-lab-context: { "labContext": { "metric": "titer", "baselineValue": 0.4, "targetValue": 5.0, "unit": "g/L" } }
   - run-simulation: { "designId": "<exact id>" }
   - save-strain-instance: { "label": "SCS-01", "designId": "<optional exact id>", "parentStrainId": "<optional exact id>", "appliedEdits": [{ "type": "knockout", "targets": ["ldhA"], "details": "..." }], "genotypeSummary": "...", "notes": "..." }
+  - register-project-strain: { "name": "Reference strain", "host": "<optional species and background>", "genotype": "<optional genotype>", "plasmidIds": ["<exact project plasmid id, if present>"], "source": { "kind": "custom", "origin": "Reference strain" }, "notes": "..." }
+  - register-project-plasmid: { "name": "Plasmid name", "backbone": "...", "selectionMarker": "...", "originOfReplication": "...", "insert": "...", "source": { "kind": "custom", "origin": "<known origin>" }, "notes": "..." }
+  - For study-derived project materials, source can be { "kind": "study", "studyId": "<exact study id>", "designId": "<optional exact design id>", "strainId": "<optional exact lineage id>" }.
   - regenerate-overview: {} (ONLY refreshes the DBTL roadmap summary; does NOT run new research cycles)
+- Study actions require a study. Project register and knowledge actions work when a project has no study selected. For unsupported writes, state that the action is unavailable.
 - Only reference exact IDs present in the context or tool outputs. Never invent IDs or DOIs.`
       : `
 RESEARCH ORCHESTRATION PROPOSALS (HUMAN-IN-THE-LOOP):
@@ -509,10 +515,7 @@ export class ChatService {
       await this.deps.store.upsertChatConversation(conversation)
     }
 
-    const effectiveContext: ChatViewContext = {
-      ...input.context,
-      projectId: input.context.projectId ?? message.context?.projectId ?? null
-    }
+    const effectiveContext = { ...(message.context ?? input.context), summary: undefined }
 
     return this.runAssistantTurn({
       conversation,
@@ -539,8 +542,7 @@ export class ChatService {
     now: number
   }): Promise<ChatMessage> {
     let conversation = params.conversation
-    const { promptContent, context, locale, useTools, effort, persistUserMessage, now } = params
-    const campaignId = context.campaignId
+    const { promptContent, locale, useTools, effort, persistUserMessage, now } = params
     const conversationId = conversation.id
     const effectiveScopeId = conversation.scopeId
     const effectiveCampaignId = effectiveScopeId === CHAT_WORKSPACE_SCOPE || projectIdFromChatScope(effectiveScopeId)
@@ -549,8 +551,15 @@ export class ChatService {
     // The host and pathway belong to the project in view, so the assistant can
     // discuss them before any study is selected.
     const scopedStudy = effectiveCampaignId ? this.deps.store.getCampaign(effectiveCampaignId) : undefined
-    const viewedProjectId = context.projectId ?? conversation.projectId ?? (scopedStudy ? projectIdOf(scopedStudy) : null)
+    const viewedProjectId = scopedStudy
+      ? projectIdOf(scopedStudy)
+      : projectIdFromChatScope(effectiveScopeId) ?? conversation.projectId ?? params.context.projectId
     const activeProjectId = viewedProjectId && this.deps.store.getProject(viewedProjectId) ? viewedProjectId : null
+    const context: ChatViewContext = {
+      ...params.context,
+      campaignId: scopedStudy?.id ?? null,
+      projectId: activeProjectId
+    }
 
     // Cancel any existing in-flight run for THIS conversation only; other conversations run in parallel.
     this.cancelStream(effectiveScopeId, conversationId)
@@ -656,7 +665,7 @@ export class ChatService {
         locale,
         contextBlock,
         observations,
-        Boolean(effectiveCampaignId ?? campaignId ?? activeProjectId),
+        Boolean(scopedStudy ?? activeProjectId),
         assistant
       )
       const messages: ChatTurnMessage[] = [...history, { role: 'user', content: promptContent }]
@@ -711,8 +720,9 @@ export class ChatService {
 
       if (assistant.autoVerifyCitations && /\b10\.\d{4,9}\//i.test(assistantMessage.content)) {
         this.emitStatus(effectiveScopeId, conversationId, assistantMessage.id, 'verifying-citations')
-        const libraryRecords = effectiveCampaignId
-          ? await this.deps.literature.list(effectiveCampaignId).catch(() => [])
+        const libraryScope = activeProjectId ?? effectiveCampaignId
+        const libraryRecords = libraryScope
+          ? await this.deps.literature.list(libraryScope).catch(() => [])
           : []
         const checks = await verifyChatCitations(assistantMessage.content, libraryRecords, controller.signal)
         if (checks.length) assistantMessage.citations = checks

@@ -217,7 +217,7 @@ export async function executeChatTool(
         const query = String(args.query ?? '').trim()
         if (!query) return finish('error', 'builtin', 'Empty query', 'Provide a search query.')
         const limit = Math.max(1, Math.min(20, Number(args.limit) || 8))
-        const ftsHits = deps.store.searchGlobal(query, { campaignId: campaignId ?? undefined, limit })
+        const ftsHits = deps.store.searchGlobal(query, { campaignId: campaignId ?? deps.projectId ?? undefined, limit })
         let ctxBlock = ''
         if (campaignId) {
           const retrieved = await deps.knowledgeRetrieval.context(campaignId, [query])
@@ -234,12 +234,13 @@ export async function executeChatTool(
       }
 
       case 'search_literature': {
-        if (!campaignId) return finish('error', 'builtin', 'No active project', 'No active project selected.')
+        const projectId = deps.projectId ?? campaignId
+        if (!projectId) return finish('error', 'builtin', 'No active project', 'No active project selected.')
         const query = String(args.query ?? '').trim()
         if (!query) return finish('error', 'builtin', 'Empty query', 'Provide a literature search query.')
         const [records, fullTextRes] = await Promise.all([
-          deps.literature.list(campaignId).catch(() => []),
-          deps.fullText.search(campaignId, query).catch(() => ({ matches: [], status: { total: 0, indexed: 0, unreadable: 0 } }))
+          deps.literature.list(projectId),
+          deps.fullText.search(projectId, query).catch(() => ({ matches: [], status: { total: 0, indexed: 0, unreadable: 0 } }))
         ])
         const q = query.toLowerCase()
         const matchingRecords = records
@@ -348,26 +349,28 @@ export async function executeChatTool(
       case 'summarize_project_research': {
         const requestedProjectId = typeof args.projectId === 'string' && args.projectId.trim() ? args.projectId.trim() : undefined
         const activeCampaign = campaignId ? deps.store.getCampaign(campaignId) : undefined
-        const resolvedProjectId = requestedProjectId ?? activeCampaign?.projectId
+        const resolvedProjectId = requestedProjectId ?? deps.projectId ?? (activeCampaign ? projectIdOf(activeCampaign) : undefined)
         const project = resolvedProjectId ? deps.store.getProject(resolvedProjectId) : undefined
+        if (resolvedProjectId && !project) {
+          return finish('error', 'builtin', 'Project not found', 'The requested project could not be found.')
+        }
         const allCampaigns = deps.store.listCampaigns()
         const studies = resolvedProjectId
           ? allCampaigns.filter((c) => (c.projectId ?? c.id) === resolvedProjectId)
           : activeCampaign
             ? [activeCampaign]
             : allCampaigns
-        if (!studies.length) {
+        if (!studies.length && !project) {
           return finish('ok', 'builtin', 'No studies found', 'No studies found in this project or workspace yet.')
         }
 
-        const primaryId = activeCampaign?.id ?? studies[0].id
-        const projectId = resolvedProjectId ?? primaryId
+        const projectId = project?.id
         const [litRecords, projectKnowledge, sharedKnowledge, strains, plasmids] = await Promise.all([
-          deps.literature.list(primaryId).catch(() => []),
-          deps.knowledge.list(primaryId).catch(() => []),
+          projectId ? deps.literature.list(projectId).catch(() => null) : [],
+          projectId ? deps.knowledge.list(projectId).catch(() => null) : [],
           deps.knowledge.listShared().catch(() => []),
-          deps.assets?.listStrains(projectId).catch(() => []) ?? [],
-          deps.assets?.listPlasmids(projectId).catch(() => []) ?? []
+          projectId && deps.assets ? deps.assets.listStrains(projectId).catch(() => null) : [],
+          projectId && deps.assets ? deps.assets.listPlasmids(projectId).catch(() => null) : []
         ])
 
         const lines: string[] = []
@@ -378,10 +381,15 @@ export async function executeChatTool(
           lines.push(`# Project Research Summary (${studies.length} study/studies)`)
         }
         // Only active conclusions are priors; refuted and retired entries are history.
-        const activeKnowledge = projectKnowledge.filter((entry) => entry.status === 'active')
-        lines.push(
-          `Shared Assets: ${litRecords.length} literature record(s), ${activeKnowledge.length} active project knowledge entry/entries (${projectKnowledge.length} saved), ${sharedKnowledge.filter((entry) => entry.status === 'active').length} active shared chassis/lab entry/entries.`
-        )
+        const activeKnowledge = projectKnowledge?.filter((entry) => entry.status === 'active') ?? []
+        if (projectId) {
+          const literatureSummary = litRecords ? `${litRecords.length} literature record(s)` : 'literature library unreadable'
+          const knowledgeSummary = projectKnowledge
+            ? `${activeKnowledge.length} active project knowledge entry/entries (${projectKnowledge.length} saved)`
+            : 'project knowledge unreadable'
+          lines.push(`Project Library: ${literatureSummary}, ${knowledgeSummary}.`)
+        }
+        lines.push(`Shared Knowledge: ${sharedKnowledge.filter((entry) => entry.status === 'active').length} active shared chassis/lab entry/entries.`)
         if (activeKnowledge.length) {
           lines.push(
             `Key Project Knowledge: ${activeKnowledge
@@ -390,7 +398,8 @@ export async function executeChatTool(
               .join(' | ')}`
           )
         }
-        if (strains.length) {
+        if (!strains) lines.push('Project strain list unreadable.')
+        else if (strains.length) {
           lines.push(
             `Project Strains (${strains.length}): ${strains
               .slice(0, 8)
@@ -398,7 +407,8 @@ export async function executeChatTool(
               .join('; ')}`
           )
         }
-        if (plasmids.length) {
+        if (!plasmids) lines.push('Project plasmid list unreadable.')
+        else if (plasmids.length) {
           lines.push(
             `Project Plasmids (${plasmids.length}): ${plasmids
               .slice(0, 8)

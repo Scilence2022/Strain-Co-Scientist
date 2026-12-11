@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { CampaignSnapshot } from '@shared/domain'
 import { knowledgeCoverage, type KnowledgeEntry } from '@shared/knowledge'
+import { projectIdOf } from '@shared/studyTree'
 import { useI18n } from '../i18n'
 import { useStore } from '../store/useStore'
 
@@ -14,24 +15,30 @@ export function KnowledgeCoverage({ snapshot }: { snapshot: CampaignSnapshot }):
   const [pending, setPending] = useState<number | null>(null)
   const [retry, setRetry] = useState(0)
   const latestProposalEvent = events.findLast((event) => Array.isArray(event.meta?.proposals))?.id
+  const projectId = projectIdOf(campaign)
+  const entriesRevision = useStore((state) => state.projectKnowledgeRevisions[projectId])
 
   useEffect(() => {
     let cancelled = false
-    void window.api.listKnowledgeEntries(campaign.id).then(
-      (list) => { if (!cancelled) setEntries(list) },
+    void window.api.listKnowledgeEntries(projectId).then(
+      (list) => {
+        if (cancelled) return
+        setEntries(list)
+        setEntriesFailed(false)
+      },
       () => { if (!cancelled) setEntriesFailed(true) }
     )
     return () => { cancelled = true }
-  }, [campaign.id, retry])
+  }, [projectId, retry, entriesRevision])
 
   useEffect(() => {
     let cancelled = false
-    void window.api.listKnowledgeProposals(campaign.id).then(
+    void window.api.listKnowledgeProposals(projectId).then(
       (list) => { if (!cancelled) setPending(list.length) },
       () => { if (!cancelled) setPending(null) }
     )
     return () => { cancelled = true }
-  }, [campaign.id, latestProposalEvent, retry])
+  }, [projectId, latestProposalEvent, retry, entriesRevision])
 
   const coverage = useMemo(() => entries && knowledgeCoverage(results, entries), [results, entries])
   const designTitles = useMemo(() => new Map(designs.map(({ id, title }) => [id, title])), [designs])

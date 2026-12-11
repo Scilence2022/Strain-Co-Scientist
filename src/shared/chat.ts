@@ -195,6 +195,8 @@ export const CHAT_ACTION_KINDS = [
   'update-lab-context',
   'run-simulation',
   'save-strain-instance',
+  'register-project-strain',
+  'register-project-plasmid',
   'regenerate-overview',
   'continue-research',
   'start-new-study'

@@ -18,7 +18,10 @@ import { genId } from '../util/id'
  *   validated host-specific and lab-wide priors compound across projects.
  */
 export class KnowledgeEntries {
-  constructor(private readonly store: Store) {}
+  constructor(
+    private readonly store: Store,
+    private readonly onChanged?: (projectId: string | null) => void
+  ) {}
 
   list(projectId: string): Promise<KnowledgeEntry[]> {
     return this.store.withKnowledgeDirectory(projectId, readEntries)
@@ -78,6 +81,7 @@ export class KnowledgeEntries {
       else current.unshift(next)
       await write('entries.json', current)
       this.store.syncKnowledgeIndex('project', projectId, current)
+      this.onChanged?.(this.store.resolveProjectId(projectId))
       return current
     })
     return entries
@@ -89,6 +93,7 @@ export class KnowledgeEntries {
       const next = current.filter(({ id }) => id !== entryId)
       if (next.length !== current.length) await write('entries.json', next)
       this.store.syncKnowledgeIndex('project', projectId, next)
+      if (next.length !== current.length) this.onChanged?.(this.store.resolveProjectId(projectId))
       return next
     })
     return remaining
@@ -110,6 +115,7 @@ export class KnowledgeEntries {
       this.store.syncKnowledgeIndex('project', projectId, entries)
       const remaining = proposals.filter(({ id }) => id !== proposalId)
       if (pending) await write('proposals.json', remaining)
+      if (pending) this.onChanged?.(this.store.resolveProjectId(projectId))
       return { entries, proposals: remaining }
     })
   }
@@ -142,6 +148,7 @@ export class KnowledgeEntries {
       else current.unshift(next)
       await write('entries.json', current)
       this.store.syncKnowledgeIndex('shared', '__shared__', current)
+      this.onChanged?.(null)
       return current
     })
     return entries
@@ -153,6 +160,7 @@ export class KnowledgeEntries {
       const next = current.filter(({ id }) => id !== entryId)
       if (next.length !== current.length) await write('entries.json', next)
       this.store.syncKnowledgeIndex('shared', '__shared__', next)
+      if (next.length !== current.length) this.onChanged?.(null)
       return next
     })
     return remaining
@@ -204,6 +212,7 @@ export class KnowledgeEntries {
       else shared.unshift(entry)
       await write('entries.json', shared)
       this.store.syncKnowledgeIndex('shared', '__shared__', shared)
+      this.onChanged?.(null)
       return shared
     })
   }

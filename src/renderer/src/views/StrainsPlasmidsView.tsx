@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useI18n, type Translate } from '../i18n'
-import type { Campaign, CampaignSnapshot, StrainDesign, StrainInstance } from '@shared/domain'
+import type { Campaign, CampaignSnapshot, Project, StrainDesign, StrainInstance } from '@shared/domain'
 import { formatGenotypeSummary } from '@shared/strainLineage'
 import { buildStudyTree, flattenStudyTree, indentedStudyLabel, studiesOfProject } from '@shared/studyTree'
 import type { Plasmid, PlasmidInput, ProjectAssetSource, ProjectStrain } from '@shared/projectAssets'
@@ -23,7 +23,7 @@ const snapshotRequests = new Map<string, Promise<CampaignSnapshot | null>>()
 function loadStudySnapshot(studyId: string): Promise<CampaignSnapshot | null> {
   let request = snapshotRequests.get(studyId)
   if (!request) {
-    request = window.api.getSnapshot(studyId).catch(() => null)
+    request = window.api.getSnapshot(studyId).catch(() => null).finally(() => snapshotRequests.delete(studyId))
     snapshotRequests.set(studyId, request)
   }
   return request
@@ -37,7 +37,7 @@ function useStudySnapshots(studyIds: readonly string[]): Map<string, CampaignSna
     let cancelled = false
     for (const studyId of key ? key.split('\n') : []) {
       void loadStudySnapshot(studyId).then((snapshot) => {
-        if (!cancelled && snapshot) setSnapshots((prev) => (prev.has(studyId) ? prev : new Map(prev).set(studyId, snapshot)))
+        if (!cancelled && snapshot) setSnapshots((prev) => new Map(prev).set(studyId, snapshot))
       })
     }
     return () => {
@@ -56,13 +56,27 @@ function citedRecordLabel(source: StudySource, snapshot?: CampaignSnapshot): str
 }
 
 export function StrainsPlasmidsView(): JSX.Element {
-  const { t, number } = useI18n()
-  const { projects, selectedProjectId, campaigns, assetTab, openAssets, selectCampaign, setView } = useStore()
+  const { t } = useI18n()
+  const { projects, selectedProjectId } = useStore()
   const activeProject = projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null
-  const projectId = activeProject?.id
+  if (!activeProject) {
+    return (
+      <div className="page">
+        <Empty icon={<IconDna size={36} />} title={t('topBar.noResearchProjectsYet')} hint={t('projects.emptyProjectsHint')} />
+      </div>
+    )
+  }
+  return <ProjectAssetLists key={activeProject.id} project={activeProject} />
+}
+
+function ProjectAssetLists({ project }: { project: Project }): JSX.Element {
+  const { t, number } = useI18n()
+  const { campaigns, assetTab, openAssets, selectCampaign, setView } = useStore()
+  const projectId = project.id
+  const revision = useStore((state) => state.projectAssetRevisions[projectId])
   const projectStudies = useMemo(
-    () => (activeProject ? studiesOfProject(campaigns, activeProject.id) : []),
-    [campaigns, activeProject]
+    () => studiesOfProject(campaigns, projectId),
+    [campaigns, projectId]
   )
   const [strains, setStrains] = useState<ProjectStrain[] | null>(null)
   const [plasmids, setPlasmids] = useState<Plasmid[] | null>(null)
@@ -81,61 +95,33 @@ export function StrainsPlasmidsView(): JSX.Element {
   }, [strains, plasmids])
   const snapshots = useStudySnapshots(citedStudyIds)
 
-  useAiContext({
-    subView: assetTab,
-    summary: `Project strain and plasmid lists: ${strains?.length ?? 0} strain(s), ${plasmids?.length ?? 0} plasmid(s)`
-  })
+  useAiContext({ subView: assetTab })
 
   useEffect(() => {
-    setStrains(null)
-    setPlasmids(null)
-    setError(null)
-    if (!projectId) return
     let cancelled = false
-    void Promise.all([window.api.listProjectStrains(projectId), window.api.listPlasmids(projectId)]).then(
-      ([nextStrains, nextPlasmids]) => {
+    void Promise.allSettled([window.api.listProjectStrains(projectId), window.api.listPlasmids(projectId)])
+      .then(([nextStrains, nextPlasmids]) => {
         if (cancelled) return
-        setStrains(nextStrains)
-        setPlasmids(nextPlasmids)
-      },
-      (err) => {
-        if (!cancelled) setError(messageOf(err))
-      }
-    )
+        if (nextStrains.status === 'fulfilled') setStrains(nextStrains.value)
+        if (nextPlasmids.status === 'fulfilled') setPlasmids(nextPlasmids.value)
+        const failures = [nextStrains, nextPlasmids].filter((result) => result.status === 'rejected')
+        setError(failures.map((failure) => messageOf(failure.reason)).join('\n') || null)
+      })
     return () => {
       cancelled = true
     }
-  }, [projectId])
-
-  const refresh = async (): Promise<void> => {
-    if (!projectId) return
-    const [nextStrains, nextPlasmids] = await Promise.all([
-      window.api.listProjectStrains(projectId),
-      window.api.listPlasmids(projectId)
-    ])
-    setStrains(nextStrains)
-    setPlasmids(nextPlasmids)
-  }
+  }, [projectId, revision])
 
   const remove = async (action: () => Promise<unknown>): Promise<void> => {
     setBusy(true)
     setError(null)
     try {
       await action()
-      await refresh()
     } catch (err) {
       setError(messageOf(err))
     } finally {
       setBusy(false)
     }
-  }
-
-  if (!activeProject || !projectId) {
-    return (
-      <div className="page">
-        <Empty icon={<IconDna size={36} />} title={t('topBar.noResearchProjectsYet')} hint={t('projects.emptyProjectsHint')} />
-      </div>
-    )
   }
 
   const openStudy = async (studyId: string): Promise<void> => {
@@ -182,7 +168,7 @@ export function StrainsPlasmidsView(): JSX.Element {
     <div className="page col gap-lg">
       <header className="page-heading">
         <div>
-          <div className="eyebrow">{activeProject.title}</div>
+          <div className="eyebrow">{project.title}</div>
           <h1>{t('navigation.strainsPlasmids')}</h1>
           <p className="muted">{t(assetTab === 'strains' ? 'assets.strainsHint' : 'assets.plasmidsHint')}</p>
         </div>
@@ -352,28 +338,22 @@ export function StrainsPlasmidsView(): JSX.Element {
       {strainForm && (
         <StrainForm
           projectId={projectId}
-          subtitle={t('projects.newStudySubtitle', { project: activeProject.title })}
+          subtitle={t('projects.newStudySubtitle', { project: project.title })}
           strain={strainForm.strain}
           plasmids={plasmids ?? []}
           studies={projectStudies}
           onClose={() => setStrainForm(null)}
-          onSaved={async () => {
-            await refresh()
-            setStrainForm(null)
-          }}
+          onSaved={() => setStrainForm(null)}
         />
       )}
       {plasmidForm && (
         <PlasmidForm
           projectId={projectId}
-          subtitle={t('projects.newStudySubtitle', { project: activeProject.title })}
+          subtitle={t('projects.newStudySubtitle', { project: project.title })}
           plasmid={plasmidForm.plasmid}
           studies={projectStudies}
           onClose={() => setPlasmidForm(null)}
-          onSaved={async () => {
-            await refresh()
-            setPlasmidForm(null)
-          }}
+          onSaved={() => setPlasmidForm(null)}
         />
       )}
     </div>
@@ -578,7 +558,7 @@ function StrainForm({
   plasmids: Plasmid[]
   studies: Campaign[]
   onClose: () => void
-  onSaved: () => Promise<void>
+  onSaved: () => void
 }): JSX.Element {
   const { t } = useI18n()
   const [name, setName] = useState(strain?.name ?? '')
@@ -613,7 +593,7 @@ function StrainForm({
         { name: name.trim(), host, genotype, plasmidIds, source: cleanSource(source), notes },
         strain?.id ?? null
       )
-      await onSaved()
+      onSaved()
     } catch (err) {
       setError(messageOf(err))
     } finally {
@@ -727,7 +707,7 @@ function PlasmidForm({
   plasmid: Plasmid | null
   studies: Campaign[]
   onClose: () => void
-  onSaved: () => Promise<void>
+  onSaved: () => void
 }): JSX.Element {
   const { t } = useI18n()
   const [input, setInput] = useState<PlasmidInput>(
@@ -785,7 +765,7 @@ function PlasmidForm({
         },
         plasmid?.id ?? null
       )
-      await onSaved()
+      onSaved()
     } catch (err) {
       setError(messageOf(err))
     } finally {

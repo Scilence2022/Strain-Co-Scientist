@@ -22,6 +22,10 @@ import {
   type ChatCitationCheck
 } from '@shared/chat'
 import { knowledgeEntryInputSchema, type KnowledgeEntryInput } from '@shared/knowledge'
+import {
+  plasmidInputSchema, projectStrainInputSchema,
+  type Plasmid, type PlasmidInput, type ProjectStrain, type ProjectStrainInput
+} from '@shared/projectAssets'
 import type { LiteratureRecord } from '@shared/literature'
 import type { ExpertDesignInput, ExpertReviewInput, RecordResultInput, SaveStrainInstanceInput } from '@shared/ipc'
 import {
@@ -104,8 +108,22 @@ const recordResultPayloadSchema = z.object({
 
 const saveKnowledgePayloadSchema = z.object({
   campaignId: idSchema.optional(),
+  projectId: idSchema.optional(),
   entry: knowledgeEntryInputSchema
+}).superRefine(({ entry }, ctx) => {
+  if (entry.tier === 'chassis' && !entry.host) {
+    ctx.addIssue({ code: 'custom', path: ['entry', 'host'], message: 'Chassis knowledge requires a host' })
+  }
+  if ((entry.tier === 'chassis' || entry.tier === 'lab') && (entry.pathwayId || entry.sources.length)) {
+    ctx.addIssue({ code: 'custom', path: ['entry'], message: 'Shared knowledge requires project-independent sources and scope' })
+  }
 })
+
+const registerProjectStrainPayloadSchema = projectStrainInputSchema.extend({
+  projectId: idSchema.optional(),
+  plasmidIds: projectStrainInputSchema.shape.plasmidIds.default([])
+})
+const registerProjectPlasmidPayloadSchema = plasmidInputSchema.extend({ projectId: idSchema.optional() })
 
 const updateLabContextPayloadSchema = z.object({
   campaignId: idSchema.optional(),
@@ -206,10 +224,13 @@ export interface ChatActionExecutors {
   submitExpertReview: (input: ExpertReviewInput) => Review
   submitExpertDesign: (input: ExpertDesignInput) => StrainDesign
   recordExperimentalResult: (input: RecordResultInput) => Promise<unknown>
-  saveKnowledgeEntry: (campaignId: string, entry: KnowledgeEntryInput) => Promise<unknown>
+  saveKnowledgeEntry: (projectId: string, entry: KnowledgeEntryInput) => Promise<unknown>
+  saveSharedKnowledgeEntry: (entry: KnowledgeEntryInput) => Promise<unknown>
   updateLabContext: (campaignId: string, context: LabContext) => Promise<Campaign>
   runDesignSimulation: (campaignId: string, designId: string) => Promise<SimulationEvidence>
   saveStrainInstance: (input: SaveStrainInstanceInput) => Promise<StrainInstance>
+  registerProjectStrain: (projectId: string, input: ProjectStrainInput) => Promise<ProjectStrain[]>
+  registerProjectPlasmid: (projectId: string, input: PlasmidInput) => Promise<Plasmid[]>
   regenerateOverview: (campaignId: string) => Promise<{ ok: boolean; message: string }>
   continueResearch: (campaignId: string, input: ContinueResearchInput) => Promise<ContinueResearchResult>
   startNewStudy: (input: StartNewStudyInput) => Promise<Campaign>
@@ -222,23 +243,26 @@ function validateProposalPayload(
   store: Store,
   activeProjectId: string | null = null
 ): Record<string, unknown> | null {
+  const activeStudy = activeCampaignId ? store.getCampaign(activeCampaignId) : undefined
+  const viewedProjectId = activeStudy ? projectIdOf(activeStudy) : activeProjectId
   const resolveCampaignId = (given?: string): string | null => {
     const cid = given ?? activeCampaignId
     if (!cid) return null
     if (activeCampaignId && cid !== activeCampaignId) return null
-    return store.getCampaign(cid) ? cid : null
+    const campaign = store.getCampaign(cid)
+    return campaign && (!viewedProjectId || projectIdOf(campaign) === viewedProjectId) ? cid : null
   }
+  const resolveProject = (given?: string): Project | undefined =>
+    viewedProjectId && (!given || given === viewedProjectId) ? store.getProject(viewedProjectId) : undefined
   /**
    * The project whose plan a host or pathway recommendation changes: the one of
    * the active study, or the project in view when no study is selected.
    */
-  const planTarget = (givenCampaignId?: string): { projectId: string; source: PlanSource } | null => {
-    const cid = resolveCampaignId(givenCampaignId)
-    if (cid) {
-      const project = store.getProject(projectIdOf(store.getCampaign(cid)!))
-      return project ? { projectId: project.id, source: project } : null
-    }
-    const project = activeProjectId ? store.getProject(activeProjectId) : undefined
+  const planTarget = (givenCampaignId?: string, givenProjectId?: string): { projectId: string; source: PlanSource } | null => {
+    const campaign = givenCampaignId && resolveCampaignId(givenCampaignId) ? store.getCampaign(givenCampaignId) : undefined
+    if (givenCampaignId && !campaign) return null
+    const project = campaign ? store.getProject(projectIdOf(campaign)) : resolveProject(givenProjectId)
+    if (givenProjectId && project?.id !== givenProjectId) return null
     return project ? { projectId: project.id, source: project } : null
   }
 
@@ -246,7 +270,7 @@ function validateProposalPayload(
     case 'recommend-host': {
       const parsed = recommendHostPayloadSchema.safeParse(rawPayload)
       if (!parsed.success) return null
-      const target = planTarget(parsed.data.campaignId)
+      const target = planTarget(parsed.data.campaignId, parsed.data.projectId)
       if (!target) return null
       if ('optionId' in parsed.data) {
         const optionId = parsed.data.optionId
@@ -278,7 +302,7 @@ function validateProposalPayload(
       }
       const parsed = recommendPathwayPayloadSchema.safeParse(normalized)
       if (!parsed.success) return null
-      const target = planTarget(parsed.data.campaignId)
+      const target = planTarget(parsed.data.campaignId, parsed.data.projectId)
       if (!target || effectiveHost(target.source).preset === 'agnostic') return null
       if ('optionId' in parsed.data) {
         const optionId = parsed.data.optionId
@@ -350,9 +374,23 @@ function validateProposalPayload(
     case 'save-knowledge-entry': {
       const parsed = saveKnowledgePayloadSchema.safeParse(rawPayload)
       if (!parsed.success) return null
-      const cid = resolveCampaignId(parsed.data.campaignId)
-      if (!cid) return null
-      return { campaignId: cid, entry: parsed.data.entry }
+      const { campaignId, projectId: requestedProjectId, entry } = parsed.data
+      if (campaignId && !resolveCampaignId(campaignId)) return null
+      const project = resolveProject(requestedProjectId)
+      if (requestedProjectId && !project) return null
+      if (entry.tier === 'chassis' || entry.tier === 'lab') {
+        return { entry }
+      }
+      if (project) return { projectId: project.id, entry }
+      return campaignId ? { campaignId, entry } : null
+    }
+    case 'register-project-strain':
+    case 'register-project-plasmid': {
+      const schema = kind === 'register-project-strain' ? registerProjectStrainPayloadSchema : registerProjectPlasmidPayloadSchema
+      const parsed = schema.safeParse(rawPayload)
+      if (!parsed.success) return null
+      const project = resolveProject(parsed.data.projectId)
+      return project ? { ...parsed.data, projectId: project.id } : null
     }
     case 'update-lab-context': {
       const parsed = updateLabContextPayloadSchema.safeParse(rawPayload)
@@ -402,10 +440,7 @@ function validateProposalPayload(
       if (!targetId) return null
       const target = store.getCampaign(targetId)
       if (!target) return null
-      if (activeCampaignId && targetId !== activeCampaignId) {
-        const active = store.getCampaign(activeCampaignId)
-        if (!active?.projectId || target.projectId !== active.projectId) return null
-      }
+      if (viewedProjectId && projectIdOf(target) !== viewedProjectId) return null
       return {
         campaignId: targetId,
         additionalCycles: parsed.data.additionalCycles,
@@ -415,17 +450,16 @@ function validateProposalPayload(
     case 'start-new-study': {
       const parsed = startNewStudyPayloadSchema.safeParse(rawPayload)
       if (!parsed.success) return null
-      const active = activeCampaignId ? store.getCampaign(activeCampaignId) : undefined
       const sourceCampaignId = parsed.data.sourceCampaignId ?? activeCampaignId ?? undefined
       if (sourceCampaignId && !store.getCampaign(sourceCampaignId)) return null
       const source = sourceCampaignId ? store.getCampaign(sourceCampaignId) : undefined
       const projectId =
         parsed.data.projectId ??
         (source ? projectIdOf(source) : undefined) ??
-        (active ? projectIdOf(active) : undefined) ??
-        activeProjectId ??
+        viewedProjectId ??
         undefined
       if (parsed.data.projectId && !store.getProject(parsed.data.projectId)) return null
+      if (viewedProjectId && projectId !== viewedProjectId) return null
       // A follow-up is filed under its parent in the project tree, so they share a project.
       if (source && projectId && projectIdOf(source) !== projectId) return null
       return {
@@ -548,7 +582,7 @@ export async function executeChatActionProposal(
     case 'refine-goal': {
       const parsed = refineGoalPayloadSchema.extend({ campaignId: idSchema }).parse(p)
       executors.refineGoal(parsed.campaignId, parsed.addendum)
-      return 'Refined project research goal.'
+      return 'Refined the study’s research goal.'
     }
     case 'flag-design': {
       const parsed = flagDesignPayloadSchema.extend({ campaignId: idSchema }).parse(p)
@@ -588,9 +622,26 @@ export async function executeChatActionProposal(
       return `Recorded experimental result (${parsed.outcome}).`
     }
     case 'save-knowledge-entry': {
-      const parsed = saveKnowledgePayloadSchema.extend({ campaignId: idSchema }).parse(p)
-      await executors.saveKnowledgeEntry(parsed.campaignId, parsed.entry)
-      return `Saved knowledge entry (${parsed.entry.kind}).`
+      const { projectId, campaignId, entry } = saveKnowledgePayloadSchema.parse(p)
+      const tier = entry.tier ?? 'project'
+      if (tier === 'project') {
+        const targetId = projectId ?? campaignId
+        if (!targetId) throw new Error('No project is selected for this knowledge entry')
+        await executors.saveKnowledgeEntry(targetId, entry)
+      } else {
+        await executors.saveSharedKnowledgeEntry(entry)
+      }
+      return `Saved ${tier} knowledge entry (${entry.kind}).`
+    }
+    case 'register-project-strain': {
+      const { projectId, ...input } = registerProjectStrainPayloadSchema.extend({ projectId: idSchema }).parse(p)
+      await executors.registerProjectStrain(projectId, input)
+      return `Registered strain "${input.name}" in the project's Strains & Plasmids list.`
+    }
+    case 'register-project-plasmid': {
+      const { projectId, ...input } = registerProjectPlasmidPayloadSchema.extend({ projectId: idSchema }).parse(p)
+      await executors.registerProjectPlasmid(projectId, input)
+      return `Registered plasmid "${input.name}" in the project's Strains & Plasmids list.`
     }
     case 'update-lab-context': {
       const parsed = updateLabContextPayloadSchema.extend({ campaignId: idSchema }).parse(p)
@@ -613,7 +664,7 @@ export async function executeChatActionProposal(
         genotypeSummary: parsed.genotypeSummary,
         notes: parsed.notes
       })
-      return `Recorded constructed strain "${created.label}".`
+      return `Recorded strain "${created.label}" in the study's experimental lineage.`
     }
     case 'regenerate-overview': {
       const parsed = regenerateOverviewPayloadSchema.extend({ campaignId: idSchema }).parse(p)
@@ -650,8 +701,8 @@ export async function executeChatActionProposal(
         startNow: parsed.startNow
       })
       const runningNote = created.status === 'running'
-        ? 'Research is now running — switch to it from the sidebar to monitor progress.'
-        : 'Study created in draft state.'
+        ? 'Research is running. Open the study from the sidebar to monitor progress.'
+        : `Study status: ${created.status}. Open it from the sidebar for details.`
       const treeNote = created.parentStudyId ? ' It is filed in the project tree under the study it builds on.' : ''
       return `Created study "${created.title}" (${created.id}). ${runningNote}${treeNote}`
     }
