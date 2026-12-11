@@ -27,6 +27,25 @@ function setup() {
 }
 
 describe('renderer synchronization', () => {
+  it('invalidates project asset and knowledge lists independently of the selected study', async () => {
+    const { store, emit } = setup()
+    await store.getState().init()
+    const before = store.getState().snapshot
+
+    emit({ kind: 'project-assets-changed', projectId: 'another-project' })
+    emit({ kind: 'project-assets-changed', projectId: 'campaign1' })
+    emit({ kind: 'project-knowledge-changed', projectId: 'campaign1' })
+    emit({ kind: 'shared-knowledge-changed' })
+
+    expect(store.getState()).toMatchObject({
+      projectAssetRevisions: { 'another-project': 1, campaign1: 1 },
+      projectKnowledgeRevisions: { campaign1: 1 },
+      sharedKnowledgeRevision: 1
+    })
+    expect(store.getState().snapshot).toBe(before)
+    store.getState().dispose()
+  })
+
   it('opens the original knowledge record and clears its selection when switching projects', async () => {
     const { store } = setup()
     store.getState().openKnowledgeSource('design', 'candidate')

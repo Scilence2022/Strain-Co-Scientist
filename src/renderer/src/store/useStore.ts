@@ -93,6 +93,9 @@ interface State {
    */
   studyRecordsRevision: number
   knowledgeRevision: number
+  projectAssetRevisions: Partial<Record<string, number>>
+  projectKnowledgeRevisions: Partial<Record<string, number>>
+  sharedKnowledgeRevision: number
   ready: boolean
   error: string | null
   loadingSnapshot: boolean
@@ -292,6 +295,9 @@ export function createAppStore(bridge: () => PreloadBridge) {
       selectKnowledgeTab: (knowledgeTab) => set({ view: 'knowledge', sourceRecordId: null, knowledgeTab }),
       studyRecordsRevision: 0,
       knowledgeRevision: 0,
+      projectAssetRevisions: {},
+      projectKnowledgeRevisions: {},
+      sharedKnowledgeRevision: 0,
       settingsTab: 'engine',
       settingsThemePreview: null,
       setSettingsThemePreview: (settingsThemePreview) => set({ settingsThemePreview }),
@@ -486,6 +492,18 @@ export function createAppStore(bridge: () => PreloadBridge) {
           }))
           return
         }
+        if (event.kind === 'project-assets-changed' || event.kind === 'project-knowledge-changed') {
+          const key = event.kind === 'project-assets-changed' ? 'projectAssetRevisions' : 'projectKnowledgeRevisions'
+          set((state) => {
+            const revisions = state[key]
+            return { ...state, [key]: { ...revisions, [event.projectId]: (revisions[event.projectId] ?? 0) + 1 } }
+          })
+          return
+        }
+        if (event.kind === 'shared-knowledge-changed') {
+          set((state) => ({ sharedKnowledgeRevision: state.sharedKnowledgeRevision + 1 }))
+          return
+        }
         if (event.kind === 'knowledge-proposals-changed') {
           const { campaigns, selectedProjectId } = get()
           const campaign = campaigns.find(({ id }) => id === event.campaignId)
@@ -600,6 +618,9 @@ function patchSnapshot(snap: CampaignSnapshot, event: EngineEvent): CampaignSnap
     case 'chat-cleared':
     case 'project-upsert':
     case 'project-deleted':
+    case 'project-assets-changed':
+    case 'project-knowledge-changed':
+    case 'shared-knowledge-changed':
       return snap
   }
 }

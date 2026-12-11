@@ -74,6 +74,8 @@ export function KnowledgeBase(): JSX.Element {
   const [proposalState, setProposalState] = useState<{ projectId: string; proposals: KnowledgeProposal[]; failed?: boolean }>()
   const [sharedState, setSharedState] = useState<{ entries: KnowledgeEntry[]; failed?: boolean }>()
   const revision = useStore((state) => state.knowledgeRevision)
+  const entriesRevision = useStore((state) => projectId ? state.projectKnowledgeRevisions[projectId] : undefined)
+  const sharedRevision = useStore((state) => state.sharedKnowledgeRevision)
   const current = state && state.projectId === projectId ? state : null
   const proposals = proposalState && proposalState.projectId === projectId ? proposalState.proposals : []
   useAiContext({
@@ -90,7 +92,7 @@ export function KnowledgeBase(): JSX.Element {
       () => { if (!cancelled) setProposalState({ projectId, proposals: [], failed: true }) }
     )
     return () => { cancelled = true }
-  }, [projectId, retry, revision])
+  }, [projectId, retry, revision, entriesRevision])
 
   useEffect(() => {
     if (!projectId) return
@@ -110,7 +112,7 @@ export function KnowledgeBase(): JSX.Element {
       })
     })
     return () => { cancelled = true }
-  }, [projectId, retry])
+  }, [projectId, retry, entriesRevision])
 
   useEffect(() => {
     let cancelled = false
@@ -119,7 +121,7 @@ export function KnowledgeBase(): JSX.Element {
       () => { if (!cancelled) setSharedState({ entries: [], failed: true }) }
     )
     return () => { cancelled = true }
-  }, [retry])
+  }, [retry, sharedRevision])
 
   const library = useMemo(() => current ? { ...current.library, shared: sharedState?.entries ?? [] } : null,
     [current, sharedState])

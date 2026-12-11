@@ -598,6 +598,9 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
         submitExpertDesign: vi.fn(() => d1),
         recordExperimentalResult: vi.fn(async () => ({})),
         saveKnowledgeEntry: vi.fn(async () => []),
+        saveSharedKnowledgeEntry: vi.fn(async () => []),
+        registerProjectStrain: vi.fn(async () => []),
+        registerProjectPlasmid: vi.fn(async () => []),
         updateLabContext: vi.fn(async () => c),
         runDesignSimulation: vi.fn(async () => ({
           backend: 'core-ts' as const,

@@ -475,6 +475,9 @@ export type IpcApiChannel = keyof IpcApi
 export type EngineEvent =
   | { kind: 'project-upsert'; project: Project }
   | { kind: 'project-deleted'; projectId: string }
+  | { kind: 'project-assets-changed'; projectId: string }
+  | { kind: 'project-knowledge-changed'; projectId: string }
+  | { kind: 'shared-knowledge-changed' }
   | { kind: 'campaign-upsert'; campaignId: string; campaign: Campaign }
   | { kind: 'activity'; campaignId: string; event: ActivityEvent }
   | { kind: 'statistics'; campaignId: string; stats: SystemStatistics }

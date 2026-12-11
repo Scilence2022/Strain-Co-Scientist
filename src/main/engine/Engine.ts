@@ -182,10 +182,14 @@ export class Engine {
     this.literature = new LiteratureLibrary(this.store, (id) => {
       void this.fullText.index(id).catch((error) => console.error('Could not index literature full text', error))
     })
-    this.knowledge = new KnowledgeEntries(this.store)
+    this.knowledge = new KnowledgeEntries(this.store, (projectId) => {
+      this.emit(projectId === null
+        ? { kind: 'shared-knowledge-changed' }
+        : { kind: 'project-knowledge-changed', projectId })
+    })
     this.knowledgeProposals = new KnowledgeProposals(this.store, this.knowledge)
     this.knowledgeRetrieval = new KnowledgeRetrieval(this.store, this.knowledge, this.fullText, this.literature)
-    this.assets = new ProjectAssets(this.store)
+    this.assets = new ProjectAssets(this.store, (projectId) => this.emit({ kind: 'project-assets-changed', projectId }))
     const settings = this.store.getSettings()
     this.mcp = new McpManager(settings.mcp.deepResearch, settings.mcp.codexomics, settings.mcp.servers ?? [])
     this.llm = createLLMClient(settings)
@@ -209,10 +213,13 @@ export class Engine {
         submitExpertReview: (input) => this.submitExpertReview(input),
         submitExpertDesign: (input) => this.submitExpertDesign(input),
         recordExperimentalResult: (input) => this.recordExperimentalResult(input),
-        saveKnowledgeEntry: (campaignId, entry) => this.knowledge.save(campaignId, entry),
+        saveKnowledgeEntry: (projectId, entry) => this.knowledge.save(projectId, entry),
+        saveSharedKnowledgeEntry: (entry) => this.knowledge.saveShared(entry),
         updateLabContext: (campaignId, context) => this.updateLabContext(campaignId, context),
         runDesignSimulation: (campaignId, designId) => this.runDesignSimulation(campaignId, designId),
         saveStrainInstance: (input) => this.saveStrainInstance(input),
+        registerProjectStrain: (projectId, input) => this.assets.saveStrain(projectId, input),
+        registerProjectPlasmid: (projectId, input) => this.assets.savePlasmid(projectId, input),
         regenerateOverview: (campaignId) => this.regenerateOverview(campaignId),
         continueResearch: (campaignId, input) => this.continueResearch(campaignId, input),
         startNewStudy: (input) => this.startNewStudy(input)

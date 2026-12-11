@@ -10,7 +10,7 @@ import {
   type StrainDesign
 } from '@shared/domain'
 import { buildStudyTree, flattenStudyTree, projectIdOf, studiesOfProject } from '@shared/studyTree'
-import type { Plasmid, ProjectAssetSource, ProjectStrain } from '@shared/projectAssets'
+import type { ProjectAssetSource } from '@shared/projectAssets'
 import type { ChatViewContext } from '@shared/chat'
 import {
   availablePathways,
@@ -282,6 +282,7 @@ async function buildModuleSection(
 ): Promise<string> {
   // The engineering plan is the project's; a study carries a copy of it.
   const plan = project ?? snap?.campaign
+  const projectId = project?.id ?? (snap ? projectIdOf(snap.campaign) : undefined)
   switch (ctx.view) {
     case 'campaigns':
     case 'studies': {
@@ -299,25 +300,26 @@ async function buildModuleSection(
     }
 
     case 'strains-plasmids': {
-      if (!snap || !deps.assets) return '## Module: Strains & Plasmids\nNo active project.'
-      const projectId = projectIdOf(snap.campaign)
-      const project = deps.store.getProject(projectId)
+      if (!projectId) return '## Module: Strains & Plasmids\nNo active project.'
+      if (!deps.assets) return '## Module: Strains & Plasmids\nProject registry is unavailable.'
       const [strains, plasmids] = await Promise.all([
-        deps.assets.listStrains(projectId).catch(() => [] as ProjectStrain[]),
-        deps.assets.listPlasmids(projectId).catch(() => [] as Plasmid[])
+        deps.assets.listStrains(projectId).catch(() => null),
+        deps.assets.listPlasmids(projectId).catch(() => null)
       ])
-      const plasmidName = (id: string) => plasmids.find(({ id: pid }) => pid === id)?.name ?? id
-      const carriers = (plasmidId: string) => strains.filter(({ plasmidIds }) => plasmidIds.includes(plasmidId)).map(({ name }) => name)
+      const plasmidName = (id: string) => plasmids?.find(({ id: pid }) => pid === id)?.name ?? id
+      const carriers = (plasmidId: string) => (strains ?? []).filter(({ plasmidIds }) => plasmidIds.includes(plasmidId)).map(({ name }) => name)
       const lines = [
         `## Module: Strains & Plasmids (tab: ${ctx.subView ?? 'strains'})`,
-        `Project: ${project ? `"${project.title}"` : projectId} | ${strains.length} strain(s), ${plasmids.length} plasmid(s)`
+        `Project: ${project ? `"${project.title}"` : projectId} | ` +
+          [strains ? `${strains.length} strain(s)` : 'strain list unreadable',
+            plasmids ? `${plasmids.length} plasmid(s)` : 'plasmid list unreadable'].join(', ')
       ]
-      for (const s of strains.slice(0, 12)) {
+      for (const s of (strains ?? []).slice(0, 12)) {
         lines.push(
           `- Strain [${s.id}] ${s.name}${s.host ? ` | host: ${clip(s.host, 100)}` : ''}${s.genotype ? ` | genotype: ${clip(s.genotype, 160)}` : ''}${s.plasmidIds.length ? ` | plasmids: ${s.plasmidIds.map(plasmidName).join(', ')}` : ''} | source: ${formatAssetSource(s.source)}`
         )
       }
-      for (const p of plasmids.slice(0, 12)) {
+      for (const p of (plasmids ?? []).slice(0, 12)) {
         const hosts = carriers(p.id)
         lines.push(
           `- Plasmid [${p.id}] ${p.name}${p.backbone ? ` | backbone: ${clip(p.backbone, 100)}` : ''}${p.selectionMarker ? ` | marker: ${clip(p.selectionMarker, 60)}` : ''}${p.originOfReplication ? ` | ori: ${clip(p.originOfReplication, 60)}` : ''}${p.insert ? ` | insert: ${clip(p.insert, 160)}` : ''}${hosts.length ? ` | carried by: ${hosts.join(', ')}` : ''} | source: ${formatAssetSource(p.source)}`
@@ -402,12 +404,13 @@ async function buildModuleSection(
     }
 
     case 'literature': {
-      if (!snap) return '## Module: Literature Workspace\nNo active campaign.'
-      const records = await deps.literature.list(snap.campaign.id).catch(() => [] as LiteratureRecord[])
+      if (!projectId) return '## Module: Literature Workspace\nNo active project.'
+      const records = await deps.literature.list(projectId).catch(() => null)
       const lines = [
         `## Module: Literature Workspace${ctx.subView ? ` (${ctx.subView})` : ''}`,
-        `Total saved records: ${records.length}`,
-        formatLiteratureRecords(records, ctx.selectedLiteratureId)
+        ...(records
+          ? [`Total saved records: ${records.length}`, formatLiteratureRecords(records, ctx.selectedLiteratureId)]
+          : ['The project literature library could not be read.'])
       ]
       return lines.join('\n')
     }
@@ -415,7 +418,6 @@ async function buildModuleSection(
     case 'knowledge': {
       // Knowledge belongs to the project: its studies share it and it outlives
       // them, so it is described even when no study is selected.
-      const projectId = snap ? projectIdOf(snap.campaign) : project?.id
       const [projectEntries, sharedEntries, proposals] = await Promise.all([
         projectId ? deps.knowledge.list(projectId).catch(() => [] as KnowledgeEntry[]) : [],
         deps.knowledge.listShared().catch(() => [] as KnowledgeEntry[]),
