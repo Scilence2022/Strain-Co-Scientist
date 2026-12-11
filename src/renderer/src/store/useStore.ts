@@ -170,6 +170,13 @@ export function createAppStore(bridge: () => PreloadBridge) {
         planningSuggestions: { ...planningSuggestions, [id]: { ...planningSuggestions[id], [stage]: suggestion } }
       }))
 
+    /** Switch to a project and open one of its records in the knowledge base. */
+    const openProjectRecord = async (projectId: string, kind: 'entry' | 'literature', recordId: string) => {
+      if (!get().projects.some((project) => project.id === projectId)) return
+      if (get().selectedProjectId !== projectId) await get().selectProject(projectId)
+      if (get().selectedProjectId === projectId) get().openKnowledgeSource(kind, recordId)
+    }
+
     const loadSnapshot = async (id: string | null, clear: boolean, projectId?: string | null): Promise<void> => {
       const version = ++requestVersion
       pending = id ? { id, events: [] } : null
@@ -266,11 +273,7 @@ export function createAppStore(bridge: () => PreloadBridge) {
       openSharedKnowledgeEntry: (entryId) => set({
         view: 'knowledge', knowledgeTab: 'shared', sourceRecordId: entryId, selectedDesignId: null
       }),
-      openProjectKnowledgeEntry: async (projectId, entryId) => {
-        if (!get().projects.some((project) => project.id === projectId)) return
-        if (get().selectedProjectId !== projectId) await get().selectProject(projectId)
-        if (get().selectedProjectId === projectId) get().openKnowledgeSource('entry', entryId)
-      },
+      openProjectKnowledgeEntry: (projectId, entryId) => openProjectRecord(projectId, 'entry', entryId),
       openGlobalKnowledgeHit: async (hit) => {
         const { owner, kind, recordId } = hit
         if (owner.kind === 'shared') {
@@ -278,7 +281,8 @@ export function createAppStore(bridge: () => PreloadBridge) {
           return
         }
         if (owner.kind === 'project') {
-          return get().openProjectKnowledgeEntry(owner.id, recordId)
+          await openProjectRecord(owner.id, kind === 'literature' ? 'literature' : 'entry', recordId)
+          return
         }
         if (get().snapshot?.campaign.id !== owner.id) await get().selectCampaign(owner.id)
         const { snapshot } = get()

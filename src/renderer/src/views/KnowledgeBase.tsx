@@ -18,7 +18,7 @@ import { useAiContext } from '../hooks/useAiContext'
 
 const PAGE_SIZE = 25
 const GLOBAL_LIMIT = 100
-const GLOBAL_KINDS: readonly GlobalSearchHit['kind'][] = ['design', 'review', 'result', 'roadmap', 'knowledge']
+const GLOBAL_KINDS: readonly GlobalSearchHit['kind'][] = ['literature', 'design', 'review', 'result', 'roadmap', 'knowledge']
 /** Records are read after a pause in typing, so a query sends one request instead of one per keystroke. */
 const SEARCH_DELAY_MS = 180
 const EMPTY_RECORDS: StudySource[] = []
@@ -316,13 +316,9 @@ function ProjectKnowledge({ project, library, records, inherited, recordsLoading
 
   const trimmedQuery = searched.trim()
   const globalKey = JSON.stringify([trimmedQuery, globalKind])
+  // Without keywords this lists the latest records of every project, so the scope can be browsed.
   useEffect(() => {
     if (scope !== 'global') return
-    if (!trimmedQuery) {
-      setGlobalHits(null)
-      setGlobalFailed(false)
-      return
-    }
     let cancelled = false
     setGlobalFailed(false)
     void window.api.searchGlobalKnowledge(trimmedQuery, { limit: GLOBAL_LIMIT, kind: globalKind || undefined }).then(
@@ -343,8 +339,7 @@ function ProjectKnowledge({ project, library, records, inherited, recordsLoading
     query === searched ? fullTextResult : null, searched, kind),
     [search, query, kind, library?.literature, fullTextResult, searched])
 
-  const searchingGlobal = scope === 'global' && !!query.trim() &&
-    (query !== searched || globalHits?.key !== globalKey && !globalFailed)
+  const searchingGlobal = scope === 'global' && (query !== searched || globalHits?.key !== globalKey && !globalFailed)
   const filteredGlobalHits = query === searched && globalHits?.key === globalKey ? globalHits.hits : []
   const resetLimit = () => setLimit(PAGE_SIZE)
 
@@ -439,13 +434,15 @@ function ProjectKnowledge({ project, library, records, inherited, recordsLoading
               {t('common.retry')}
             </button>
           </div>}
-          {searchingGlobal && <p role="status" className="hint">{t('knowledge.globalSearchSearching')}</p>}
-          {!query.trim() ? (
-            <Empty title={t('knowledge.globalSearchPrompt')} />
-          ) : filteredGlobalHits.length > 0 ? (
+          {searchingGlobal && <p role="status" className="hint">
+            {t(trimmedQuery ? 'knowledge.globalSearchSearching' : 'knowledge.recordsLoading')}
+          </p>}
+          {filteredGlobalHits.length > 0 ? (
             <section className="col gap-sm" aria-label={t('knowledge.results')}>
               <div className="hint" role="status">{t(
-                filteredGlobalHits.length === GLOBAL_LIMIT ? 'knowledge.cappedMatchCount' : 'knowledge.matchCount',
+                filteredGlobalHits.length === GLOBAL_LIMIT
+                  ? (trimmedQuery ? 'knowledge.cappedMatchCount' : 'knowledge.globalCappedCount')
+                  : 'knowledge.matchCount',
                 { count: filteredGlobalHits.length }
               )}</div>
               <ul className="knowledge-list col gap-sm">
@@ -463,7 +460,8 @@ function ProjectKnowledge({ project, library, records, inherited, recordsLoading
                       <button type="button" className="text-button knowledge-source" onClick={() => void openGlobalHit(hit)}>
                         {hit.title}
                       </button>
-                      {hit.snippet && hit.snippet !== hit.title && <Excerpt parts={parseFtsSnippet(hit.snippet)} />}
+                      {hit.snippet && hit.snippet !== hit.title && <Excerpt
+                        parts={trimmedQuery ? parseFtsSnippet(hit.snippet) : [{ text: hit.snippet, match: false }]} />}
                     </div>
                   </li>
                 ))}
@@ -473,7 +471,7 @@ function ProjectKnowledge({ project, library, records, inherited, recordsLoading
               </div>}
             </section>
           ) : !searchingGlobal && !globalFailed && (
-            <Empty title={t('knowledge.noMatches')} />
+            <Empty title={t(trimmedQuery ? 'knowledge.noMatches' : 'knowledge.globalEmpty')} />
           )}
         </>
       )}

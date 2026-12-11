@@ -226,6 +226,153 @@ describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', ()
     }
   })
 
+  it('lists the newest records of every study and of the shared knowledge without a query', async () => {    const store = new Store(await makeRoot())
+    cleanup.stores.push(store)
+    store.upsertCampaign(campaign('older'))
+    store.upsertCampaign(campaign('newer'))
+    store.upsertDesign({ ...design('old-design', 'older'), title: 'Older design', createdAt: 10 })
+    store.upsertDesign({ ...design('new-design', 'newer'), title: 'Newer design', summary: 'Raise flux through the pathway.', createdAt: 30 })
+    store.upsertDesign({ ...design('mid-design', 'newer'), title: 'Middle design', createdAt: 20 })
+    store.addResult({
+      id: 'old-result', campaignId: 'older', designId: 'old-design', createdAt: 5,
+      outcome: 'confirmed', status: 'recorded', author: 'Scientist', observations: 'Titer doubled'
+    })
+    store.addReview({
+      id: 'new-review', designId: 'new-design', campaignId: 'newer', type: 'full', createdAt: 31,
+      scores: {}, verdict: 'revise', narrative: 'The flux gain is plausible', evidence: [], author: 'Reviewer'
+    })
+    await store.flush()
+    const knowledge = new KnowledgeEntries(store)
+    const [entry] = await knowledge.saveShared({
+      statement: 'Newest shared constraint', kind: 'constraint', status: 'active', tier: 'lab', sources: []
+    })
+
+    const listed = store.searchGlobal('')
+    expect(listed.map(({ kind, recordId }) => `${kind}:${recordId}`)).toEqual([
+      `knowledge:${entry.id}`, 'design:new-design', 'design:mid-design', 'design:old-design', 'result:old-result'
+    ])
+    expect(listed.map(({ snippet }) => snippet)).toEqual([
+      'Newest shared constraint', 'Raise flux through the pathway.', 'Middle design', 'Older design', 'Titer doubled'
+    ])
+    expect(store.searchGlobal('', { kind: 'design', limit: 2 }).map(({ recordId }) => recordId))
+      .toEqual(['new-design', 'mid-design'])
+    expect(store.searchGlobal('', { kind: 'review' })).toMatchObject([
+      { recordId: 'new-review', snippet: 'The flux gain is plausible' }
+    ])
+    expect(store.searchGlobal('plausible')).toMatchObject([{ recordId: 'new-review', kind: 'review' }])
+    expect(store.searchGlobal('Older')).toMatchObject([{ recordId: 'old-design', snippet: '[Older] design' }])
+    expect(store.searchGlobal('Older', { kind: 'result' })).toEqual([])
+    expect(store.searchGlobal('!!!')).toEqual([])
+  })
+
+  it('rebuilds a search index written before its records carried a date', async () => {
+    const root = await makeRoot()
+    const initial = new Store(root)
+    cleanup.stores.push(initial)
+    initial.upsertCampaign(campaign('study'))
+    initial.upsertDesign({ ...design('d1', 'study'), title: 'Dated design', createdAt: 50 })
+    await initial.flush()
+    await initial.close()
+
+    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite')
+    const db = new DatabaseSync(join(root, 'strain-co-scientist.db'))
+    try {
+      db.exec(`
+        DROP TABLE search_fts;
+        CREATE VIRTUAL TABLE search_fts USING fts5(record_id UNINDEXED, kind UNINDEXED, campaign_id UNINDEXED,
+          campaign_title UNINDEXED, title UNINDEXED, body UNINDEXED, title_tokens, body_tokens,
+          knowledge_status UNINDEXED, knowledge_tier UNINDEXED, tokenize='unicode61');
+        PRAGMA user_version = 1;
+      `)
+    } finally {
+      db.close()
+    }
+
+    const reopened = new Store(root)
+    cleanup.stores.push(reopened)
+    expect(reopened.searchGlobal('').map(({ recordId, title }) => [recordId, title])).toEqual([['d1', 'Dated design']])
+  })
+
+  it('searches the literature of every project and keeps it while the project stands', async () => {
+    const store = new Store(await makeRoot())
+    cleanup.stores.push(store)
+    store.upsertCampaign(campaign('legacy'))
+    const project = await store.createProject({ title: 'Tryptophan project', productTarget: 'L-tryptophan' })
+    const study = store.upsertCampaign({ ...campaign('study'), projectId: project.id })
+    await store.flush()
+    const literature = new LiteratureLibrary(store)
+    const [paper] = await literature.save(project.id, {
+      title: 'AroG feedback resistance', firstAuthor: 'Chen', year: 2021, doi: '10.1000/arog'
+    })
+    // A study ID leads to the literature of its project.
+    await literature.save(study.id, { title: 'Shikimate pathway notes' })
+    const [legacyPaper] = await literature.save('legacy', { title: 'Legacy lysine notes' })
+    const paperHit = {
+      recordId: paper.id, kind: 'literature', owner: { kind: 'project', id: project.id }, campaignTitle: 'Tryptophan project'
+    }
+
+    // A study's scope covers the literature of its project.
+    for (const campaignId of [undefined, study.id]) {
+      expect(store.searchGlobal('AroG', { campaignId })).toMatchObject([
+        { ...paperHit, snippet: 'Chen · 2021 · 10.1000/[arog]' }
+      ])
+    }
+    expect(store.searchGlobal('Chen')).toMatchObject([paperHit])
+    expect(store.searchGlobal('2021')).toMatchObject([paperHit])
+    expect(store.searchGlobal('10.1000/arog')).toMatchObject([paperHit])
+    expect(store.searchGlobal('AroG', { campaignId: 'legacy' })).toEqual([])
+    expect(store.searchGlobal('', { kind: 'literature' })).toHaveLength(3)
+    expect(store.searchGlobal('AroG', { kind: 'design' })).toEqual([])
+
+    // Saving the legacy study again replaces only its own records, not the literature filed beside it.
+    store.upsertDesign(design('d1', 'legacy'))
+    await store.flush()
+    expect(store.searchGlobal('lysine')).toMatchObject([
+      { recordId: legacyPaper.id, kind: 'literature', owner: { kind: 'project', id: 'legacy' }, campaignTitle: 'Test campaign' }
+    ])
+    await store.deleteCampaign(study.id)
+    expect(store.searchGlobal('AroG')).toMatchObject([paperHit])
+    expect(store.searchGlobal('Shikimate')).toMatchObject([
+      { kind: 'literature', owner: { kind: 'project', id: project.id } }
+    ])
+
+    await store.deleteProject(project.id)
+    expect(store.searchGlobal('AroG')).toEqual([])
+    await literature.remove('legacy', legacyPaper.id)
+    expect(store.searchGlobal('', { kind: 'literature' })).toEqual([])
+  })
+
+  it('brings a project folder’s literature into the search index on startup and on a manual rebuild', async () => {
+    const root = await makeRoot()
+    const initial = new Store(root)
+    cleanup.stores.push(initial)
+    const project = await initial.createProject({ title: 'Tryptophan project', productTarget: 'L-tryptophan' })
+    const file = join(project.folderPath, 'literature', 'index.json')
+    const saved = [
+      { id: 'paper-new', title: 'New aroG paper', firstAuthor: 'Chen', year: 2021, doi: '10.1000/arog', addedAt: 40, attachments: [] },
+      { id: 'paper-old', title: 'Old shikimate notes', year: 2019, addedAt: 10, attachments: [] },
+      { id: 'damaged' }
+    ]
+    await writeFile(file, JSON.stringify(saved))
+    await initial.close()
+
+    const reopened = new Store(root)
+    cleanup.stores.push(reopened)
+    expect(reopened.searchGlobal('').map(({ recordId, snippet }) => [recordId, snippet])).toEqual([
+      ['paper-new', 'Chen · 2021 · 10.1000/arog'], ['paper-old', '2019']
+    ])
+    expect(reopened.searchGlobal('Chen')).toMatchObject([{
+      recordId: 'paper-new', kind: 'literature', owner: { kind: 'project', id: project.id },
+      campaignTitle: 'Tryptophan project', snippet: '[Chen] · 2021 · 10.1000/arog'
+    }])
+
+    await writeFile(file, JSON.stringify([...saved.slice(0, 2), { id: 'paper-late', title: 'Late addendum', addedAt: 50, attachments: [] }]))
+    expect(reopened.searchGlobal('addendum')).toEqual([])
+    const rebuilt = await reopened.rebuildSearchIndex()
+    expect(rebuilt.totalIndexedRows).toBe(3)
+    expect(reopened.searchGlobal('').map(({ recordId }) => recordId)).toEqual(['paper-late', 'paper-new', 'paper-old'])
+  })
+
   it('imports into a separate project without rewriting the source study or its archive references', async () => {
     const root = await makeRoot()
     const store = new Store(root)

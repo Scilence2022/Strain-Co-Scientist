@@ -136,7 +136,7 @@ export function createStrainMcpServer(engine: StrainMcpAdapter, allowWrite: bool
 
   server.registerTool('strain_search_workspace', {
     title: 'Search research knowledge',
-    description: 'Full-text search across designs, reviews, experimental results, roadmaps, and saved knowledge. Optionally restrict results to one study.',
+    description: 'Full-text search across designs, reviews, experimental results, roadmaps, saved knowledge, and project literature. Optionally restrict results to one study.',
     inputSchema: {
       query: z.string().trim().min(1).max(300),
       campaignId: id.optional(),

@@ -165,6 +165,7 @@ export class LiteratureLibrary {
       if (!removed) return records
       const remaining = records.filter((record) => record.id !== recordId)
       await writeIndex(remaining)
+      this.store.syncLiteratureIndex(projectId, remaining)
       if (removed.attachments.length) this.onAttachmentsChanged?.(projectId)
       for (const file of removed.attachments) {
         if (!remaining.some((record) => record.attachments.some(({ id, format }) => id === file.id && format === file.format))) {
@@ -267,7 +268,10 @@ export class LiteratureLibrary {
             added++
           }
         }
-        if (added || updated) await writeIndex(records)
+        if (added || updated) {
+          await writeIndex(records)
+          this.store.syncLiteratureIndex(projectId, records)
+        }
         return { records, added, updated, attachmentsChanged }
       } catch (error) {
         await Promise.all(createdPaths.map((path) => rm(path, { force: true }).catch(() => {})))

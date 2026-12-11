@@ -379,7 +379,8 @@ export const ipcArguments = {
   searchGlobalKnowledge: z.union([
     z.tuple([z.string().trim().max(300)]),
     z.tuple([z.string().trim().max(300), z.object({
-      campaignId: id.optional(), kind: z.enum(['design', 'review', 'result', 'roadmap', 'knowledge']).optional(),
+      campaignId: id.optional(),
+      kind: z.enum(['design', 'review', 'result', 'roadmap', 'knowledge', 'literature']).optional(),
       limit: integer(1, 100).optional()
     }).optional()])
   ]),

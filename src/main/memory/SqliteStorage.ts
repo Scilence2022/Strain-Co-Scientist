@@ -14,8 +14,9 @@ import {
 } from '@shared/chat'
 import type { GlobalSearchHit, GlobalSearchOptions } from '@shared/ipc'
 import type { KnowledgeEntry, KnowledgeEntryTier } from '@shared/knowledge'
+import type { LiteratureRecord } from '@shared/literature'
 import { hostDisplayName } from '@shared/hosts'
-import { buildFtsQuery, ftsDocumentText, ftsQueryTokens, markedExcerpt } from '@shared/knowledgeText'
+import { buildFtsQuery, ftsDocumentText, ftsQueryTokens, leadOf, markedExcerpt } from '@shared/knowledgeText'
 
 interface SqliteStatement {
   run(...params: unknown[]): unknown
@@ -47,11 +48,11 @@ function loadDatabaseSync(): DatabaseSyncCtor | null {
  * stored records, so a layout change drops it and rebuilds it from them.
  * Earlier databases carry version 0 and the first layout.
  */
-const SEARCH_INDEX_VERSION = 1
+const SEARCH_INDEX_VERSION = 2
 
-const SEARCH_COLUMNS = '(record_id, kind, campaign_id, campaign_title, title, body, title_tokens, body_tokens, knowledge_status, knowledge_tier)'
+const SEARCH_COLUMNS = '(record_id, kind, campaign_id, campaign_title, title, body, title_tokens, body_tokens, knowledge_status, knowledge_tier, updated_at)'
 /** bm25 weights follow the column order; only the two token columns are searched, the title above the body. */
-const SEARCH_RANK = 'bm25(search_fts, 0, 0, 0, 0, 0, 0, 2.0, 1.0)'
+const SEARCH_RANK = 'bm25(search_fts, 0, 0, 0, 0, 0, 0, 2.0, 1.0, 0, 0)'
 /**
  * Embedded SQLite (WAL + FTS5) persistence and cross-project full-text search
  * engine backed by Node's built-in `node:sqlite`. Degrades cleanly to null when
@@ -177,7 +178,7 @@ export class SqliteStorage {
     const columns = (this.db.prepare('PRAGMA table_info(search_fts)').all() as Array<{ name?: string }>)
       .map(({ name }) => name)
     const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
-    if (columns.includes('knowledge_status') && version >= SEARCH_INDEX_VERSION) return
+    if (columns.includes('updated_at') && version >= SEARCH_INDEX_VERSION) return
     this.runTransaction(() => {
       if (columns.length) this.db.exec('DROP TABLE search_fts')
       this.db.exec(`
@@ -192,6 +193,7 @@ export class SqliteStorage {
           body_tokens,
           knowledge_status UNINDEXED,
           knowledge_tier UNINDEXED,
+          updated_at UNINDEXED,
           tokenize = 'unicode61'
         )
       `)
@@ -227,7 +229,7 @@ export class SqliteStorage {
         this.indexSearchRow(
           entry.id, 'knowledge', ownerId,
           shared ? (tier === 'lab' ? 'Lab knowledge' : 'Chassis knowledge') : String(ownerTitle.get(ownerId, ownerId, ownerId)?.title ?? ownerId),
-          entry.statement, knowledgeSearchBody(entry), { ...entry, tier }
+          entry.statement, knowledgeSearchBody(entry), entry.updatedAt, { ...entry, tier }
         )
       } catch {
         // Skip damaged rows rather than failing startup.
@@ -237,26 +239,26 @@ export class SqliteStorage {
 
   private insertSearchRowStatement(): SqliteStatement {
     this.searchRowInsert ??= this.db.prepare(
-      `INSERT INTO search_fts ${SEARCH_COLUMNS} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO search_fts ${SEARCH_COLUMNS} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     return this.searchRowInsert
   }
 
-  /** Add one record to the search index: its raw text for snippets, its tokens for matching. */
+  /** Add one record to the search index: its raw text for snippets, its tokens for matching, its date for listing. */
   private indexSearchRow(
     recordId: string, kind: GlobalSearchHit['kind'], ownerId: string, ownerTitle: string, title: string, body: string,
-    knowledge?: Pick<KnowledgeEntry, 'status' | 'tier'>
+    updatedAt: number, knowledge?: Pick<KnowledgeEntry, 'status' | 'tier'>
   ): void {
     this.insertSearchRowStatement().run(
       recordId, kind, ownerId, ownerTitle, title, body, ftsDocumentText(`${title}\n${recordId}`), ftsDocumentText(body),
-      knowledge?.status ?? null, knowledge?.tier ?? null
+      knowledge?.status ?? null, knowledge?.tier ?? null, updatedAt
     )
   }
 
   /** Replace the indexed records of one study; its knowledge entries are managed by `syncKnowledgeEntries`. */
   private indexSnapshot(snap: CampaignSnapshot): void {
     const { campaign } = snap
-    this.db.prepare("DELETE FROM search_fts WHERE campaign_id = ? AND kind != 'knowledge'").run(campaign.id)
+    this.db.prepare("DELETE FROM search_fts WHERE campaign_id = ? AND kind NOT IN ('knowledge', 'literature')").run(campaign.id)
     for (const d of snap.designs ?? []) {
       const body = [
         d.summary,
@@ -267,15 +269,15 @@ export class SqliteStorage {
         ...(d.risks ?? []),
         ...(d.citations ?? []).map((c) => `${c.title} ${c.note ?? ''}`)
       ].filter(Boolean).join('\n')
-      this.indexSearchRow(d.id, 'design', campaign.id, campaign.title, d.title, body)
+      this.indexSearchRow(d.id, 'design', campaign.id, campaign.title, d.title, body, d.createdAt)
     }
     for (const r of snap.reviews ?? []) {
-      this.indexSearchRow(r.id, 'review', campaign.id, campaign.title, `${r.type} review (${r.verdict})`, [r.narrative, ...r.evidence].join('\n'))
+      this.indexSearchRow(r.id, 'review', campaign.id, campaign.title, `${r.type} review (${r.verdict})`, [r.narrative, ...r.evidence].join('\n'), r.createdAt)
     }
     for (const res of snap.results ?? []) {
       const title = [res.runLabel, res.strainLabel, res.outcome].filter(Boolean).join(' · ') || res.outcome
       const body = [res.observations, res.conditions, res.assay, res.controlStrain].filter(Boolean).join('\n')
-      this.indexSearchRow(res.id, 'result', campaign.id, campaign.title, title, body)
+      this.indexSearchRow(res.id, 'result', campaign.id, campaign.title, title, body, res.createdAt)
     }
     for (const meta of snap.metaReviews ?? []) {
       const body = [
@@ -294,7 +296,7 @@ export class SqliteStorage {
           ].filter(Boolean).join(' ')
         )
       ].filter(Boolean).join('\n')
-      this.indexSearchRow(meta.id, 'roadmap', campaign.id, campaign.title, `Cycle ${meta.cycle} roadmap`, body)
+      this.indexSearchRow(meta.id, 'roadmap', campaign.id, campaign.title, `Cycle ${meta.cycle} roadmap`, body, meta.createdAt)
     }
   }
 
@@ -466,7 +468,8 @@ export class SqliteStorage {
         this.db.prepare('DELETE FROM knowledge_entries WHERE campaign_id = ?').run(id)
         this.db.prepare('DELETE FROM search_fts WHERE campaign_id = ?').run(id)
       } else {
-        this.db.prepare("DELETE FROM search_fts WHERE campaign_id = ? AND kind != 'knowledge'").run(id)
+        // The project outlives the study, and so do the knowledge and literature it owns.
+        this.db.prepare("DELETE FROM search_fts WHERE campaign_id = ? AND kind NOT IN ('knowledge', 'literature')").run(id)
       }
       this.db.prepare('DELETE FROM chat_messages WHERE scope_id = ?').run(id)
       this.db.prepare('DELETE FROM chat_conversations WHERE scope_id = ?').run(id)
@@ -515,42 +518,69 @@ export class SqliteStorage {
         entry.updatedAt,
         JSON.stringify({ ...entry, tier })
       )
-      this.indexSearchRow(entry.id, 'knowledge', ownerId, title, entry.statement, knowledgeSearchBody(entry), { ...entry, tier })
+      this.indexSearchRow(entry.id, 'knowledge', ownerId, title, entry.statement, knowledgeSearchBody(entry), entry.updatedAt, { ...entry, tier })
     }
   }
 
+  /** Mirror a project's literature records into the search index for cross-project search. */
+  syncLiteratureEntries(projectId: string, projectTitle: string, records: LiteratureRecord[]): void {
+    if (this.closed) return
+    this.runTransaction(() => this.replaceLiteratureEntries(projectId, projectTitle, records))
+  }
+
+  private replaceLiteratureEntries(projectId: string, projectTitle: string, records: LiteratureRecord[]): void {
+    this.db.prepare("DELETE FROM search_fts WHERE campaign_id = ? AND kind = 'literature'").run(projectId)
+    for (const record of records) {
+      this.indexSearchRow(record.id, 'literature', projectId, projectTitle, record.title, literatureSearchBody(record), record.addedAt)
+    }
+  }
+
+  /**
+   * Records matching every query word, best first. Without a query, the newest
+   * records first, so the knowledge base can be browsed.
+   */
   searchGlobal(query: string, opts: GlobalSearchOptions & { projectId?: string } = {}): GlobalSearchHit[] {
     if (this.closed) return []
-    const phrases = buildFtsQuery(query)
-    if (!phrases) return []
-    const ftsQuery = `({title_tokens body_tokens} : (${phrases}))`
+    const browsing = !query.trim()
+    const phrases = browsing ? '' : buildFtsQuery(query)
+    if (!browsing && !phrases) return []
     const terms = ftsQueryTokens(query)
     const limit = Number.isFinite(opts.limit) ? Math.max(1, Math.min(100, Math.trunc(opts.limit!))) : 30
-    const clauses = ['search_fts MATCH ?']
-    const params: (string | number)[] = [ftsQuery]
+    const clauses: string[] = []
+    const params: (string | number)[] = []
+    if (!browsing) {
+      clauses.push('search_fts MATCH ?')
+      params.push(`({title_tokens body_tokens} : (${phrases}))`)
+    }
     if (opts.campaignId) {
-      clauses.push("(campaign_id = ? OR (kind = 'knowledge' AND campaign_id IN (?, '__shared__')))")
+      clauses.push("(campaign_id IN (?, ?) OR (kind = 'knowledge' AND campaign_id = '__shared__'))")
       params.push(opts.campaignId, opts.projectId ?? opts.campaignId)
     }
     if (opts.kind) {
       clauses.push('kind = ?')
       params.push(opts.kind)
+    } else if (browsing) {
+      // A review is reached through its design or a search; listed alone it would crowd out the other records.
+      clauses.push("kind != 'review'")
     }
     const rows = this.db.prepare(`
-      SELECT record_id, kind, campaign_id, campaign_title, title, body, knowledge_status, knowledge_tier, ${SEARCH_RANK} AS rank
+      SELECT record_id, kind, campaign_id, campaign_title, title, body, knowledge_status, knowledge_tier,
+        ${browsing ? 0 : SEARCH_RANK} AS rank
       FROM search_fts
-      WHERE ${clauses.join(' AND ')}
-      ORDER BY rank, campaign_id, kind, record_id
+      ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
+      ORDER BY ${browsing ? 'updated_at DESC' : 'rank'}, campaign_id, kind, record_id
       LIMIT ?
     `).all(...params, limit)
 
     return rows.map((row): GlobalSearchHit => {
       const id = String(row.campaign_id)
       const kind = row.kind as GlobalSearchHit['kind']
-      const owner: GlobalSearchHit['owner'] = kind === 'knowledge'
-        ? (id === '__shared__' ? { kind: 'shared' } : { kind: 'project', id })
-        : { kind: 'study', id }
-      // Show where the record matched: its body where the words occur, or its title.
+      // Knowledge and literature belong to a project, the other records to one of its studies.
+      const owner: GlobalSearchHit['owner'] = kind !== 'knowledge' && kind !== 'literature'
+        ? { kind: 'study', id }
+        : id === '__shared__' ? { kind: 'shared' } : { kind: 'project', id }
+      // Show where the record matched: its body where the words occur, or its title. A listed
+      // record opens with the first line of its body.
       const title = String(row.title ?? row.record_id)
       const body = typeof row.body === 'string' ? row.body : ''
       return {
@@ -560,7 +590,7 @@ export class SqliteStorage {
         campaignId: id,
         campaignTitle: String(row.campaign_title),
         title,
-        snippet: markedExcerpt(body, terms) ?? markedExcerpt(title, terms) ?? title,
+        snippet: markedExcerpt(body, terms) ?? markedExcerpt(title, terms) ?? (leadOf(body) || title),
         score: Math.abs(Number(row.rank) || 0),
         ...(kind === 'knowledge' ? {
           knowledgeStatus: row.knowledge_status as GlobalSearchHit['knowledgeStatus'],
@@ -776,14 +806,19 @@ export class SqliteStorage {
     return Number(row?.cnt ?? 0) || 0
   }
 
-  rebuildSearchIndex(snapshots: CampaignSnapshot[], projects: { project: Project; entries: KnowledgeEntry[] }[], shared: KnowledgeEntry[]): void {
+  rebuildSearchIndex(
+    snapshots: CampaignSnapshot[],
+    projects: { project: Project; entries: KnowledgeEntry[]; literature: LiteratureRecord[] }[],
+    shared: KnowledgeEntry[]
+  ): void {
     if (this.closed) return
     this.runTransaction(() => {
       this.db.prepare('DELETE FROM search_fts').run()
       this.db.prepare('DELETE FROM knowledge_entries').run()
       for (const snapshot of snapshots) this.indexSnapshot(snapshot)
-      for (const { project, entries } of projects) {
+      for (const { project, entries, literature } of projects) {
         this.replaceKnowledgeEntries('project', project.id, project.title, entries)
+        this.replaceLiteratureEntries(project.id, project.title, literature)
       }
       this.replaceKnowledgeEntries('shared', '__shared__', 'Shared knowledge', shared)
     })
@@ -824,10 +859,18 @@ export function legacyConversationId(scopeId: string): string {
 
 /** What cross-project search reads in a knowledge entry besides its statement. */
 function knowledgeSearchBody(entry: KnowledgeEntry): string {
+  // Free text comes first: the opening line of a listed entry is shown under its statement.
   return [
-    entry.host && hostDisplayName(entry.host, entry.hostName), entry.scope, entry.notes, entry.refutation,
-    entry.author, entry.originProjectTitle, ...entry.sources.map(({ note }) => note)
+    entry.notes, entry.refutation, entry.scope,
+    entry.host && hostDisplayName(entry.host, entry.hostName),
+    ...entry.sources.map(({ note }) => note), entry.originProjectTitle
   ].filter(Boolean).join('\n')
+}
+
+/** What cross-project search reads in a literature record besides its title. */
+function literatureSearchBody(record: LiteratureRecord): string {
+  return [[record.firstAuthor, record.year, record.doi].filter(Boolean).join(' · '), record.url]
+    .filter(Boolean).join('\n')
 }
 
 function rowToConversation(row: Record<string, unknown>): ChatConversation {
