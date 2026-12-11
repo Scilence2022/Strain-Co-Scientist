@@ -10,6 +10,7 @@ import { Campaigns } from './views/Campaigns'
 import { ProjectStudies } from './views/ProjectStudies'
 import { StudyForm } from './components/StudyForm'
 import { projectIdOf } from '@shared/studyTree'
+import { chatScopeForContext } from '@shared/chat'
 import { LiteratureWorkspace } from './views/LiteratureWorkspace'
 import { KnowledgeBase } from './views/KnowledgeBase'
 import { StrainsPlasmidsView } from './views/StrainsPlasmidsView'
@@ -43,6 +44,7 @@ export default function App(): JSX.Element {
     refreshSnapshot,
     snapshot,
     selectedId,
+    selectedProjectId,
     selectedDesignId,
     openDesign
   } = useStore()
@@ -76,9 +78,11 @@ export default function App(): JSX.Element {
     setCompact(!compact)
   }
 
+  const chatScope = chatScopeForContext({ campaignId: selectedId, projectId: selectedProjectId })
   useEffect(() => {
-    unlockContext()
-  }, [selectedId, unlockContext])
+    const locked = useChatStore.getState().lockedContext
+    if (locked && chatScopeForContext(locked) !== chatScope) unlockContext()
+  }, [chatScope, unlockContext])
 
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {

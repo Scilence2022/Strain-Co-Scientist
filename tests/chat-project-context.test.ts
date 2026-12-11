@@ -103,6 +103,75 @@ async function confirm(engine: Engine, store: Store, context: ChatViewContext, k
 }
 
 describe('assistant context for the study tree and project strains/plasmids', () => {
+  it('continues a legacy thread across study and project views while using the study of each turn', async () => {
+    const { engine, parent, child, project } = await setup()
+    const llm = vi.spyOn((engine as any).llm, 'completeWithModel').mockResolvedValue({
+      text: 'Mock answer', model: 'mock', usage: { inputTokens: 10, outputTokens: 5 }
+    })
+    const legacy = await engine.chat.createConversation(parent.id)
+    const projectScope = chatScopeForContext({ campaignId: child.id, projectId: project.id })
+    const send = (content: string, campaignId: string | null, conversationId?: string) => engine.chat.sendMessage({
+      content, context: { view: 'monitor', projectId: project.id, campaignId }, conversationId, useTools: false
+    })
+
+    await send('Earlier question', parent.id, legacy.id)
+    const childReply = await send('Follow up on this study', child.id, legacy.id)
+    expect(childReply).toMatchObject({ scopeId: parent.id, conversationId: legacy.id, context: { campaignId: child.id } })
+    expect(llm.mock.lastCall?.[1]).toMatchObject({ messages: [
+      { role: 'user', content: 'Earlier question' },
+      { role: 'assistant', content: 'Mock answer' },
+      { role: 'user', content: 'Follow up on this study' }
+    ] })
+    expect(llm.mock.lastCall?.[1]).toMatchObject({ system: expect.stringContaining('Round 2') })
+    const projectReply = await send('Now discuss the project', null)
+    expect(projectReply).toMatchObject({ conversationId: legacy.id, context: { campaignId: null, projectId: project.id } })
+    expect(engine.chat.listConversations(projectScope).map(({ id }) => id)).toEqual([legacy.id])
+    expect(engine.chat.listMessages(legacy.scopeId, legacy.id).filter(({ role }) => role === 'user')
+      .map(({ context }) => context?.campaignId)).toEqual([parent.id, child.id, null])
+
+    const other = await engine.createProject({ title: 'Other project', productTarget: 'Reference' })
+    await expect(engine.chat.sendMessage({
+      content: 'Cross-project follow-up', conversationId: legacy.id, useTools: false,
+      context: { view: 'monitor', campaignId: null, projectId: other.id }
+    })).rejects.toThrow('Chat conversation belongs to a different scope')
+    await expect(engine.chat.sendMessage({
+      content: 'Mismatched study', conversationId: legacy.id, useTools: false,
+      context: { view: 'monitor', campaignId: child.id, projectId: other.id }
+    })).rejects.toThrow('Chat context study belongs to a different project')
+    expect(llm).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps a project thread after removing one study and uses the action turn’s study for its continuation', async () => {
+    const { engine, parent, child, project } = await setup()
+    const llm = vi.spyOn((engine as any).llm, 'completeWithModel').mockResolvedValueOnce({
+      text: proposalBlock('refine-goal', { addendum: 'Record a reference measurement.' }),
+      model: 'mock', usage: { inputTokens: 10, outputTokens: 5 }
+    }).mockResolvedValue({
+      text: 'Mock answer', model: 'mock', usage: { inputTokens: 10, outputTokens: 5 }
+    })
+    const first = await engine.chat.sendMessage({
+      content: 'Propose an update', context: { view: 'monitor', campaignId: child.id }, useTools: false
+    })
+    const { scopeId, conversationId, id } = first
+    expect(scopeId).toBe(chatScopeForContext({ campaignId: child.id, projectId: project.id }))
+    expect(first.proposals).toHaveLength(1)
+    await engine.chat.executeAction(scopeId, id, first.proposals![0].id, conversationId)
+    const continued = await engine.chat.continueAfterAction({
+      scopeId, messageId: id, conversationId, useTools: false,
+      context: { view: 'monitor', campaignId: parent.id, projectId: project.id }
+    })
+    expect(continued?.context?.campaignId).toBe(child.id)
+    expect(llm.mock.lastCall?.[1]).toMatchObject({ system: expect.stringContaining('Record a reference measurement.') })
+
+    await engine.deleteCampaign(child.id)
+    const reply = await engine.chat.sendMessage({
+      content: 'Continue in the parent study', conversationId, useTools: false,
+      context: { view: 'monitor', campaignId: parent.id, projectId: project.id }
+    })
+    expect(reply).toMatchObject({ conversationId, scopeId, context: { campaignId: parent.id } })
+    expect(engine.chat.listMessages(scopeId, conversationId)).toHaveLength(5)
+  })
+
   it('shows the project’s studies as a tree and names the study the active one builds on', async () => {
     const { parent, child, contextDeps } = await setup()
     const context = await assembleChatContext({ view: 'campaigns', campaignId: child.id }, contextDeps)

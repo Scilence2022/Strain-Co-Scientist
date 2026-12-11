@@ -1976,6 +1976,7 @@ export const zhCN = {
   'chat.unlockContext': '跟随当前浏览模块',
   'chat.followLiveView': '恢复跟随',
   'chat.contextSwitched': '上下文已切换至：{context}',
+  'chat.loadingConversation': '正在加载对话…',
   'chat.focusedDesign': '聚焦方案：{title}',
   'chat.workspaceScope': '工作区',
   'chat.emptyTitle': '上下文感知研究助手',

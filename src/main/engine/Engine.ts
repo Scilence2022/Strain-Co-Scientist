@@ -559,9 +559,15 @@ export class Engine {
     }
     try {
       await this.stopCampaign(id)
-      const { grafted } = await this.store.deleteCampaign(id)
+      const { grafted, removedProjectId } = await this.store.deleteCampaign(id)
       this.chat.cancelStream(id, undefined, true)
       this.chat.emitCleared(id)
+      if (removedProjectId) {
+        const projectScope = chatScopeForProject(removedProjectId)
+        this.chat.cancelStream(projectScope, undefined, true)
+        this.chat.emitCleared(projectScope)
+        this.emit({ kind: 'project-deleted', projectId: removedProjectId })
+      }
       for (const child of grafted) this.emit({ kind: 'campaign-upsert', campaignId: child.id, campaign: child })
     } finally {
       this.deleting.delete(id)

@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CHAT_WORKSPACE_SCOPE,
   chatScopeForContext,
-  chatScopeForProject,
   threadScopeForConversation,
   projectIdFromChatScope,
   type ChatConversation,
@@ -16,7 +14,7 @@ import { isModelRefConfigured } from '@shared/providers'
 import { useI18n, type MessageKey } from '../i18n'
 import { destinations } from '../navigation'
 import { useStore } from '../store/useStore'
-import { isConversationStreaming, useChatStore } from '../store/useChatStore'
+import { activeChatConversation, isConversationStreaming, useChatStore } from '../store/useChatStore'
 import { useEffectiveAiContext } from '../hooks/useAiContext'
 import { ChatActionCard } from './ChatActionCard'
 import { ChatConversationList } from './ChatConversationList'
@@ -85,7 +83,7 @@ function quickPromptKeys(ctx: ChatViewContext): MessageKey[] {
 
 function contextSignature(ctx?: ChatViewContext): string {
   if (!ctx) return ''
-  return `${ctx.view}|${ctx.subView ?? ''}|${ctx.selectedDesignId ?? ''}`
+  return `${ctx.projectId ?? ''}|${ctx.campaignId ?? ''}|${ctx.view}|${ctx.subView ?? ''}|${ctx.selectedDesignId ?? ''}`
 }
 
 function formatTranscriptMarkdown(
@@ -135,7 +133,10 @@ export function AiChatPanel(): JSX.Element {
     conversationsById,
     activeConversationIdByScope,
     messagesByConversation,
+    loadedConversationScopes,
+    loadingConversationScopes,
     loadedConversations,
+    loadingConversations,
     streamStatusByConversation,
     unreadConversations,
     draftByKey,
@@ -148,7 +149,7 @@ export function AiChatPanel(): JSX.Element {
     unlockContext,
     setDraft,
     setModelOverride,
-    markConversationRead,
+    setViewedConversation,
     loadConversations,
     createConversation,
     selectConversation,
@@ -183,17 +184,19 @@ export function AiChatPanel(): JSX.Element {
   }, [settings?.assistant?.effort])
 
   const threadScope = chatScopeForContext(effective)
-  const historyScope = live.projectId ? chatScopeForProject(live.projectId) : chatScopeForContext(live)
-  const selectedConversation = conversationsById[activeConversationIdByScope[threadScope] ?? '']
-  const activeConversation = selectedConversation && threadScopeForConversation(selectedConversation) === threadScope
-    ? selectedConversation
-    : undefined
+  const historyScope = chatScopeForContext(live)
+  const activeConversation = activeChatConversation({ conversationsById, activeConversationIdByScope }, threadScope)
   const activeConversationId = activeConversation?.id ?? null
   const scopeId = activeConversation?.scopeId ?? threadScope
+  const scopeLoadKey = `${threadScope}:all`
   const scopeTitle = campaigns.find((study) => study.id === effective.campaignId)?.title
     ?? projects.find((project) => project.id === effective.projectId)?.title
     ?? t('chat.workspaceScope')
   const messages = activeConversationId ? (messagesByConversation[activeConversationId] ?? []) : []
+  const restoringConversation = !activeConversationId && !loadedConversationScopes[scopeLoadKey]
+  const restoringMessages = activeConversationId && !loadedConversations[activeConversationId] && messages.length === 0
+    ? activeConversationId
+    : null
   const streamStatus = activeConversationId
     ? (streamStatusByConversation[activeConversationId] ?? { phase: 'idle' as const })
     : { phase: 'idle' as const }
@@ -234,9 +237,9 @@ export function AiChatPanel(): JSX.Element {
 
   useEffect(() => {
     if (open) {
-      void loadConversations(threadScope, { includeArchived: true })
+      void loadConversations(threadScope, { includeArchived: true, preferredStudyId: effective.campaignId })
     }
-  }, [open, threadScope, loadConversations])
+  }, [open, threadScope, loadConversations, effective.campaignId])
 
   useEffect(() => {
     if (open && activeConversationId && !loadedConversations[activeConversationId]) {
@@ -245,10 +248,9 @@ export function AiChatPanel(): JSX.Element {
   }, [open, scopeId, activeConversationId, loadedConversations, loadMessages])
 
   useEffect(() => {
-    if (open && activeConversationId && !historyOpen) {
-      markConversationRead(activeConversationId)
-    }
-  }, [open, activeConversationId, historyOpen, markConversationRead])
+    setViewedConversation(open && !historyOpen ? activeConversationId : null)
+    return () => setViewedConversation(null)
+  }, [open, activeConversationId, historyOpen, setViewedConversation])
 
   useEffect(() => {
     setConfirmClear(false)
@@ -261,11 +263,17 @@ export function AiChatPanel(): JSX.Element {
     el.scrollTop = el.scrollHeight
   }, [activeConversationId, messages.length, messages.at(-1)?.content, streamStatus.phase])
 
-  const formatContextLabel = (ctx: ChatViewContext): string => {
+  const formatContextLabel = (ctx: ChatViewContext, includeStudy = false): string => {
     const base = t(viewTitleKey(ctx.view))
     const parts = [base]
+    if (includeStudy) {
+      const study = campaigns.find((item) => item.id === ctx.campaignId)
+      const project = projects.find((item) => item.id === ctx.projectId)
+      const title = study?.title ?? project?.title
+      if (title) parts.push(title)
+    }
     if (ctx.subView) parts.push(ctx.subView)
-    if (ctx.selectedDesignId && snapshot) {
+    if (ctx.selectedDesignId && snapshot && snapshot.campaign.id === ctx.campaignId) {
       const title = snapshot.designs.find((d) => d.id === ctx.selectedDesignId)?.title
       if (title) parts.push(title)
     }
@@ -273,7 +281,7 @@ export function AiChatPanel(): JSX.Element {
   }
 
   const effectiveLabel = formatContextLabel(effective)
-  const focusedDesign = effective.selectedDesignId && snapshot
+  const focusedDesign = effective.selectedDesignId && snapshot && snapshot.campaign.id === effective.campaignId
     ? snapshot.designs.find((d) => d.id === effective.selectedDesignId)
     : undefined
 
@@ -286,14 +294,15 @@ export function AiChatPanel(): JSX.Element {
   }
 
   const handleSelectConversation = (conv: ChatConversation) => {
-    const projectId = projectIdFromChatScope(conv.scopeId) ?? conv.projectId
     const targetScope = threadScopeForConversation(conv)
     unlockContext()
-    if (targetScope !== chatScopeForContext(live)) {
-      if (conv.scopeId === CHAT_WORKSPACE_SCOPE || projectIdFromChatScope(conv.scopeId)) {
-        void selectProject(projectId ?? null, true)
+    if (targetScope !== historyScope) {
+      const projectId = projectIdFromChatScope(targetScope)
+      const study = campaigns.find((item) => item.id === conv.scopeId)
+      if (study) {
+        void selectCampaign(study.id)
       } else {
-        void selectCampaign(conv.scopeId)
+        void selectProject(projectId ?? null, true)
       }
     }
     selectConversation(targetScope, conv.id)
@@ -303,10 +312,15 @@ export function AiChatPanel(): JSX.Element {
 
   const submit = async (textOverride?: string, contextOverride?: ChatViewContext) => {
     const content = (textOverride ?? draft).trim()
-    if (!content || isStreaming || !hasApiKey) return
+    if (!content || restoringConversation || isStreaming || !hasApiKey) return
     if (!textOverride) setDraft(draftKey, '')
     stickToBottomRef.current = true
-    const context = contextOverride && chatScopeForContext(contextOverride) === threadScope ? contextOverride : effective
+    const priorStudy = campaigns.find((item) => item.id === contextOverride?.campaignId)
+    const retryContext = contextOverride && priorStudy
+      ? { ...contextOverride, projectId: priorStudy.projectId ?? priorStudy.id }
+      : contextOverride
+    const context = retryContext && (!retryContext.campaignId || priorStudy) &&
+      chatScopeForContext(retryContext) === threadScope ? retryContext : effective
     const reply = await sendMessage(content, context, {
       conversationId: activeConversationId ?? undefined,
       locale,
@@ -628,7 +642,19 @@ export function AiChatPanel(): JSX.Element {
               stickToBottomRef.current = distanceFromBottom < 48
             }}
           >
-            {messages.length === 0 ? (
+            {restoringConversation || restoringMessages ? (
+              <div className="chat-empty" role="status">
+                {restoringConversation && loadingConversationScopes[scopeLoadKey] === false ? (
+                  <button type="button" className="btn btn-sm" onClick={() => void loadConversations(threadScope, {
+                    includeArchived: true, preferredStudyId: effective.campaignId
+                  })}>{t('common.retry')}</button>
+                ) : restoringMessages && loadingConversations[restoringMessages] === false ? (
+                  <button type="button" className="btn btn-sm" onClick={() => void loadMessages(scopeId, restoringMessages)}>
+                    {t('common.retry')}
+                  </button>
+                ) : t('chat.loadingConversation')}
+              </div>
+            ) : messages.length === 0 ? (
               <div className="chat-empty">
                 <IconChat size={28} />
                 <h3>{t('chat.emptyTitle')}</h3>
@@ -664,7 +690,7 @@ export function AiChatPanel(): JSX.Element {
                   <div key={msg.id} className="col gap-xs">
                     {showDivider && msg.context && (
                       <div className="chat-context-divider">
-                        <span>{t('chat.contextSwitched', { context: formatContextLabel(msg.context) })}</span>
+                        <span>{t('chat.contextSwitched', { context: formatContextLabel(msg.context, true) })}</span>
                       </div>
                     )}
                     <MessageBubble
@@ -739,7 +765,7 @@ export function AiChatPanel(): JSX.Element {
                 <textarea
                   rows={2}
                   value={draft}
-                  disabled={isStreaming}
+                  disabled={restoringConversation || isStreaming}
                   placeholder={t('chat.placeholder', { context: effectiveLabel })}
                   onChange={(e) => setDraft(draftKey, e.target.value)}
                   onKeyDown={(e) => {
@@ -809,7 +835,7 @@ export function AiChatPanel(): JSX.Element {
                   <button
                     type="submit"
                     className="btn btn-sm btn-primary"
-                    disabled={!draft.trim()}
+                    disabled={restoringConversation || !draft.trim()}
                   >
                     <IconSend size={13} /> {t('chat.send')}
                   </button>

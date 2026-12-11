@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react'
-import type { ChatViewContext } from '@shared/chat'
+import { chatScopeForContext, type ChatViewContext } from '@shared/chat'
 import { useStore, type ViewKey } from '../store/useStore'
 import { useChatStore, type ViewContextPatch } from '../store/useChatStore'
 
@@ -10,17 +10,20 @@ import { useChatStore, type ViewContextPatch } from '../store/useChatStore'
  */
 export function useAiContext(patch: ViewContextPatch | null, active = true): void {
   const setViewContext = useChatStore((s) => s.setViewContext)
+  const view = useStore((s) => s.view)
+  const campaignId = useStore((s) => s.selectedId)
+  const projectId = useStore((s) => s.selectedProjectId)
   const signature = active && patch ? JSON.stringify(patch) : ''
 
   useEffect(() => {
-    if (!active || !patch) {
-      setViewContext(null)
-      return
+    if (!active || !patch) return
+    const registration = { patch, view, campaignId, projectId }
+    setViewContext(registration)
+    return () => {
+      if (useChatStore.getState().viewContext === registration) setViewContext(null)
     }
-    setViewContext(patch)
-    return () => setViewContext(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, signature, setViewContext])
+  }, [active, signature, view, campaignId, projectId, setViewContext])
 }
 
 export function buildEffectiveAiContext(params: {
@@ -112,14 +115,16 @@ export function useEffectiveAiContext(): {
         experimentSection,
         knowledgeTab,
         sourceRecordId,
-        viewContext
+        viewContext: viewContext?.view === view && viewContext.campaignId === selectedId &&
+          viewContext.projectId === selectedProjectId ? viewContext.patch : null
       }),
     [view, selectedId, selectedProjectId, selectedDesignId, experimentSection, knowledgeTab, sourceRecordId, viewContext]
   )
 
+  const isLocked = lockedContext !== null && chatScopeForContext(lockedContext) === chatScopeForContext(live)
   return {
     live,
-    effective: lockedContext ?? live,
-    isLocked: lockedContext !== null
+    effective: isLocked ? lockedContext : live,
+    isLocked
   }
 }

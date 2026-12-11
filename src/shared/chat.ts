@@ -358,8 +358,8 @@ export function projectIdFromChatScope(scopeId: string): string | undefined {
 }
 
 export function chatScopeForContext(context: Pick<ChatViewContext, 'campaignId' | 'projectId'>): string {
-  if (context.campaignId) return context.campaignId
-  return context.projectId ? chatScopeForProject(context.projectId) : CHAT_WORKSPACE_SCOPE
+  if (context.projectId) return chatScopeForProject(context.projectId)
+  return context.campaignId ?? CHAT_WORKSPACE_SCOPE
 }
 
 export function conversationMatchesScope(conversation: ChatConversation, scopeId: string): boolean {
@@ -371,8 +371,9 @@ export function conversationMatchesScope(conversation: ChatConversation, scopeId
   return conversation.scopeId === scopeId || Boolean(projectId && conversation.projectId === projectId)
 }
 
+/** Selection scope for a thread. Existing messages are still read using the stored scopeId. */
 export function threadScopeForConversation(conversation: ChatConversation): string {
-  return conversation.scopeId === CHAT_WORKSPACE_SCOPE && conversation.projectId
+  return conversation.projectId
     ? chatScopeForProject(conversation.projectId)
     : conversation.scopeId
 }

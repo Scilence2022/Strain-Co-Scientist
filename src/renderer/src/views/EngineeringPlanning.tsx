@@ -18,7 +18,7 @@ import { getProvider, getProviderProfile } from '@shared/providers'
 import { chatScopeForContext, type ChatViewContext } from '@shared/chat'
 import { studiesOfProject } from '@shared/studyTree'
 import { useStore, type PlanningSuggestion } from '../store/useStore'
-import { useChatStore } from '../store/useChatStore'
+import { activeChatConversation, isConversationStreaming, useChatStore } from '../store/useChatStore'
 import { IconBeaker, IconChat, IconCheck } from '../components/Icons'
 import { Empty } from '../components/ui'
 import { HostExplorer } from './HostExplorer'
@@ -226,7 +226,7 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
     )
     if (!hasKey) return
 
-    // The plan is the project's; the conversation stays with the study in view, when there is one.
+    // Send the study in view with this turn of the project's conversation.
     const studyId = snapshot?.campaign.id ?? null
     const ctx: ChatViewContext = {
       view: targetStage,
@@ -241,18 +241,15 @@ export function EngineeringPlanning({ stage }: { stage: PlanningStage }): JSX.El
           : `Pathways (${currentPathwayOpt?.title ?? 'none selected'})`
     }
     const scopeId = chatScopeForContext(ctx)
-    const activeConvId = chat.activeConversationIdByScope[scopeId]
-    const activeStatus = activeConvId ? chat.streamStatusByConversation[activeConvId] : undefined
-    const activeMsgs = activeConvId ? (chat.messagesByConversation[activeConvId] ?? []) : []
-    const activeBusy = Boolean(
-      (activeStatus && activeStatus.phase !== 'idle') || activeMsgs.some((m) => m.status === 'streaming')
-    )
     const prompt = t(targetStage === 'hosts' ? 'chat.prompt.recommendHost' : 'chat.prompt.recommendPathway')
     void (async () => {
-      let targetConversationId = activeConvId ?? undefined
-      if (activeBusy || !targetConversationId) {
+      await chat.loadConversations(scopeId, { includeArchived: true, preferredStudyId: studyId })
+      const state = useChatStore.getState()
+      let targetConversationId = activeChatConversation(state, scopeId)?.id
+      if (isConversationStreaming(targetConversationId, state.streamStatusByConversation, state.messagesByConversation)) {
         const created = await chat.createConversation(scopeId)
-        targetConversationId = created?.id
+        if (!created) return
+        targetConversationId = created.id
       }
       await chat.sendMessage(prompt, ctx, {
         conversationId: targetConversationId,

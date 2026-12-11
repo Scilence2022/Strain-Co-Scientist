@@ -170,16 +170,15 @@ export function createAppStore(bridge: () => PreloadBridge) {
         planningSuggestions: { ...planningSuggestions, [id]: { ...planningSuggestions[id], [stage]: suggestion } }
       }))
 
-    const loadSnapshot = async (id: string | null, clear: boolean): Promise<void> => {
+    const loadSnapshot = async (id: string | null, clear: boolean, projectId?: string | null): Promise<void> => {
       const version = ++requestVersion
       pending = id ? { id, events: [] } : null
       const matchedCampaign = id ? get().campaigns.find((c) => c.id === id) : undefined
-      const nextProjectId = matchedCampaign
-        ? (matchedCampaign.projectId ?? matchedCampaign.id)
-        : get().selectedProjectId
+      const nextProjectId = projectId !== undefined ? projectId
+        : matchedCampaign ? (matchedCampaign.projectId ?? matchedCampaign.id) : get().selectedProjectId
       set({
         selectedId: id,
-        ...(matchedCampaign ? { selectedProjectId: nextProjectId } : {}),
+        selectedProjectId: nextProjectId,
         loadingSnapshot: !!id && (clear || !get().snapshot),
         error: null,
         ...(clear ? {
@@ -415,16 +414,18 @@ export function createAppStore(bridge: () => PreloadBridge) {
         void loadSnapshot(preferred.id, true)
       },
       selectProject: async (projectId, clearStudy = false) => {
-        set({ selectedProjectId: projectId })
         if (!projectId || clearStudy) {
-          await loadSnapshot(null, true)
+          await loadSnapshot(null, true, projectId)
           return
         }
         const { campaigns, selectedId } = get()
         const projectStudies = campaigns.filter((c) => (c.projectId ?? c.id) === projectId)
         const currentStillInProject = selectedId && projectStudies.some((c) => c.id === selectedId)
-        if (currentStillInProject) return
-        await loadSnapshot(projectStudies[0]?.id ?? null, true)
+        if (currentStillInProject) {
+          set({ selectedProjectId: projectId })
+          return
+        }
+        await loadSnapshot(projectStudies[0]?.id ?? null, true, projectId)
       },
       refreshProjects: async () => {
         try {
@@ -514,18 +515,24 @@ export function createAppStore(bridge: () => PreloadBridge) {
         }
         if (event.kind === 'project-deleted') {
           useChatStore.getState().detachProject(event.projectId)
+          if (get().selectedProjectId === event.projectId) {
+            requestVersion++
+            pending = null
+          }
           set((state) => {
             const projects = state.projects.filter((p) => p.id !== event.projectId)
             const campaigns = state.campaigns.filter((c) => (c.projectId ?? c.id) !== event.projectId)
-            const selectedProjectId = state.selectedProjectId === event.projectId
-              ? (projects[0]?.id ?? null)
-              : state.selectedProjectId
-            const removedActiveStudy = state.snapshot && (state.snapshot.campaign.projectId ?? state.snapshot.campaign.id) === event.projectId
             return {
               projects,
               campaigns,
-              selectedProjectId,
-              ...(removedActiveStudy ? { selectedId: null, snapshot: null } : {})
+              ...(state.selectedProjectId === event.projectId ? {
+                selectedProjectId: projects[0]?.id ?? null,
+                selectedId: null,
+                snapshot: null,
+                loadingSnapshot: false,
+                selectedDesignId: null,
+                sourceRecordId: null
+              } : {})
             }
           })
           return
