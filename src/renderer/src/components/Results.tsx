@@ -5,12 +5,12 @@ import { clearResultDraft, useResultDrafts, type ResultDraft } from '../store/re
 import { controlChange } from '@shared/resultNotebook'
 import { useStore } from '../store/useStore'
 import { METRIC_UNITS } from '@shared/workbench'
+import { objectiveMetric } from '@shared/studyResearch'
 import type { ExperimentalResult, QuantPrediction, ResultOutcome } from '@shared/domain'
-import { RESULT_OUTCOME_LABELS, type StrainDesign } from '@shared/domain'
+import { QUANT_METRICS, RESULT_OUTCOME_LABELS, type StrainDesign } from '@shared/domain'
 import { OutcomeBadge } from './ui'
 
 const OUTCOMES = Object.keys(RESULT_OUTCOME_LABELS) as ResultOutcome[]
-const METRICS: QuantPrediction['metric'][] = ['titer', 'rate', 'yield', 'tolerance', 'other']
 
 /**
  * Record a wet-lab result against one design. This is the ingestion point that
@@ -34,7 +34,7 @@ export function RecordResultForm({
   const lab = design?.engineeringScope
     ? design.engineeringScope.labContext
     : snapshot?.campaign.labContext
-  const initialMetric = design?.quantPrediction?.metric ?? lab?.metric ?? 'titer'
+  const initialMetric = design?.quantPrediction?.metric ?? lab?.metric ?? objectiveMetric(snapshot?.campaign.objective ?? 'increase-titer')
   const prefix = useId()
   const draftKey = JSON.stringify([campaignId, designId, initialTargetId ?? ''])
   const draft = useResultDrafts((state) => state.drafts[draftKey])
@@ -245,7 +245,7 @@ export function RecordResultForm({
               })
             }}
           >
-            {METRICS.map((m) => (
+            {QUANT_METRICS.map((m) => (
               <option key={m} value={m}>
                 {t(`metric.${m}`)}
               </option>

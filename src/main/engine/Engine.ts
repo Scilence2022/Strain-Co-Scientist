@@ -6,7 +6,6 @@ import type {
   Campaign,
   CampaignSnapshot,
   CampaignStatus,
-  EngineeringObjective,
   ExperimentalResult,
   HostContext,
   LLMProvider,
@@ -21,6 +20,9 @@ import type {
 import { compareDesigns, DEFAULT_COMPUTE_BUDGET, DEFAULT_TOURNAMENT_CONFIG, evidenceGradeFor, type TournamentConfig } from '@shared/domain'
 import { formatGenotypeSummary, type SaveStrainInstanceInput } from '@shared/strainLineage'
 import { projectIdOf, studiesOfProject, wouldLoopStudyTree } from '@shared/studyTree'
+import { STUDY_OBJECTIVES } from '@shared/studyResearch'
+import { studyFocusSchema } from '@shared/validation'
+import { defaultLabContext } from '@shared/workbench'
 import { chatScopeForProject } from '@shared/chat'
 import { hostDisplayName } from '@shared/hosts'
 import { effectiveHost, engineeringScope, engineeringScopeId, formatHost, hostKey, inEngineeringScope, resultScopeLabel,
@@ -98,7 +100,7 @@ export interface ContinueResearchResult {
   message: string
 }
 
-export interface StartNewStudyInput {
+export interface StartNewStudyInput extends Partial<Pick<Campaign, 'objective' | 'researchType' | 'researchTarget'>> {
   /**
    * Optional existing study to inherit constraints, labContext and project
    * from. The new study is filed under it in the project tree. The host and
@@ -116,7 +118,6 @@ export interface StartNewStudyInput {
    * project already uses is refused.
    */
   host?: HostContext
-  objective?: EngineeringObjective
   maxCycles?: number
   targetDesigns?: number
   initialGeneration?: number
@@ -516,9 +517,10 @@ export class Engine {
     if (this.running.has(id) || campaign.status === 'running') {
       throw new Error('Pause research and wait for it to finish pausing before editing its parameters')
     }
-    const { title, productTarget, objective, goal, labContext, constraints, preferences, tournamentConfig, computeBudget } = parameters
+    const { title, productTarget, objective, researchType, researchTarget, goal, labContext, constraints, preferences,
+      tournamentConfig, computeBudget } = parameters
     const tournamentChanged = !isDeepStrictEqual(campaign.tournamentConfig, tournamentConfig)
-    const researchBrief = { productTarget, objective, goal, labContext, constraints, preferences }
+    const researchBrief = { productTarget, objective, researchType, researchTarget, goal, labContext, constraints, preferences }
     const briefChanged = (Object.keys(researchBrief) as (keyof typeof researchBrief)[]).some(
       (key) => !isDeepStrictEqual(campaign[key], researchBrief[key])
     )
@@ -1353,6 +1355,12 @@ export class Engine {
     if (source && projectId && projectIdOf(source) !== projectId) {
       throw new Error('A study and the study it builds on must be in the same project')
     }
+    const sourceType = source?.researchType ?? 'strain'
+    const researchType = input.researchType ?? sourceType
+    const sameType = sourceType === researchType
+    const researchTarget = input.researchTarget ?? (sameType ? source?.researchTarget : undefined)
+    const objective = input.objective ?? (sameType ? source?.objective : undefined) ?? STUDY_OBJECTIVES[researchType][0]
+    const focus = studyFocusSchema.parse({ researchType, researchTarget, objective })
     // Every study shares its project's host: the one asked for here can only be
     // the host the project already uses, or the first host the project gets.
     const requestedHost = input.host ? structuredClone(input.host) : undefined
@@ -1391,6 +1399,8 @@ export class Engine {
     if (baseBudget.maxTotalTokens !== undefined) delete baseBudget.maxTotalTokens
 
     const productTarget = input.productTarget?.trim() || source?.productTarget || project?.productTarget || input.title.trim()
+    const sameBrief = sameType && focus.researchTarget === source?.researchTarget &&
+      objective === source?.objective && productTarget === source.productTarget
 
     const created = this.createCampaign({
       ...(projectId ? { projectId } : {}),
@@ -1400,12 +1410,12 @@ export class Engine {
       title: input.title.trim(),
       productTarget,
       goal,
-      objective: input.objective ?? source?.objective ?? 'increase-titer',
+      ...focus,
       constraints: source
         ? structuredClone(source.constraints)
         : { availableTools: [], forbiddenInterventions: [], biosafety: 'BSL-1', onlyNovel: false },
       preferences: source?.preferences ?? '',
-      ...(source?.labContext ? { labContext: structuredClone(source.labContext) } : {}),
+      labContext: sameBrief && source.labContext ? structuredClone(source.labContext) : defaultLabContext(objective),
       tournamentConfig: source ? structuredClone(source.tournamentConfig) : structuredClone(DEFAULT_TOURNAMENT_CONFIG),
       computeBudget: baseBudget
     })

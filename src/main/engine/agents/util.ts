@@ -7,6 +7,7 @@ import type {
   QuantPrediction,
   StrainDesign
 } from '@shared/domain'
+import { QUANT_METRICS } from '@shared/domain'
 import { effectiveHost, engineeringScope, formatHost } from '@shared/engineering'
 import { metabolicTargetSchema } from '@shared/validation'
 import { INITIAL_ELO } from '../tournament/Elo'
@@ -43,12 +44,10 @@ function coercePlan(raw: any): DBTLStep[] {
   }))
 }
 
-const QP_METRICS: QuantPrediction['metric'][] = ['titer', 'rate', 'yield', 'tolerance', 'other']
-
 /** Coerce a loosely-parsed structured prediction; returns undefined if unusable. */
 function coerceQuantPrediction(raw: any): QuantPrediction | undefined {
   if (!raw || typeof raw !== 'object') return undefined
-  const metric = QP_METRICS.includes(raw.metric) ? raw.metric : 'other'
+  const metric = QUANT_METRICS.includes(raw.metric) ? raw.metric : 'other'
   const direction = raw.direction === 'decrease' ? 'decrease' : 'increase'
   const rc = Number(raw.relativeChange)
   const conf = Number(raw.confidence)

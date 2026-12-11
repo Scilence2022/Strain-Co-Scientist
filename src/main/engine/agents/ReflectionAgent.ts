@@ -2,6 +2,7 @@ import type { Campaign, Review, ReviewType, StrainDesign, CriterionKey } from '@
 import { CRITERIA_KEYS } from '@shared/domain'
 import { effectiveHost } from '@shared/engineering'
 import { evidenceSummaryForDesign } from '@shared/evidenceGraph'
+import { usesPathwayWorkflow } from '@shared/studyResearch'
 import { knowledgeKey, knowledgeProposalSchema, normalizeKnowledgeText, type KnowledgeProposalInput } from '@shared/knowledge'
 import type { EngineContext } from '../context'
 import { parseJsonLoose } from '../../llm'
@@ -80,7 +81,9 @@ export class ReflectionAgent {
     let citationEvidence: string | undefined
     let simulationEvidence = formatSimulationEvidence(design.simulation)
 
-    if ((type === 'full' || type === 'deep-verification' || type === 'simulation') && this.ctx.simulateDesign && !design.simulation) {
+    if (usesPathwayWorkflow(campaign.researchType) &&
+        (type === 'full' || type === 'deep-verification' || type === 'simulation') &&
+        this.ctx.simulateDesign && !design.simulation) {
       try {
         design.simulation = await this.ctx.simulateDesign(campaign, design, this.ctx.signal)
         simulationEvidence = formatSimulationEvidence(design.simulation)
