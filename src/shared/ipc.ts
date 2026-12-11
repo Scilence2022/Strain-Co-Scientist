@@ -98,7 +98,8 @@ export interface AttachProjectFolderResult {
 
 export type StudyParameters = Pick<
   Campaign,
-  'title' | 'productTarget' | 'objective' | 'goal' | 'labContext' | 'constraints' | 'preferences' | 'tournamentConfig' | 'computeBudget'
+  'title' | 'productTarget' | 'objective' | 'researchType' | 'researchTarget' | 'goal' | 'labContext' |
+  'constraints' | 'preferences' | 'tournamentConfig' | 'computeBudget'
 >
 
 /**

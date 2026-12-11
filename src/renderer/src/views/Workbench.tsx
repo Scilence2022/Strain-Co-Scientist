@@ -8,6 +8,7 @@ import { useStore } from '../store/useStore'
 import { compareDesigns } from '@shared/domain'
 import { effectiveHost, engineeringScope, engineeringScopeId, hostKey, inEngineeringScope } from '@shared/engineering'
 import { scopedMetaReviews } from '@shared/roadmap'
+import { usesPathwayWorkflow } from '@shared/studyResearch'
 import {
   designGapKeys,
   experimentBrief,
@@ -77,6 +78,7 @@ export function Workbench(): JSX.Element {
   const host = effectiveHost(campaign)
   const pathway = engineeringScope(campaign)?.pathway
   const literature = literatureResearch(campaign)
+  const pathwayWorkflow = usesPathwayWorkflow(campaign.researchType)
   const currentDesigns = snapshot.designs.filter((design) => inEngineeringScope(campaign, design))
   const currentIds = new Set(currentDesigns.map((design) => design.id))
   const results = snapshot.results.filter((result) => currentIds.has(result.designId))
@@ -94,6 +96,12 @@ export function Workbench(): JSX.Element {
   const targetFeedback = recorded.filter((r) => r.targetId).length
   const latest = scopedMetaReviews(snapshot.metaReviews, engineeringScopeId(campaign)).at(-1)
   const lab = campaign.labContext
+  const studyReference = {
+    title: t('workbench.reviewStudyReference'),
+    text: t('workbench.studyReferenceNextStep'),
+    action: t('workbench.edit'),
+    view: 'reference' as const
+  }
   const initialStep = () => {
     switch (literature.status) {
       case 'needs-host':
@@ -109,8 +117,8 @@ export function Workbench(): JSX.Element {
   const needsSelection = literature.status === 'needs-host' || (literature.status === 'needs-pathway' && campaign.status !== 'running')
   const processedLiterature = literature.status === 'completed' || literature.status === 'deferred'
   const readyForDesigns = processedLiterature && campaign.status !== 'running' && !pendingCount && !recorded.length
-  const planningFirst = shouldReviewLiterature(snapshot) ||
-    (!candidates.length && (needsSelection || campaign.status === 'draft' || readyForDesigns))
+  const planningFirst = pathwayWorkflow && (shouldReviewLiterature(snapshot) ||
+    (!candidates.length && (needsSelection || campaign.status === 'draft' || readyForDesigns)))
   const next = planningFirst
     ? initialStep()
     : pendingCount
@@ -119,7 +127,9 @@ export function Workbench(): JSX.Element {
         ? { title: t('workbench.useMeasuredResultsToRefineThe'), text: t('workbench.reviewSupportRefutationAndUnresolvedObservations'), action: t('workbench.reviewFeedback'), view: 'experiments' as const }
         : candidates.length
           ? { title: t('workbench.chooseTargetHypothesesToTest'), text: t('workbench.compareTheExpectedEffectReadoutAnd'), action: t('workbench.compareCandidateDesigns'), view: 'designs' as const }
-          : { title: campaign.status === 'running' ? t('workbench.targetAnalysisIsInProgress') : t('workbench.yourEngineeringPlanIsReady'), text: t('workbench.reviewTheExperimentalReferenceAndUse'), action: t('workbench.reviewThePlan'), view: 'pathways' as const }
+          : !pathwayWorkflow && campaign.status !== 'running'
+            ? studyReference
+            : { title: campaign.status === 'running' ? t('workbench.targetAnalysisIsInProgress') : t('workbench.yourEngineeringPlanIsReady'), text: t('workbench.reviewTheExperimentalReferenceAndUse'), action: t(pathwayWorkflow ? 'workbench.reviewThePlan' : 'planning.openCandidateDesigns'), view: pathwayWorkflow ? 'pathways' as const : 'designs' as const }
   return (
     <div className="page workbench col gap-lg">
       <div className="page-heading">
@@ -128,7 +138,9 @@ export function Workbench(): JSX.Element {
           </div>
           <h1>{campaign.title}</h1>
           <p className="muted">
-            {campaign.productTarget}
+            {t(`researchType.${campaign.researchType ?? 'strain'}`)} · {t(`objective.${campaign.objective}`)}
+            {campaign.researchTarget && ` · ${campaign.researchTarget}`}
+            {` · ${campaign.productTarget}`}
             {pathway && ` · ${pathway.title} · ${t(`pathwayEvidence.${pathway.evidence}`)}`}
           </p>
         </div>
@@ -147,9 +159,11 @@ export function Workbench(): JSX.Element {
       </div>
       <div className="workflow-strip">
         {([
+          ...(pathwayWorkflow ? [
           { label: t('common.hostSelection'), value: host.preset === 'agnostic' ? t('workbench.chooseAChassis') : hostLabel(t, host), view: 'hosts' },
           { label: t('common.synthesisPathways'), value: pathway?.title ?? t('workbench.compareCandidateRoutes'), view: 'pathways' },
           { label: t('literature.step'), value: t(`literature.progress.${literature.status}`), view: 'literature-research' },
+          ] as const : []),
           { label: t('common.candidateDesigns'), value: t('workbench.targetsSummary', { designs: candidates.length, shortlisted: shortlist.length }), view: 'designs' },
           {
             label: t('workbench.targetFeedback'),
@@ -166,14 +180,18 @@ export function Workbench(): JSX.Element {
         ))}
       </div>
       {/* The host and pathway are the project's, chosen once; a study takes them over with its project. */}
-      <p className="hint">{t('planning.sharedByEveryStudy')}</p>
+      {pathwayWorkflow && <p className="hint">{t('planning.sharedByEveryStudy')}</p>}
       <div className="next-action">
         <div>
           <div className="eyebrow">{t('workbench.suggestedNextStep')}</div>
           <h2>{next.title}</h2>
           <p>{next.text}</p>
         </div>
-        <button className="btn btn-primary" onClick={() => next.view === 'experiments' ? openExperiments(pendingCount ? 'queue' : 'notebook') : setView(next.view)}>
+        <button className="btn btn-primary" onClick={() => {
+          if (next.view === 'reference') setEditingReference(true)
+          else if (next.view === 'experiments') openExperiments(pendingCount ? 'queue' : 'notebook')
+          else setView(next.view)
+        }}>
           {next.action} →
         </button>
       </div>

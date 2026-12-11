@@ -3,6 +3,7 @@ import { doiSchema } from './citationReview'
 import type { Campaign, CampaignSnapshot, HostContext } from './domain'
 import { effectiveHost, inEngineeringScope, selectedPathway, type PathwayOption, type PlanSource } from './engineering'
 import { hostDisplayName } from './hosts'
+import { usesPathwayWorkflow } from './studyResearch'
 
 export const literatureResearchStatusSchema = z.enum(['completed', 'deferred'])
 export type LiteratureResearchStatus = z.infer<typeof literatureResearchStatusSchema>
@@ -30,7 +31,7 @@ export function literatureResearch(source: ResearchSource): LiteratureResearchSc
 }
 
 export function shouldReviewLiterature({ campaign, designs }: CampaignSnapshot): boolean {
-  return campaign.status !== 'running' && literatureResearch(campaign).status === 'pending' &&
+  return usesPathwayWorkflow(campaign.researchType) && campaign.status !== 'running' && literatureResearch(campaign).status === 'pending' &&
     (campaign.status === 'draft' || !designs.some((design) => inEngineeringScope(campaign, design)))
 }
 

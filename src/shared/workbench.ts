@@ -1,26 +1,54 @@
 import type {
   Campaign,
   CampaignSnapshot,
+  EngineeringObjective,
   ExperimentalResult,
   LabContext,
+  QuantPrediction,
   StrainDesign
 } from './domain'
 import { EVIDENCE_GRADE_LABELS, INTERVENTION_LABELS, RESULT_OUTCOME_LABELS } from './domain'
 import { effectiveHost, formatHost, METABOLIC_TARGET_LABELS, PATHWAY_EVIDENCE_LABELS, resultScopeLabel } from './engineering'
+import { objectiveMetric, studyFocusLines } from './studyResearch'
 
 export const METRIC_LABELS = {
   titer: 'Titer',
   rate: 'Production rate',
   yield: 'Yield',
   tolerance: 'Tolerance',
-  other: 'Other phenotype'
-}
+  activity: 'Enzyme activity',
+  'catalytic-efficiency': 'Catalytic efficiency',
+  inhibition: 'Feedback inhibition sensitivity',
+  stability: 'Enzyme stability',
+  flux: 'Pathway flux',
+  recovery: 'Product recovery',
+  cost: 'Process cost',
+  'detection-limit': 'Detection limit',
+  variability: 'Measurement variability',
+  throughput: 'Screening throughput',
+  other: 'Other measurement'
+} satisfies Record<QuantPrediction['metric'], string>
 export const METRIC_UNITS = {
   titer: 'g/L',
   rate: 'g/L/h',
   yield: 'g/g substrate',
   tolerance: '',
+  activity: '',
+  'catalytic-efficiency': '',
+  inhibition: '',
+  stability: '',
+  flux: '',
+  recovery: '%',
+  cost: '',
+  'detection-limit': '',
+  variability: '',
+  throughput: '',
   other: ''
+} satisfies Record<QuantPrediction['metric'], string>
+
+export function defaultLabContext(objective: EngineeringObjective): LabContext {
+  const metric = objectiveMetric(objective)
+  return { metric, unit: METRIC_UNITS[metric] }
 }
 
 export function labContextEntries(lab?: LabContext) {
@@ -30,6 +58,7 @@ export function labContextEntries(lab?: LabContext) {
     ['baseline', lab.baselineValue],
     ['target', lab.targetValue],
     ['baselineStrain', lab.baselineStrain],
+    ['referenceSample', lab.referenceSample],
     ['carbonSource', lab.carbonSource],
     ['cultureMode', lab.cultureMode],
     ['medium', lab.medium],
@@ -43,8 +72,9 @@ export function labContextEntries(lab?: LabContext) {
 export function labContextLines(lab?: LabContext): string[] {
   const labels = {
     metric: 'Primary metric', baseline: 'Baseline', target: 'Success target',
-    baselineStrain: 'Reference strain', carbonSource: 'Carbon source', cultureMode: 'Culture format',
-    medium: 'Medium', conditions: 'Culture conditions', assay: 'Assay',
+    baselineStrain: 'Reference strain', referenceSample: 'Reference sample or control',
+    carbonSource: 'Carbon source', cultureMode: 'Culture format',
+    medium: 'Medium', conditions: 'Experimental conditions', assay: 'Assay',
     bottlenecks: 'Known bottlenecks / previous attempts'
   }
   return labContextEntries(lab).map(([key, value]) => {
@@ -112,6 +142,7 @@ export function experimentBrief(snapshot: CampaignSnapshot, designs: StrainDesig
     '',
     `Current project host: ${formatHost(effectiveHost(c))}`,
     `Product: ${c.productTarget}`,
+    ...studyFocusLines(c),
     `Goal: ${c.goal}`,
     '',
     '## Reference conditions (scientist supplied)',

@@ -58,26 +58,44 @@ export interface HostContext {
 // Campaign (= research goal + research-plan configuration)
 // ---------------------------------------------------------------------------
 
-export type EngineeringObjective =
-  | 'increase-titer'
-  | 'increase-rate'
-  | 'increase-yield'
-  | 'broaden-substrate'
-  | 'improve-tolerance'
-  | 'reduce-byproduct'
-  | 'improve-stability'
-  | 'other'
-
-export const OBJECTIVE_LABELS: Record<EngineeringObjective, string> = {
-  'increase-titer': 'Increase titer',
-  'increase-rate': 'Increase rate',
-  'increase-yield': 'Increase yield',
+export const OBJECTIVE_LABELS = {
+  'increase-titer': 'Increase product titer',
+  'increase-rate': 'Increase production rate',
+  'increase-yield': 'Increase product yield',
   'broaden-substrate': 'Broaden substrate scope',
   'improve-tolerance': 'Improve tolerance',
   'reduce-byproduct': 'Reduce byproduct',
   'improve-stability': 'Improve genetic stability',
-  other: 'Other'
-}
+  'reduce-feedback-inhibition': 'Reduce feedback inhibition',
+  'increase-enzyme-activity': 'Increase enzyme activity',
+  'improve-catalytic-efficiency': 'Improve catalytic efficiency',
+  'improve-enzyme-stability': 'Improve enzyme stability',
+  'change-substrate-specificity': 'Change substrate specificity',
+  'increase-pathway-flux': 'Increase pathway flux',
+  'balance-pathway-steps': 'Balance pathway steps',
+  'improve-cofactor-balance': 'Improve cofactor balance',
+  'improve-process-robustness': 'Improve process robustness',
+  'improve-product-recovery': 'Improve product recovery',
+  'reduce-process-cost': 'Reduce process cost',
+  'improve-assay-sensitivity': 'Improve assay sensitivity',
+  'improve-assay-reproducibility': 'Improve assay reproducibility',
+  'increase-screening-throughput': 'Increase screening throughput',
+  'characterize-system': 'Characterize a system or explain an observation',
+  other: 'Other objective'
+} as const
+
+export type EngineeringObjective = keyof typeof OBJECTIVE_LABELS
+
+export const RESEARCH_TYPE_LABELS = {
+  strain: 'Strain engineering',
+  enzyme: 'Enzyme engineering',
+  pathway: 'Metabolic pathway',
+  process: 'Fermentation and process development',
+  assay: 'Assay and screening',
+  exploratory: 'Exploratory research'
+} as const
+
+export type ResearchType = keyof typeof RESEARCH_TYPE_LABELS
 
 export type BiosafetyLevel = 'BSL-1' | 'BSL-2' | 'unspecified'
 
@@ -258,6 +276,10 @@ export interface Campaign {
    */
   host: HostContext
   objective: EngineeringObjective
+  /** Older studies without a type use the strain-engineering workflow. */
+  researchType?: ResearchType
+  /** The study-specific enzyme, pathway, process, assay or question. */
+  researchTarget?: string
   /** Full natural-language goal (may be long; mirrors the paper's free-form goal). */
   goal: string
 
@@ -320,6 +342,7 @@ export interface LabContext {
   targetValue?: number
   unit?: string
   baselineStrain?: string
+  referenceSample?: string
   carbonSource?: string
   cultureMode?: string
   medium?: string
@@ -386,6 +409,11 @@ export interface DBTLStep {
   description: string
 }
 
+export const QUANT_METRICS = [
+  'titer', 'rate', 'yield', 'tolerance', 'activity', 'catalytic-efficiency', 'inhibition',
+  'stability', 'flux', 'recovery', 'cost', 'detection-limit', 'variability', 'throughput', 'other'
+] as const
+
 /**
  * A structured, comparable prediction the design commits to, so a measured
  * outcome can be scored against it (prediction calibration). Authored by the
@@ -393,8 +421,8 @@ export interface DBTLStep {
  * optional so a parse miss never blocks design creation.
  */
 export interface QuantPrediction {
-  /** Which phenotype the prediction is about. */
-  metric: 'titer' | 'rate' | 'yield' | 'tolerance' | 'other'
+  /** What the prediction measures. */
+  metric: (typeof QUANT_METRICS)[number]
   /** Direction of the expected change vs the unmodified baseline. */
   direction: 'increase' | 'decrease'
   /** Predicted relative change vs baseline as a fraction, e.g. 0.3 = ±30%. */

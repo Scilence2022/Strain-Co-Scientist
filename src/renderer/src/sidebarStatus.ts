@@ -2,6 +2,7 @@ import type { Campaign, CampaignSnapshot, Project } from '@shared/domain'
 import { inEngineeringScope, selectedHost, selectedPathway } from '@shared/engineering'
 import { literatureResearch, shouldReviewLiterature } from '@shared/literature'
 import { currentBatch } from '@shared/resultNotebook'
+import { usesPathwayWorkflow } from '@shared/studyResearch'
 import type { Translate } from './i18n/locale'
 import type { PlanningSuggestion, ViewKey } from './store/useStore'
 
@@ -104,10 +105,10 @@ export function computeSidebarIndicators({
   // Highlight the single current workflow milestone on the active project that needs user input.
   if (snapshot) {
     const { campaign } = snapshot
-    const literature = literatureResearch(campaign)
-    if (literature.status === 'needs-host') {
+    const literature = usesPathwayWorkflow(campaign.researchType) ? literatureResearch(campaign) : undefined
+    if (literature?.status === 'needs-host') {
       append(attention, 'hosts', t('sidebar.attention.chooseHost'))
-    } else if (literature.status === 'needs-pathway' && campaign.status !== 'running') {
+    } else if (literature?.status === 'needs-pathway' && campaign.status !== 'running') {
       append(attention, 'pathways', t('sidebar.attention.choosePathway'))
     } else if (shouldReviewLiterature(snapshot)) {
       append(attention, 'literature-research', t('sidebar.attention.reviewLiterature'))

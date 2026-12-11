@@ -1,12 +1,12 @@
 import { z } from 'zod'
 import {
   AGENT_LABELS, CRITERIA_KEYS, DEFAULT_COMPUTE_BUDGET, DEFAULT_TOURNAMENT_CONFIG, EVOLUTION_STRATEGY_LABELS,
-  INTERVENTION_LABELS, OBJECTIVE_LABELS, RESULT_OUTCOME_LABELS, REVIEW_TYPE_LABELS
+  INTERVENTION_LABELS, QUANT_METRICS, RESULT_OUTCOME_LABELS, REVIEW_TYPE_LABELS
 } from '@shared/domain'
 import { PATHWAY_EVIDENCE, YIELD_KINDS } from '@shared/engineering'
 import { knowledgeEntryRecordSchema } from '@shared/knowledge'
 import { literatureMetadataSchema, literatureResearchStatusSchema } from '@shared/literature'
-import { labContextSchema, metabolicTargetSchema } from '@shared/validation'
+import { labContextSchema, metabolicTargetSchema, studyFocusSchema } from '@shared/validation'
 
 export const ARCHIVE_FORMAT = 'strain-co-scientist-archive'
 export const ARCHIVE_VERSION = 1
@@ -50,10 +50,10 @@ const engineering = z.looseObject({
   })),
   selectedHostId: id.optional(), selectedPathwayId: id.optional()
 })
-const campaign = z.looseObject({
+const campaign = studyFocusSchema.safeExtend({
   id, title: text.min(1), productTarget: text.min(1), goal: text.min(1),
   createdAt: number, updatedAt: number, status: z.enum(['draft', 'running', 'paused', 'completed', 'stopped', 'error']),
-  host, objective: z.enum(Object.keys(OBJECTIVE_LABELS)),
+  host,
   constraints: z.looseObject({
     availableTools: strings, forbiddenInterventions: strings.default([]),
     biosafety: z.enum(['BSL-1', 'BSL-2', 'unspecified']).default('unspecified'),
@@ -84,13 +84,13 @@ const campaign = z.looseObject({
     id, createdAt: number, fromScopeCycle: count, requestedCycles: count, focus: text.optional(),
     source: z.enum(['assistant', 'scientist']), engineeringScopeId: text.optional(), completedAt: number.optional()
   })).optional()
-})
+}).loose()
 
 // Ownership is assigned by the importer. Validate the records it preserves and the collections readers traverse.
 const record = z.looseObject({ id })
 const timed = record.extend({ createdAt: number })
 const intervention = z.looseObject({ type: z.enum(Object.keys(INTERVENTION_LABELS)), targets: strings, details: text })
-const metric = z.enum(['titer', 'rate', 'yield', 'tolerance', 'other'])
+const metric = z.enum(QUANT_METRICS)
 const design = timed.extend({
   updatedAt: number, title: text, summary: text, chassis: text, interventions: z.array(intervention),
   mechanism: text, predictedEffect: text, risks: strings, citations: z.array(citation),

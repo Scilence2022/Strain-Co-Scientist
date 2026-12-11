@@ -1,7 +1,6 @@
 import type {
   AgentRole,
   CampaignSnapshot,
-  EngineeringObjective,
   MetaReview
 } from '@shared/domain'
 import { AGENT_LABELS, EVIDENCE_GRADE_LABELS } from '@shared/domain'
@@ -9,17 +8,6 @@ import { effectiveHost, engineeringScope, inEngineeringScope } from '@shared/eng
 import { deriveStageStatus, summarizeEvidenceStanding } from '@shared/roadmap'
 import type { MessageKey, Translate } from './i18n/locale'
 import { hostLabel } from './i18n/display'
-
-const OBJECTIVE_KEYS: Record<EngineeringObjective, MessageKey> = {
-  'increase-titer': 'projects.increaseTiter',
-  'increase-rate': 'projects.increaseProductionRate',
-  'increase-yield': 'projects.increaseYield',
-  'broaden-substrate': 'projects.broadenSubstrateRange',
-  'improve-tolerance': 'projects.improveToleranceRobustness',
-  'reduce-byproduct': 'projects.reduceByproduct',
-  'improve-stability': 'projects.improveStability',
-  other: 'projects.other'
-}
 
 /** A filesystem-safe slug for the export file name. */
 export function slugify(s: string): string {
@@ -51,7 +39,9 @@ export function buildOverviewMarkdown(
   L.push(`- **${t('overview.mdHost')}:** ${hostLabel(t, effectiveHost(c))}`)
   const pathway = engineeringScope(c)?.pathway
   if (pathway) L.push(`- **${t('overview.mdPathway')}:** ${pathway.title}`)
-  L.push(`- **${t('overview.mdObjective')}:** ${t(OBJECTIVE_KEYS[c.objective])}`)
+  L.push(`- **${t('projects.researchType')}:** ${t(`researchType.${c.researchType ?? 'strain'}`)}`)
+  if (c.researchTarget) L.push(`- **${t('projects.researchSubject')}:** ${c.researchTarget}`)
+  L.push(`- **${t('overview.mdObjective')}:** ${t(`objective.${c.objective}`)}`)
   if (c.goal.trim()) {
     L.push('')
     L.push(`**${t('overview.mdGoal')}**`)

@@ -1,9 +1,11 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { Campaign, CampaignSnapshot, ExperimentalResult, HostContext, Project, SimulationEvidence, StrainDesign } from '@shared/domain'
+import { QUANT_METRICS } from '@shared/domain'
 import type { GlobalSearchHit, RecordResultInput } from '@shared/ipc'
 import type { LiteratureRecord } from '@shared/literature'
 import { effectiveHost, selectedPathway } from '@shared/engineering'
+import { studyFocusShape } from '@shared/validation'
 import type { ContinueResearchInput, ContinueResearchResult, StartNewStudyInput } from '../engine/Engine'
 
 export interface StrainMcpAdapter {
@@ -24,12 +26,8 @@ export interface StrainMcpAdapter {
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/, 'Invalid identifier')
 const hostPreset = z.enum(['agnostic', 'ecoli', 'scerevisiae', 'cglutamicum', 'bsubtilis', 'pputida', 'ppastoris', 'custom'])
-const objective = z.enum([
-  'increase-titer', 'increase-rate', 'increase-yield', 'broaden-substrate',
-  'improve-tolerance', 'reduce-byproduct', 'improve-stability', 'other'
-])
 const outcome = z.enum(['confirmed', 'partial', 'refuted', 'inconclusive', 'build-failed'])
-const metric = z.enum(['titer', 'rate', 'yield', 'tolerance', 'other'])
+const metric = z.enum(QUANT_METRICS)
 
 function jsonResult(value: Record<string, unknown>) {
   return {
@@ -116,6 +114,8 @@ export function createStrainMcpServer(engine: StrainMcpAdapter, allowWrite: bool
             // Studies of a project form a tree: a sub-study names the study it builds on.
             ...(study.parentStudyId ? { parentStudyId: study.parentStudyId } : {}),
             objective: study.objective,
+            researchType: study.researchType ?? 'strain',
+            ...(study.researchTarget ? { researchTarget: study.researchTarget } : {}),
             host: study.host,
             updatedAt: study.updatedAt
           }))
@@ -191,7 +191,8 @@ export function createStrainMcpServer(engine: StrainMcpAdapter, allowWrite: bool
       sourceCampaignId: id.optional(),
       hostPreset: hostPreset.optional().describe('Only used when the project has no host yet'),
       hostCustomName: z.string().trim().max(300).optional(),
-      objective: objective.optional(),
+      ...studyFocusShape,
+      objective: studyFocusShape.objective.optional(),
       maxCycles: z.number().int().min(1).max(120).optional(),
       targetDesigns: z.number().int().min(1).max(120).optional(),
       startNow: z.boolean().optional().describe('Default false')
@@ -210,6 +211,8 @@ export function createStrainMcpServer(engine: StrainMcpAdapter, allowWrite: bool
       sourceCampaignId: input.sourceCampaignId,
       host,
       objective: input.objective,
+      researchType: input.researchType,
+      researchTarget: input.researchTarget,
       maxCycles: input.maxCycles,
       targetDesigns: input.targetDesigns,
       startNow: input.startNow ?? false

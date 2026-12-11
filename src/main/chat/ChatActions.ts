@@ -2,10 +2,9 @@ import { z } from 'zod'
 import {
   CRITERIA_KEYS,
   INTERVENTION_LABELS,
-  OBJECTIVE_LABELS,
+  QUANT_METRICS,
   RESULT_OUTCOME_LABELS,
   type Campaign,
-  type EngineeringObjective,
   type HostContext,
   type LabContext,
   type Project,
@@ -39,7 +38,7 @@ import {
   type PathwayReaction,
   type PlanSource
 } from '@shared/engineering'
-import { hostOptionSchema, labContextSchema, pathwayDraftSchema, pathwayReactionsSchema } from '@shared/validation'
+import { hostOptionSchema, labContextSchema, pathwayDraftSchema, pathwayReactionsSchema, studyFocusShape } from '@shared/validation'
 import { parseJsonLoose } from '../llm'
 import { verifyCitation, type CitationVerifierDeps } from '../reference/citationVerifier'
 import type { Store } from '../memory/Store'
@@ -98,7 +97,7 @@ const recordResultPayloadSchema = z.object({
   campaignId: idSchema.optional(),
   designId: idSchema,
   outcome: z.enum(Object.keys(RESULT_OUTCOME_LABELS) as [string, ...string[]]),
-  metric: z.enum(['titer', 'rate', 'yield', 'tolerance', 'other']).optional(),
+  metric: z.enum(QUANT_METRICS).optional(),
   measuredValue: z.number().finite().optional(),
   baselineValue: z.number().finite().optional(),
   unit: z.string().max(100).optional(),
@@ -171,7 +170,8 @@ const startNewStudyPayloadSchema = z.object({
   productTarget: z.string().trim().min(1).max(200).optional(),
   /** Becomes the project's host when the project has none; one that differs from the project's host is refused. */
   host: studyHostSchema.optional(),
-  objective: z.enum(Object.keys(OBJECTIVE_LABELS) as [string, ...string[]]).optional(),
+  ...studyFocusShape,
+  objective: studyFocusShape.objective.optional(),
   maxCycles: z.coerce.number().int().min(1).max(120).optional(),
   targetDesigns: z.coerce.number().int().min(1).max(120).optional(),
   initialGeneration: z.coerce.number().int().min(1).max(20).optional(),
@@ -470,6 +470,8 @@ function validateProposalPayload(
         ...(parsed.data.productTarget ? { productTarget: parsed.data.productTarget } : {}),
         ...(parsed.data.host ? { host: parsed.data.host } : {}),
         ...(parsed.data.objective ? { objective: parsed.data.objective } : {}),
+        ...(parsed.data.researchType ? { researchType: parsed.data.researchType } : {}),
+        ...(parsed.data.researchTarget ? { researchTarget: parsed.data.researchTarget } : {}),
         ...(parsed.data.maxCycles !== undefined ? { maxCycles: parsed.data.maxCycles } : {}),
         ...(parsed.data.targetDesigns !== undefined ? { targetDesigns: parsed.data.targetDesigns } : {}),
         ...(parsed.data.initialGeneration !== undefined ? { initialGeneration: parsed.data.initialGeneration } : {}),
@@ -689,7 +691,9 @@ export async function executeChatActionProposal(
         goal: parsed.goal,
         productTarget: parsed.productTarget,
         host: parsed.host as HostContext | undefined,
-        objective: parsed.objective as EngineeringObjective | undefined,
+        objective: parsed.objective,
+        researchType: parsed.researchType,
+        researchTarget: parsed.researchTarget,
         maxCycles: parsed.maxCycles,
         targetDesigns: parsed.targetDesigns,
         initialGeneration: parsed.initialGeneration,

@@ -18,6 +18,7 @@ import {
 } from '@shared/chat'
 import {
   DEFAULT_ASSISTANT_SETTINGS,
+  QUANT_METRICS,
   type AppSettings,
   type AssistantEffort,
   type AssistantSettings,
@@ -26,6 +27,7 @@ import {
 } from '@shared/domain'
 import type { EngineEvent } from '@shared/ipc'
 import { projectIdOf } from '@shared/studyTree'
+import { STUDY_OBJECTIVES } from '@shared/studyResearch'
 import { getProviderProfile, isModelRefConfigured } from '@shared/providers'
 import { parseJsonLoose, type ChatTurnMessage, type LLMClient, type LLMResponse } from '../llm'
 import type { McpManager } from '../mcp/McpManager'
@@ -217,6 +219,11 @@ function buildSystemPrompt(
     ? `\nSCIENTIST PREFERENCES:\n${assistant.customInstructions.trim()}\n`
     : ''
 
+  const studyTypes = Object.entries(STUDY_OBJECTIVES).map(([type, objectives]) =>
+    `  - ${type}: ${objectives.join(', ')}`
+  ).join('\n')
+  const studyFocus = `For a typed study, use an objective from its researchType below. Supply researchTarget for a non-strain study (enzyme, pathway, process, assay or observation), and keep productTarget as the associated product.
+${studyTypes}`
   const actionSpec = assistant.enableActionProposals
     ? hasActiveScope
       ? `
@@ -239,7 +246,8 @@ MUTATION & RESEARCH ORCHESTRATION PROPOSALS (HUMAN-IN-THE-LOOP):
 \`\`\`
 - Supported payloads:
   - continue-research: { "campaignId": "<optional study id in project; defaults to active study>", "additionalCycles": 2, "focus": "Specific scientific focus/gaps to target in these cycles" }
-  - start-new-study: { "title": "New study title", "goal": "Clear research goal building on prior findings", "productTarget": "optional override", "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom"|"agnostic" } (only to give a project its first host; a different host is refused), "objective": "increase-titer"|"increase-rate"|"increase-yield"|"broaden-substrate"|"improve-tolerance"|"reduce-byproduct"|"improve-stability"|"other", "maxCycles": 12, "includeProjectSummary": true, "startNow": true }
+  - start-new-study: { "title": "New study title", "goal": "Clear research goal building on prior findings", "productTarget": "optional override", "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom"|"agnostic" } (only to give a project its first host; a different host is refused), "researchType": "<optional type>", "researchTarget": "<study subject>", "objective": "<optional objective>", "maxCycles": 12, "includeProjectSummary": true, "startNow": true }
+${studyFocus}
   - recommend-host (select existing): { "optionId": "<exact host option id>" }
   - recommend-host (add & select new): { "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom", "customName": "only for custom", "strainBackground": "optional", "notes": "optional" }, "rationale": "why it fits", "limitations": "tradeoffs and gaps", "citations": [{"title": "...", "url": "https://..."}], "select": true }
   - recommend-pathway (select existing for current host): { "optionId": "<exact pathway option id>" }
@@ -248,7 +256,7 @@ MUTATION & RESEARCH ORCHESTRATION PROPOSALS (HUMAN-IN-THE-LOOP):
   - flag-design: { "designId": "<exact id>", "flagged": true|false }
   - submit-expert-review: { "designId": "<exact id>", "verdict": "pass"|"revise"|"reject", "narrative": "...", "scores": { "effectiveness": 8, ... } }
   - submit-expert-design: { "title": "...", "summary": "...", "chassis": "...", "mechanism": "...", "predictedEffect": "...", "interventions": [{ "type": "knockout"|"overexpression"|..., "targets": ["gene"], "details": "..." }] }
-  - record-result: { "designId": "<exact id>", "outcome": "confirmed"|"partial"|"refuted"|"inconclusive"|"build-failed", "observations": "...", "metric": "titer"|"rate"|"yield"|"tolerance"|"other", "measuredValue": 1.2, "baselineValue": 0.4, "unit": "g/L", "replicates": 3 }
+  - record-result: { "designId": "<exact id>", "outcome": "confirmed"|"partial"|"refuted"|"inconclusive"|"build-failed", "observations": "...", "metric": ${QUANT_METRICS.map((metric) => JSON.stringify(metric)).join('|')}, "measuredValue": 1.2, "baselineValue": 0.4, "unit": "g/L", "replicates": 3 }
   - save-knowledge-entry: { "entry": { "statement": "...", "kind": "finding"|"negative-result"|"constraint"|"lesson", "status": "active", "tier": "project"|"chassis"|"lab", "sources": [{ "kind": "design"|"result"|"literature"|"roadmap", "id": "<exact id>" }], "notes": "..." } } (defaults to project; use a shared tier only when explicitly requested. Chassis entries require a host. Shared entries use empty sources and no project pathway.)
   - update-lab-context: { "labContext": { "metric": "titer", "baselineValue": 0.4, "targetValue": 5.0, "unit": "g/L" } }
   - run-simulation: { "designId": "<exact id>" }
@@ -271,7 +279,8 @@ RESEARCH ORCHESTRATION PROPOSALS (HUMAN-IN-THE-LOOP):
 \`\`\`
 - Supported payloads:
   - continue-research: { "campaignId": "<exact study id>", "additionalCycles": 2, "focus": "Specific scientific focus for these cycles" }
-  - start-new-study: { "projectId": "<optional project id>", "sourceCampaignId": "<optional study id to build on>", "title": "New study title", "goal": "Research goal", "productTarget": "Target product", "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom"|"agnostic" } (only to give a project its first host), "maxCycles": 12, "includeProjectSummary": true, "startNow": true }
+  - start-new-study: { "projectId": "<optional project id>", "sourceCampaignId": "<optional study id to build on>", "title": "New study title", "goal": "Research goal", "productTarget": "Target product", "researchType": "<optional type>", "researchTarget": "<study subject>", "objective": "<optional objective>", "host": { "preset": "ecoli"|"scerevisiae"|"cglutamicum"|"bsubtilis"|"pputida"|"ppastoris"|"custom"|"agnostic" } (only to give a project its first host), "maxCycles": 12, "includeProjectSummary": true, "startNow": true }
+${studyFocus}
 - Only reference exact IDs present in the context or tool outputs. Never invent IDs or DOIs.`
     : ''
 

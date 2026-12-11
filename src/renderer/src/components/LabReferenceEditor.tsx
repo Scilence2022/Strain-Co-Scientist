@@ -1,7 +1,7 @@
 import { useI18n } from '../i18n'
 import { useState } from 'react'
-import type { Campaign, LabContext } from '@shared/domain'
-import { METRIC_LABELS, METRIC_UNITS } from '@shared/workbench'
+import { QUANT_METRICS, type Campaign, type LabContext } from '@shared/domain'
+import { defaultLabContext, METRIC_UNITS } from '@shared/workbench'
 import { labContextSchema } from '@shared/validation'
 import { Drawer } from './Drawer'
 import { useStore } from '../store/useStore'
@@ -16,7 +16,7 @@ export function LabReferenceEditor({
   const { t } = useI18n()
   const { refreshSnapshot } = useStore()
   const [lab, setLab] = useState<LabContext>(
-    campaign.labContext ?? { metric: 'titer', unit: 'g/L' }
+    campaign.labContext ?? defaultLabContext(campaign.objective)
   )
   const [baseline, setBaseline] = useState(String(lab.baselineValue ?? ''))
   const [target, setTarget] = useState(String(lab.targetValue ?? ''))
@@ -51,10 +51,11 @@ export function LabReferenceEditor({
   }
   const textFields: { key: keyof LabContext; label: string }[] = [
     { key: 'baselineStrain', label: t('projects.referenceParentalStrain') },
+    { key: 'referenceSample', label: t('reference.field.referenceSample') },
     { key: 'carbonSource', label: t('projects.carbonSource') },
     { key: 'cultureMode', label: t('projects.cultureFormat') },
     { key: 'medium', label: t('projects.medium') },
-    { key: 'conditions', label: t('projects.cultureConditions') },
+    { key: 'conditions', label: t('reference.field.conditions') },
     { key: 'assay', label: t('projects.availableMeasurements') },
     { key: 'bottlenecks', label: t('projects.knownBottlenecksPreviousAttempts') }
   ]
@@ -83,7 +84,7 @@ export function LabReferenceEditor({
                 setTarget('')
               }}
             >
-              {(Object.keys(METRIC_LABELS) as LabContext['metric'][]).map((key) => (
+              {QUANT_METRICS.map((key) => (
                 <option key={key} value={key}>
                   {t(`metric.${key}`)}
                 </option>

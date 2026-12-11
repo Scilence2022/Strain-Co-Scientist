@@ -234,7 +234,9 @@ describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', ()
     const literature = new LiteratureLibrary(store)
     const project = await store.createProject({ title: 'Source project', productTarget: 'Demo' })
     const source = store.upsertCampaign({
-      ...campaign('archive-source'), title: 'Source study', projectId: project.id, parentStudyId: 'source-parent'
+      ...campaign('archive-source'), title: 'Source study', projectId: project.id, parentStudyId: 'source-parent',
+      researchType: 'enzyme', researchTarget: 'Aspartokinase', objective: 'increase-enzyme-activity',
+      labContext: { metric: 'activity', unit: 'U/mg', referenceSample: 'Reference enzyme' }
     })
     await store.flush()
     const sourcePath = join(project.folderPath, 'studies', source.studyFolderName!, 'study.json')
@@ -244,6 +246,10 @@ describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', ()
     const { contents } = await serializeProjectArchive(store, knowledge, literature, source.id)
     const { campaign: copy } = await importProjectArchive(store, knowledge, literature, contents)
     expect(copy).toMatchObject({ projectId: copy.id, title: source.title })
+    expect(copy).toMatchObject({
+      researchType: source.researchType, researchTarget: source.researchTarget,
+      objective: source.objective, labContext: source.labContext
+    })
     expect(copy.studyFolderName).toBeUndefined()
     expect(copy.parentStudyId).toBeUndefined()
     expect(store.projectDirectory(copy.id)).not.toBe(project.folderPath)
