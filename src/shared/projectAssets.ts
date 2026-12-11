@@ -17,6 +17,8 @@ import { z } from 'zod'
 const text = (max: number) => z.string().max(max)
 const recordId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/, 'Invalid identifier')
 
+export const projectAssetNotationLimits = { genotype: 2000, insert: 4000 } as const
+
 export const projectAssetSourceSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('study'),
@@ -69,7 +71,7 @@ export interface Plasmid {
 export const projectStrainInputSchema = z.object({
   name: text(200).trim().min(1),
   host: text(300).optional(),
-  genotype: text(2000).optional(),
+  genotype: text(projectAssetNotationLimits.genotype).optional(),
   plasmidIds: z.array(recordId).max(50),
   source: projectAssetSourceSchema,
   notes: text(4000).optional()
@@ -80,7 +82,7 @@ export const plasmidInputSchema = z.object({
   backbone: text(200).optional(),
   selectionMarker: text(200).optional(),
   originOfReplication: text(200).optional(),
-  insert: text(4000).optional(),
+  insert: text(projectAssetNotationLimits.insert).optional(),
   source: projectAssetSourceSchema,
   notes: text(4000).optional()
 })
