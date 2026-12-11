@@ -86,6 +86,7 @@ import type {
   UpdateProjectInput
 } from '@shared/ipc'
 import { knowledgeEntryRecordSchema, type KnowledgeEntry } from '@shared/knowledge'
+import type { LiteratureRecord } from '@shared/literature'
 import {
   adoptPlan,
   mirrorPlan,
@@ -319,7 +320,11 @@ export class Store {
       const snapshots = [...this.cache.values()]
       const projects = this.listProjects().map((project) => {
         if (this.explicitProjectIds.has(project.id)) this.requireProjectManifest(project)
-        return { project, entries: readKnowledgeFile(join(project.folderPath, 'knowledge', 'entries.json')) }
+        return {
+          project,
+          entries: readKnowledgeFile(join(project.folderPath, 'knowledge', 'entries.json')),
+          literature: readLiteratureFile(join(project.folderPath, 'literature', 'index.json'))
+        }
       })
       const shared = readKnowledgeFile(join(this.root, 'shared-knowledge', 'entries.json'))
       sqlite.rebuildSearchIndex(snapshots, projects, shared)
@@ -539,9 +544,9 @@ export class Store {
       this.mirrorProjectStudies(project)
     }
 
-    // A project's knowledge file is the record and the search index only caches
-    // it, so bring the index in line with every file, whatever wrote it last.
-    for (const project of this.projects.values()) this.indexProjectKnowledge(project)
+    // A project's knowledge and literature files are the record and the search index only
+    // caches them, so bring the index in line with every file, whatever wrote it last.
+    for (const project of this.projects.values()) this.indexProjectFiles(project)
     this.indexKnowledgeFile(join(this.root, 'shared-knowledge', 'entries.json'), 'shared', '__shared__')
   }
 
@@ -907,7 +912,7 @@ export class Store {
       // Studies of the folder that were loaded earlier follow the project's plan as well.
       this.mirrorProjectStudies(project)
 
-      this.indexProjectKnowledge(project)
+      this.indexProjectFiles(project)
       if (existingProject && !previousFolder) this.scheduleFlush()
 
       return { project: structuredClone(project), studiesLoaded }
@@ -942,8 +947,14 @@ export class Store {
     }
     this.adoptProjectPlan(project, snapshots.map(({ campaign }) => campaign))
     this.mirrorProjectStudies(project)
-    this.indexProjectKnowledge(project)
+    this.indexProjectFiles(project)
     return { project: structuredClone(project), studiesLoaded: snapshots.length }
+  }
+
+  /** A project folder's knowledge and literature files are the record; the search index caches them. */
+  private indexProjectFiles(project: Project): void {
+    this.indexProjectKnowledge(project)
+    this.indexProjectLiterature(project)
   }
 
   /** Mirror a project folder's saved knowledge entries into the SQLite search index. */
@@ -963,6 +974,15 @@ export class Store {
       this.syncKnowledgeIndex(scope, ownerId, readKnowledgeFile(file))
     } catch (error) {
       console.warn(`Could not index the knowledge of ${ownerId}`, error)
+    }
+  }
+
+  private indexProjectLiterature(project: Project): void {
+    if (!this.sqlite) return
+    try {
+      this.syncLiteratureIndex(project.id, readLiteratureFile(join(project.folderPath, 'literature', 'index.json')))
+    } catch (error) {
+      console.warn(`Could not index the literature of ${project.id}`, error)
     }
   }
 
@@ -1248,6 +1268,22 @@ export class Store {
     }
   }
 
+  /** Mirror a project's literature records into the SQLite FTS5 index for cross-project search. */
+  syncLiteratureIndex(idOrCampaignId: string, records: LiteratureRecord[]): void {
+    let ownerId: string
+    try {
+      ownerId = this.resolveProjectId(idOrCampaignId)
+    } catch {
+      return
+    }
+    const title = this.projects.get(ownerId)?.title ?? this.cache.get(idOrCampaignId)?.campaign.title ?? ownerId
+    try {
+      this.sqlite?.syncLiteratureEntries(ownerId, title, records)
+    } catch (err) {
+      console.error('Could not sync literature index to SQLite', err)
+    }
+  }
+
   /** Cross-project full-text search via SQLite FTS5 (falls back to in-memory scan). */
   searchGlobal(query: string, opts: GlobalSearchOptions = {}): GlobalSearchHit[] {
     if (this.sqlite) {
@@ -1255,7 +1291,7 @@ export class Store {
       return this.sqlite.searchGlobal(query, { ...opts, projectId: campaign ? projectIdOf(campaign) : undefined })
     }
     const needle = query.trim().toLowerCase()
-    if (!needle || (opts.kind && opts.kind !== 'design')) return []
+    if (opts.kind && opts.kind !== 'design') return []
     const limit = Math.max(1, Math.min(100, opts.limit ?? 30))
     const hits: GlobalSearchHit[] = []
     for (const snap of this.cache.values()) {
@@ -2252,5 +2288,16 @@ function readKnowledgeFile(file: string): KnowledgeEntry[] {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw new Error(`Could not read knowledge entries at ${file}`, { cause: error })
+  }
+}
+
+function readLiteratureFile(file: string): LiteratureRecord[] {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    if (!Array.isArray(raw)) throw new Error('Expected a list of literature records')
+    return raw.filter((record): record is LiteratureRecord => typeof record?.id === 'string' && typeof record.title === 'string')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw new Error(`Could not read literature records at ${file}`, { cause: error })
   }
 }

@@ -224,7 +224,8 @@ export interface ExportFileResult {
 
 export interface GlobalSearchHit {
   recordId: string
-  kind: 'design' | 'review' | 'result' | 'roadmap' | 'knowledge'
+  /** Literature and knowledge are owned by a project, the other kinds by one of its studies. */
+  kind: 'design' | 'review' | 'result' | 'roadmap' | 'knowledge' | 'literature'
   owner: { kind: 'study' | 'project'; id: string } | { kind: 'shared' }
   /** The indexed owner ID, retained for existing MCP callers. */
   campaignId: string

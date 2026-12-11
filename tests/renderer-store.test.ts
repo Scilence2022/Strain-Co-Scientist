@@ -100,6 +100,24 @@ describe('renderer synchronization', () => {
     else expect(api.getSnapshot).not.toHaveBeenCalled()
   })
 
+  it('switches to the project of a literature hit and opens the paper in its library', async () => {
+    const { store, api } = setup()
+    const target = project('target-project')
+    const study = { ...campaign('target-study'), projectId: target.id }
+    await store.getState().init()
+    store.setState({ projects: [...store.getState().projects, target], campaigns: [...store.getState().campaigns, study] })
+    api.getSnapshot.mockResolvedValue({ ...snapshot(study.id), campaign: study })
+
+    await store.getState().openGlobalKnowledgeHit({
+      recordId: 'paper', kind: 'literature', owner: { kind: 'project', id: target.id },
+      campaignId: target.id, campaignTitle: target.title, title: 'Fixture paper', snippet: '', score: 1
+    })
+
+    expect(store.getState()).toMatchObject({
+      selectedProjectId: target.id, selectedId: study.id, view: 'literature', sourceRecordId: 'paper'
+    })
+  })
+
   it('switches to a sibling study before focusing its record and opens shared hits independently', async () => {
     const { store, api } = setup()
     await store.getState().init()

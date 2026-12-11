@@ -115,6 +115,12 @@ export function markedExcerpt(text: string, terms: string[]): string | undefined
   return parts.join('')
 }
 
+/** The opening line of a record's text, for listing a record that no query word marks. */
+export function leadOf(text: string, maxChars = 200): string {
+  const line = (text.split('\n').find((part) => part.trim()) ?? '').replace(/\s+/g, ' ').trim()
+  return line.length > maxChars ? `${line.slice(0, maxChars).trimEnd()}…` : line
+}
+
 /** Longest passage fed to an index: short enough to score like a record field. */
 export const PASSAGE_MAX_CHARS = 1200
 
