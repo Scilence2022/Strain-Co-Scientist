@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { promises as fs } from 'node:fs'
+import { Store } from '../src/main/memory/Store'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,7 +32,7 @@ async function setup() {
   active.push({ engine, root })
   const { id: _, createdAt, updatedAt, status, ...input } = campaign()
   const created = engine.createCampaign(input)
-  return { engine, id: created.id, events }
+  return { engine, id: created.id, events, root }
 }
 afterEach(async () => {
   for (const job of state.runs) job.resolve('paused')
@@ -118,4 +120,33 @@ describe('campaign lifecycle', () => {
     expect(engine.getSnapshot(id)?.campaign.status).toBe('paused')
     await expect(engine.startCampaign(id)).rejects.toThrow('shutting down')
   })
+})
+
+it('remains usable after a failed quit and saves on retry', async () => {
+  const { engine, id, root } = await setup()
+  vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(new Error('No space left'))
+  await expect(engine.shutdown()).rejects.toThrow('No space left')
+  await engine.startCampaign(id)
+  expect(engine.getSnapshot(id)?.campaign.status).toBe('running')
+  state.runs[0].resolve('paused')
+  await engine.shutdown()
+  const reopened = new Store(root)
+  expect(reopened.getCampaign(id)?.status).toBe('paused')
+  await reopened.close()
+})
+
+it('preserves the project and its resources when deleting an older standalone study', async () => {
+  const { engine, id } = await setup()
+  await engine.literature.save(id, { title: 'Archived reference' })
+  await engine.deleteCampaign(id)
+  expect(engine.getSnapshot(id)).toBeNull()
+  expect(engine.listProjects()).toMatchObject([{ id }])
+  expect(await engine.literature.list(id)).toHaveLength(1)
+})
+
+it('leaves an idle study unchanged when deletion fails', async () => {
+  const { engine, id } = await setup()
+  vi.spyOn(Store.prototype, 'deleteCampaign').mockRejectedValueOnce(new Error('Unavailable'))
+  await expect(engine.deleteCampaign(id)).rejects.toThrow('Unavailable')
+  expect(engine.getSnapshot(id)?.campaign.status).toBe('draft')
 })

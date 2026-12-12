@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -2241,5 +2241,62 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     expect(studies[0].title).toBe('First DBTL Study')
     expect(studies[0].engineering?.selectedHostId).toBeTruthy()
     expect(studies[0].engineering?.selectedPathwayId).toBeTruthy()
+  })
+})
+
+describe('durable chat history', () => {
+  const scopeId = CHAT_WORKSPACE_SCOPE
+  const thread = { id: 'history', scopeId, title: 'Original', createdAt: 1, updatedAt: 2, messageCount: 0 }
+  const message = (n: number): ChatMessage => ({
+    id: `msg-${n}`, createdAt: n, conversationId: thread.id, scopeId,
+    content: `Line ${n}`, role: 'user', status: 'complete'
+  })
+
+  it('recovers fallback threads and legacy files once without replacing existing SQLite messages', async () => {
+    const root = await makeRoot()
+    const original = new Store(root)
+    await original.upsertChatConversation(thread)
+    await original.upsertChatMessage(message(1))
+    await original.close()
+    vi.spyOn(SqliteStorage, 'open').mockReturnValueOnce(null)
+    const fallback = new Store(root)
+    await fallback.upsertChatConversation({ ...thread, title: 'Old title' })
+    await fallback.upsertChatMessage({ ...message(1), content: 'Old content' })
+    await fallback.upsertChatMessage(message(2))
+    await fallback.upsertChatMessage({ ...message(3), scopeId: 'legacy', conversationId: undefined })
+    await fallback.close()
+
+    const restored = new Store(root)
+    cleanup.stores.push(restored)
+    expect(restored.getChatConversation(thread.id)).toMatchObject({ title: 'Original', messageCount: 2 })
+    expect(restored.listChatMessages(scopeId)).toEqual([message(1), message(2)])
+    expect(restored.listChatConversations('legacy')).toMatchObject([{ messageCount: 1 }])
+    await restored.deleteChatConversation(thread.id)
+    await restored.close()
+    // Replay the original batch as if archiving the source folder had failed after commit.
+    const backup = (await readdir(root)).find((name) => name.startsWith('chat-recovered-'))!
+    await rename(join(root, backup), join(root, 'chat'))
+    const reopened = new Store(root)
+    cleanup.stores.push(reopened)
+    expect(reopened.getChatConversation(thread.id)).toBeNull()
+    expect(reopened.listChatMessages('legacy')).toHaveLength(1)
+  })
+
+  it.each(['SQLite', 'JSON'])('branches full history and keeps other threads in %s', async (backend) => {
+    if (backend === 'JSON') vi.spyOn(SqliteStorage, 'open').mockReturnValue(null)
+    const root = await makeRoot()
+    const store = new Store(root)
+    const history = Array.from({ length: 501 }, (_, i) => message(i + 1))
+    await store.saveBranch({ ...thread, messageCount: history.length }, history)
+    await store.upsertChatConversation({ ...thread, id: 'other' })
+    await store.upsertChatMessage({ ...message(502), conversationId: 'other' })
+    expect(store.countChatMessages(scopeId, thread.id)).toBe(501)
+    await store.close()
+    const engine = new Engine(() => {}, root)
+    cleanup.engines.push(engine)
+    const copy = await engine.chat.duplicateConversation(thread.id)
+    expect(copy.messageCount).toBe(501)
+    const prefix = await engine.chat.duplicateConversation(thread.id, 'msg-1')
+    expect(engine.chat.listMessages(scopeId, prefix.id)).toMatchObject([{ content: 'Line 1' }])
   })
 })

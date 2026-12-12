@@ -49,8 +49,9 @@ Four components from the Co-Scientist paper:
      that must re-earn their rank.
    - **Meta-review** — synthesizes recurring critique into per-agent feedback
      (improvement without backprop) and produces the final research overview.
-4. **Persistent context memory** — atomic JSON store under Electron `userData`
-   (`src/main/memory/Store.ts`); runs survive restarts.
+4. **Persistent context memory** — portable project folders hold study snapshots
+   and shared files. SQLite in the application data directory mirrors snapshots,
+   indexes records for search, and stores chat history (`src/main/memory/Store.ts`).
 
 The DBTL experiment loop is drawn from *Robin* (Ghareeb et al., *Nature* 2026),
 and the scientist-in-the-loop "collaborator" framing from the biomedical AI
@@ -184,14 +185,37 @@ Failed snapshot writes remain pending for a later retry; settings take effect
 only after they are saved successfully. Input validation and trusted-frame
 checks protect the IPC boundary, and the renderer runs in Electron's sandbox.
 
-**Open existing folder** requires a Strain Co-Scientist project (`project.json`).
-A folder copy with the same project or study ID cannot replace an open project.
-If you move a project folder while the app is open, use **Open existing folder**
-to relink it at the new location and retry pending study saves.
-To copy a study into this workspace, export and import its `.scs` archive:
-import creates an independent project, carrying the host and pathway the study
-was saved with, and does not overwrite the source study.
-A study archive does not contain sibling studies or local attachments.
+### Project storage and recovery
+
+Each new project has a `project.json` manifest, a `studies/<folder>/study.json`
+file per study, and shared resources such as `knowledge/` and `literature/`.
+Keep project folders separate. The application checks for overlaps when opening
+and creating projects and checks for nested manifests before recursive deletion.
+
+- **Unlink** saves pending studies before removing the project from the list.
+  Use **Open existing folder** to reconnect it. If a folder moved during a
+  session, open its new location and retry any pending saves.
+- **Delete study** preserves the parent project and its shared resources.
+  Editing an older standalone project's metadata or deleting a study from it
+  upgrades its folder in place to the manifest layout.
+- **Import** creates an independent project from a `.scs` study archive.
+  The copy includes the study's saved plan, knowledge, and bibliography.
+  Sibling studies, local attachments, and conversations stay outside the archive.
+
+### Chat recovery
+
+Chat history lives in the application data directory. When SQLite is unavailable,
+the app writes JSON files under `chat/`. On the next startup with SQLite available,
+the app imports these files in one transaction. Existing SQLite messages take
+precedence when IDs match. After a successful import, the original directory
+is retained as `chat-recovered-<id>/`. Treat these backups as private conversation
+history. Deleting an imported conversation leaves the backup unchanged.
+
+If recovery fails, the original JSON files remain in place for a later retry.
+The conversation display loads recent messages, while branching uses the full
+saved history up to the selected message.
+
+### Automated checks
 
 The regression suite covers persistence failures, lifecycle races, renderer
 snapshot/event synchronization, invalid model output, tournament draws and

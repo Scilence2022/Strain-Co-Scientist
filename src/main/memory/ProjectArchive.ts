@@ -4,7 +4,6 @@ import type { LiteratureRecord } from '@shared/literature'
 import type { Store } from './Store'
 import type { KnowledgeEntries } from '../knowledge/KnowledgeEntries'
 import type { LiteratureLibrary } from '../reference/LiteratureLibrary'
-import { genId } from '../util/id'
 
 import { ARCHIVE_FORMAT, ARCHIVE_VERSION, archiveEnvelopeSchema } from './ProjectArchiveSchema'
 
@@ -75,9 +74,11 @@ export async function importProjectArchive(
   }
 
   const archive = validated.data as unknown as ProjectArchive
-  const newId = genId(12)
   const now = Date.now()
   const src = archive.snapshot
+  const { id: newId } = await store.createProject({
+    title: src.campaign.title, productTarget: src.campaign.productTarget
+  })
 
   const rebasedCampaign: Campaign = {
     ...structuredClone(src.campaign),
@@ -90,8 +91,8 @@ export async function importProjectArchive(
   // These identifiers belong to the source workspace, not to a standalone import.
   delete rebasedCampaign.studyFolderName
   delete rebasedCampaign.parentStudyId
-  store.upsertCampaign(rebasedCampaign)
   try {
+    store.upsertCampaign(rebasedCampaign)
     for (const d of src.designs ?? []) store.upsertDesign({ ...structuredClone(d), campaignId: newId })
     for (const r of src.reviews ?? []) store.addReview({ ...structuredClone(r), campaignId: newId })
     for (const m of src.matches ?? []) store.addMatch({ ...structuredClone(m), campaignId: newId })
@@ -133,6 +134,7 @@ export async function importProjectArchive(
       await store.withLiteratureDirectory(newId, async (_dir, writeIndex) => {
         await writeIndex(sanitizedPapers)
       })
+      store.syncLiteratureIndex(newId, sanitizedPapers)
       importedPapers = sanitizedPapers.length
     }
     return {

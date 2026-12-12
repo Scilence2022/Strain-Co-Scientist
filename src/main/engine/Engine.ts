@@ -439,8 +439,7 @@ export class Engine {
     this.fullText.forget(projectId)
     try {
       for (const study of studies) {
-        if (deleteFiles) await this.stopCampaign(study.id)
-        else await this.pauseCampaign(study.id)
+        await this.pauseCampaign(study.id)
       }
       await this.store.deleteProject(projectId, deleteFiles)
       for (const scopeId of chatScopes) {
@@ -552,22 +551,11 @@ export class Engine {
     const existing = this.store.getCampaign(id)
     this.planning.get(existing ? projectIdOf(existing) : id)?.abort()
     this.chat.cancelStream(id)
-    const projectId = existing?.projectId ?? id
-    const siblings = this.store.listCampaigns().filter((c) => c.id !== id && (c.projectId ?? c.id) === projectId)
-    if (siblings.length === 0 && !this.store.getProject(projectId)?.folderPath.includes('studies')) {
-      this.fullText.forget(id)
-    }
     try {
-      await this.stopCampaign(id)
-      const { grafted, removedProjectId } = await this.store.deleteCampaign(id)
+      await this.pauseCampaign(id)
+      const { grafted } = await this.store.deleteCampaign(id, { keepProject: true })
       this.chat.cancelStream(id, undefined, true)
       this.chat.emitCleared(id)
-      if (removedProjectId) {
-        const projectScope = chatScopeForProject(removedProjectId)
-        this.chat.cancelStream(projectScope, undefined, true)
-        this.chat.emitCleared(projectScope)
-        this.emit({ kind: 'project-deleted', projectId: removedProjectId })
-      }
       for (const child of grafted) this.emit({ kind: 'campaign-upsert', campaignId: child.id, campaign: child })
     } finally {
       this.deleting.delete(id)
@@ -1470,16 +1458,27 @@ export class Engine {
 
   async shutdown(): Promise<void> {
     this.closing = true
-    await this.chat.shutdown()
-    for (const controller of this.planning.values()) controller.abort()
-    const runs = [...this.running.entries()]
-    for (const [id, run] of runs) {
-      if (this.store.getCampaign(id)?.status === 'running') this.setStatus(id, 'paused')
-      run.supervisor.cancel()
+    try {
+      await this.chat.shutdown()
+      for (const controller of this.planning.values()) controller.abort()
+      const runs = [...this.running.entries()]
+      for (const [id, run] of runs) {
+        if (this.store.getCampaign(id)?.status === 'running') this.setStatus(id, 'paused')
+        run.supervisor.cancel()
+      }
+      await Promise.all(runs.map(([, run]) => run.done))
+      await Promise.allSettled([...this.planWrites.values()])
+      // A failed save leaves the window open. Keep services available for retry.
+      await this.store.flush()
+      await this.mcp.close()
+      await this.mcpExposure.close()
+      await this.store.close()
+    } catch (error) {
+      this.closing = false
+      if (this.store.getSettings().mcpServer.enabled && !this.mcpExposure.getStatus().running) {
+        await this.mcpExposure.configure(this.store.getSettings().mcpServer)
+      }
+      throw error
     }
-    await Promise.all(runs.map(([, run]) => run.done))
-    await this.mcp.close()
-    await this.mcpExposure.close()
-    await this.store.close()
   }
 }

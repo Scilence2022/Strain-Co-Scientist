@@ -369,7 +369,7 @@ export class ChatService {
   async duplicateConversation(conversationId: string, upToMessageId?: string): Promise<ChatConversation> {
     const source = this.deps.store.getChatConversation(conversationId)
     if (!source) throw new Error('Chat conversation not found')
-    const sourceMessages = this.deps.store.listChatMessages(source.scopeId, 500, conversationId)
+    const sourceMessages = this.deps.store.conversationHistory(source.scopeId, conversationId)
     let toCopy = sourceMessages
     if (upToMessageId) {
       const idx = sourceMessages.findIndex((m) => m.id === upToMessageId)
@@ -411,10 +411,7 @@ export class ChatService {
       ...(lastWithModel?.model ? { lastModel: lastWithModel.model } : {})
     }
 
-    await this.deps.store.upsertChatConversation(newConversation)
-    for (const msg of clonedMessages) {
-      await this.deps.store.upsertChatMessage(msg)
-    }
+    await this.deps.store.saveBranch(newConversation, clonedMessages)
     this.emitConversationUpsert(newConversation)
     return newConversation
   }
