@@ -5,15 +5,15 @@
  * retrieves the full state of every campaign (designs, reviews, tournament,
  * statistics, tasks, events) so long-horizon reasoning survives restarts.
  *
- * Backed by atomic JSON files under Electron's userData directory. An
- * in-memory cache front-runs reads; writes are debounced and flushed
- * atomically (temp file + rename). The repository surface is deliberately
- * narrow so it could later be swapped for SQLite without touching callers.
+ * Portable project folders hold manifests, study snapshots and shared assets.
+ * SQLite mirrors snapshots, indexes search records and stores chat history.
+ * Snapshot writes are debounced and serialized through the same queue as
+ * folder operations. JSON chat files are recovered when SQLite returns.
  */
 import { app } from 'electron'
 import { promises as fs } from 'node:fs'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type {
   ActivityEvent,
@@ -41,6 +41,7 @@ import type {
   UsageCounter,
   UsageTotals
 } from '@shared/domain'
+import { checkProjectLocation, checkRemoval, containsPath } from './ProjectFolders'
 import { genId } from '../util/id'
 import {
   DEFAULT_ASSISTANT_SETTINGS,
@@ -64,6 +65,7 @@ import {
   type SavedSecrets,
   type SecretCipher
 } from './SecretStore'
+import { recoverChatFiles } from './ChatRecovery'
 import { SqliteStorage, legacyConversationId } from './SqliteStorage'
 import {
   CHAT_ALL_SCOPES,
@@ -219,6 +221,7 @@ export class Store {
     mkdirSync(this.campaignsDir, { recursive: true })
     this.sqlite = SqliteStorage.open(this.root)
     this.loadAll()
+    if (this.sqlite) recoverChatFiles(this.chatDir, this.sqlite)
     this.sqlite?.recoverWorkspaceChatProjects((messages) => this.inferWorkspaceChatProject(messages))
   }
 
@@ -258,7 +261,7 @@ export class Store {
     const sqliteFiles = ['strain-co-scientist.db', 'strain-co-scientist.db-wal', 'strain-co-scientist.db-shm']
     const externalProjectDirs = Array.from(this.explicitProjectIds)
       .map((id) => this.projects.get(id)?.folderPath)
-      .filter((dir): dir is string => Boolean(dir) && !dir!.startsWith(this.root))
+      .filter((dir): dir is string => Boolean(dir) && !containsPath(this.root, dir!))
     const [sqliteSizes, campaignsDirBytes, externalBytes, totalInternalBytes] = await Promise.all([
       Promise.all(sqliteFiles.map((name) => safeFileSize(join(this.root, name)))),
       dirSizeBytes(this.campaignsDir),
@@ -500,6 +503,9 @@ export class Store {
     // Load legacy snapshots unless the user previously unlinked their folder.
     for (const dir of readdirSync(this.campaignsDir, { withFileTypes: true })) {
       if (!dir.isDirectory() || this.unlinkedLegacyProjects.has(dir.name)) continue
+      // A converted project is loaded through its registry entry, even when its
+      // original directory still lives under campaigns. Respect a later unlink.
+      if (existsSync(join(this.campaignsDir, dir.name, 'project.json'))) continue
       for (const snap of this.readLegacySnapshots(dir.name)) {
         if (this.unlinkedLegacyProjects.has(projectIdOf(snap.campaign))) continue
         const existing = this.cache.get(snap.campaign.id)
@@ -679,6 +685,7 @@ export class Store {
         folderPath = join(this.projectsRoot, uniqueFolderSlug(this.projectsRoot, title || productTarget, id))
       }
 
+      checkProjectLocation(folderPath, this.projects.values())
       await this.scaffoldProjectFolder(folderPath)
       folderPath = realpathSync(folderPath)
       const project: Project = {
@@ -693,8 +700,20 @@ export class Store {
       await this.atomicWrite(join(folderPath, 'project.json'), project)
       this.projects.set(id, project)
       this.explicitProjectIds.add(id)
-      this.sqlite?.upsertProject(project)
-      await this.persistProjectsRegistry()
+      try {
+        await this.persistProjectsRegistry()
+      } catch (error) {
+        this.projects.delete(id)
+        this.explicitProjectIds.delete(id)
+        // Leave any user-supplied folder intact. Remove only our new manifest.
+        await fs.rm(join(folderPath, 'project.json'), { force: true })
+        throw error
+      }
+      try {
+        this.sqlite?.upsertProject(project)
+      } catch (error) {
+        console.warn('Project registered, but the SQLite index could not be updated', error)
+      }
       return structuredClone(project)
     })
   }
@@ -711,10 +730,7 @@ export class Store {
         ...(patch.description !== undefined ? { description: patch.description.trim() || undefined } : {}),
         updatedAt: Math.max(Date.now(), existing.updatedAt + 1)
       }
-      if (!this.explicitProjectIds.has(projectId)) {
-        this.projects.set(projectId, updated)
-        return structuredClone(updated)
-      }
+      await this.ensureProjectManifest(existing)
 
       // The portable manifest is authoritative. Do not show an edit that failed
       // to reach disk, or recreate a removed folder while saving metadata.
@@ -770,22 +786,24 @@ export class Store {
         const matchesProject = isExplicit
           ? lstatSync(metaPath, { throwIfNoEntry: false })?.isFile() && JSON.parse(readFileSync(metaPath, 'utf8'))?.id === projectId
           : actual === join(realpathSync(this.campaignsDir), projectId)
-        const nestedPath = (target: string) => {
-          const rel = relative(actual, realpathSync(target))
-          return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`)
-        }
-        if (lstatSync(project.folderPath).isSymbolicLink() || !matchesProject || nestedPath(this.root) ||
-            this.listProjects().some((other) => other.id !== projectId && existsSync(other.folderPath) && nestedPath(other.folderPath))) {
+        if (lstatSync(project.folderPath).isSymbolicLink() || !matchesProject || containsPath(actual, realpathSync(this.root))) {
           throw new Error('Cannot safely delete this project folder. Unlink it without deleting files instead.')
         }
+        await checkRemoval(actual, this.projects.values(), projectId)
         // Do not unlink the project in the app if deleting the folder fails.
         await fs.rm(actual, { recursive: true, force: true })
       }
-      if (!deleteFiles && !isExplicit) {
-        // Legacy folders are automatically discovered on startup. Save their
-        // pending studies and record the unlink before dropping the local index.
-        for (const snap of studies) await this.persistCampaignSnapshot(snap, project)
-        await this.setLegacyProjectLinked(projectId, false)
+      if (!deleteFiles) {
+        // Already inside the write queue. Awaiting flush() here would deadlock.
+        if (isExplicit && this.dirtyProjects.has(projectId)) await this.commitProject(project)
+        const revisions = studies.map(snapshotRevision)
+        for (const snap of studies) {
+          if (!isExplicit || this.dirty.has(snap.campaign.id)) await this.persistCampaignSnapshot(snap, project)
+        }
+        if (studies.some((snap, index) => snapshotRevision(snap) !== revisions[index])) {
+          throw new Error('Studies changed while saving. Retry unlinking the project.')
+        }
+        if (!isExplicit) await this.setLegacyProjectLinked(projectId, false)
       }
       const chatScopes = new Set([projectId, chatScopeForProject(projectId), ...studyIds])
       if (!this.sqlite) {
@@ -856,6 +874,7 @@ export class Store {
         ...readPlan(raw)
       }
 
+      checkProjectLocation(resolved, this.projects.values(), project.id)
       // Preflight every managed path and study before updating any project metadata.
       for (const sub of PROJECT_SUBDIRS) {
         const info = lstatSync(join(resolved, sub), { throwIfNoEntry: false })
@@ -1034,6 +1053,50 @@ export class Store {
     }
   }
 
+  /** Older standalone imports stored their only study at the root. Give the
+   * project its own lifetime before editing it or removing its final study. */
+  private async ensureProjectManifest(project: Project): Promise<void> {
+    if (this.explicitProjectIds.has(project.id)) return
+    const root = project.folderPath
+    const manifest = join(root, 'project.json')
+    if (lstatSync(manifest, { throwIfNoEntry: false })) throw new Error('Project folder already contains a manifest')
+    await this.ensureDirectory(root)
+    for (const sub of PROJECT_SUBDIRS) await this.ensureDirectory(join(root, sub))
+    const original = this.cache.get(project.id)
+    let created: string | undefined
+    let folderName: string | undefined
+    try {
+      if (original) {
+        const existing = this.ownedStudyDirectory(project, original.campaign)
+        folderName = existing ? basename(existing) : this.allocateStudyFolder(project, original.campaign)
+        const directory = join(root, 'studies', folderName)
+        if (!existing) {
+          await fs.mkdir(directory, { mode: 0o700 })
+          created = directory
+        }
+        const staged = structuredClone(original)
+        staged.campaign.studyFolderName = folderName
+        await this.atomicWrite(join(directory, 'study.json'), staged)
+      }
+      // Until registration succeeds the original snapshot remains recoverable.
+      this.explicitProjectIds.add(project.id)
+      await this.persistProjectsRegistry()
+      await this.atomicWrite(manifest, project)
+    } catch (error) {
+      if (this.explicitProjectIds.delete(project.id)) await this.persistProjectsRegistry().catch(() => {})
+      if (created) {
+        await fs.rm(join(created, 'study.json'), { force: true })
+        await fs.rmdir(created)
+      }
+      throw error
+    }
+    if (original) {
+      original.campaign.studyFolderName = folderName
+      this.markDirty(project.id)
+    }
+    await fs.rm(join(root, 'snapshot.json'), { force: true })
+  }
+
   private requireProjectManifest(project: Project): string {
     const manifest = join(project.folderPath, 'project.json')
     if (!lstatSync(project.folderPath, { throwIfNoEntry: false })?.isDirectory() ||
@@ -1149,35 +1212,34 @@ export class Store {
    * re-attached to the deleted study's parent (or becomes a top-level study),
    * and the re-attached studies are returned so callers can announce them.
    */
-  async deleteCampaign(id: string): Promise<{ grafted: Campaign[]; removedProjectId?: string }> {
+  async deleteCampaign(id: string, { keepProject = false } = {}): Promise<{ grafted: Campaign[]; removedProjectId?: string }> {
     this.assertId(id)
     return this.enqueue(async () => {
       const snap = this.cache.get(id)
-      const projectId = snap?.campaign.projectId ?? id
+      if (!snap) return { grafted: [] }
+      const projectId = snap.campaign.projectId ?? id
       const project = this.projects.get(projectId)
+      if (keepProject && project) await this.ensureProjectManifest(project)
       const isExplicit = this.explicitProjectIds.has(projectId)
       const remainingSiblings = Array.from(this.cache.values()).filter(
         (s) => s.campaign.id !== id && (s.campaign.projectId ?? s.campaign.id) === projectId
       ).length
       const grafted: Campaign[] = []
-      const grandparentId = snap?.campaign.parentStudyId
-      for (const other of this.cache.values()) {
-        if (other.campaign.parentStudyId !== id) continue
-        if (grandparentId) other.campaign.parentStudyId = grandparentId
-        else delete other.campaign.parentStudyId
-        grafted.push(structuredClone(other.campaign))
-        this.markDirty(other.campaign.id)
-      }
-
       const preserveKnowledge = isExplicit || remainingSiblings > 0
-      const removedProjectId = project && snap && !preserveKnowledge ? projectId : undefined
+      const removedProjectId = project && !preserveKnowledge ? projectId : undefined
       const removedProjectScope = removedProjectId ? chatScopeForProject(removedProjectId) : undefined
-      if (project && snap) {
+      if (project) {
         const studyDir = this.ownedStudyDirectory(project, snap.campaign)
-        if (studyDir) await fs.rm(studyDir, { recursive: true, force: true })
+        if (studyDir) {
+          await checkRemoval(studyDir, this.projects.values())
+          await fs.rm(studyDir, { recursive: true, force: true })
+        }
         if (!isExplicit && id === projectId) {
           if (preserveKnowledge) await fs.rm(join(project.folderPath, 'snapshot.json'), { force: true })
-          else await fs.rm(project.folderPath, { recursive: true, force: true })
+          else if (existsSync(project.folderPath)) {
+            await checkRemoval(project.folderPath, this.projects.values(), projectId)
+            await fs.rm(project.folderPath, { recursive: true, force: true })
+          }
         }
       }
       await fs.rm(join(this.chatDir, `${id}.json`), { force: true })
@@ -1207,6 +1269,15 @@ export class Store {
           await this.atomicWrite(join(this.chatDir, 'conversations.json'), Array.from(convs.values()))
         }
       }
+      const grandparentId = snap.campaign.parentStudyId
+      for (const other of this.cache.values()) {
+        if (other.campaign.parentStudyId !== id) continue
+        if (grandparentId) other.campaign.parentStudyId = grandparentId
+        else delete other.campaign.parentStudyId
+        grafted.push(structuredClone(other.campaign))
+        this.markDirty(other.campaign.id)
+      }
+
       this.dirty.delete(id)
       return { grafted, removedProjectId }
     })
@@ -1288,7 +1359,11 @@ export class Store {
   searchGlobal(query: string, opts: GlobalSearchOptions = {}): GlobalSearchHit[] {
     if (this.sqlite) {
       const campaign = opts.campaignId ? this.getCampaign(opts.campaignId) : undefined
-      return this.sqlite.searchGlobal(query, { ...opts, projectId: campaign ? projectIdOf(campaign) : undefined })
+      const hits = this.sqlite.searchGlobal(query, { ...opts, projectId: campaign ? projectIdOf(campaign) : undefined })
+      for (const hit of hits) {
+        if (hit.owner.kind === 'project') hit.campaignTitle = this.projects.get(hit.owner.id)?.title ?? hit.campaignTitle
+      }
+      return hits
     }
     const needle = query.trim().toLowerCase()
     if (opts.kind && opts.kind !== 'design') return []
@@ -1685,6 +1760,33 @@ export class Store {
     })
   }
 
+  /** Branching requires the entire prefix, independent of the UI history window. */
+  conversationHistory(scopeId: string, conversationId: string): ChatMessage[] {
+    this.assertChatScopeId(scopeId)
+    this.assertId(conversationId)
+    if (this.sqlite) return this.sqlite.conversationHistory(scopeId, conversationId)
+    return structuredClone(this.readChatFallback(scopeId).filter(
+      (message) => (message.conversationId || legacyConversationId(scopeId)) === conversationId
+    ))
+  }
+
+  async saveBranch(conversation: ChatConversation, messages: ChatMessage[]): Promise<void> {
+    this.assertChatScopeId(conversation.scopeId)
+    this.assertId(conversation.id)
+    if (this.sqlite) return this.sqlite.saveBranch(conversation, messages)
+    await this.enqueue(async () => {
+      const { scopeId } = conversation
+      const list = [...this.readChatFallback(scopeId), ...messages]
+      const conversations = new Map(this.readConversationsFallback())
+      conversations.set(conversation.id, conversation)
+      await fs.mkdir(this.chatDir, { recursive: true, mode: 0o700 })
+      await this.atomicWrite(join(this.chatDir, `${scopeId}.json`), list)
+      this.chatFallbackCache.set(scopeId, list)
+      await this.atomicWrite(join(this.chatDir, 'conversations.json'), [...conversations.values()])
+      this.chatConvFallbackCache = conversations
+    })
+  }
+
   listChatMessages(scopeId: string, limit = 200, conversationId?: string): ChatMessage[] {
     this.assertChatScopeId(scopeId)
     if (conversationId) this.assertId(conversationId)
@@ -1720,10 +1822,9 @@ export class Store {
       const idx = list.findIndex((m) => m.id === copy.id)
       if (idx >= 0) list[idx] = copy
       else list.push(copy)
-      const trimmed = list.slice(-500)
-      this.chatFallbackCache.set(copy.scopeId, trimmed)
       await fs.mkdir(this.chatDir, { recursive: true, mode: 0o700 })
-      await this.atomicWrite(join(this.chatDir, `${copy.scopeId}.json`), trimmed)
+      await this.atomicWrite(join(this.chatDir, `${copy.scopeId}.json`), list)
+      this.chatFallbackCache.set(copy.scopeId, list)
     })
   }
 

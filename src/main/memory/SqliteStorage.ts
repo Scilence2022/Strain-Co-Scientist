@@ -123,6 +123,10 @@ export class SqliteStorage {
         entry_json TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS recovered_chat_batches (
+        digest TEXT PRIMARY KEY
+      );
+
       CREATE TABLE IF NOT EXISTS chat_conversations (
         id TEXT PRIMARY KEY,
         scope_id TEXT NOT NULL,
@@ -732,9 +736,54 @@ export class SqliteStorage {
     })
   }
 
+  /** Never replace an existing SQLite record with a stale fallback copy. */
+  importChats(conversations: ChatConversation[], messages: ChatMessage[]): void {
+    // The process can exit after commit but before the JSON directory is archived.
+    const digest = createHash('sha256').update(JSON.stringify([conversations, messages])).digest('hex')
+    this.runTransaction(() => {
+      if (this.db.prepare('SELECT 1 FROM recovered_chat_batches WHERE digest = ?').get(digest)) return
+      this.db.prepare('INSERT INTO recovered_chat_batches (digest) VALUES (?)').run(digest)
+      const known = this.db.prepare('SELECT conversation_id FROM chat_messages WHERE id = ?')
+      for (const conversation of conversations) {
+        const existing = this.getChatConversation(conversation.id)
+        if (!existing) this.upsertChatConversation(conversation)
+        else if (existing.scopeId !== conversation.scopeId) throw new Error('Conflicting chat scopes')
+      }
+      for (const message of messages) {
+        const existing = known.get(message.id)
+        if (!existing) this.upsertChatMessage(message)
+        else if (existing.conversation_id !== message.conversationId) throw new Error('Conflicting chat messages')
+      }
+      for (const { id } of conversations) {
+        const conversation = this.getChatConversation(id)!
+        const [last] = this.listChatMessages(conversation.scopeId, 1, id)
+        this.upsertChatConversation({
+          ...conversation,
+          messageCount: this.countChatMessages(id),
+          updatedAt: Math.max(conversation.updatedAt, last?.createdAt ?? 0),
+          lastMessagePreview: last?.content.replace(/\s+/g, ' ').trim().slice(0, 120)
+        })
+      }
+    })
+  }
+
+  saveBranch(conversation: ChatConversation, messages: ChatMessage[]): void {
+    this.runTransaction(() => {
+      this.upsertChatConversation(conversation)
+      for (const message of messages) this.upsertChatMessage(message)
+    })
+  }
+
+  conversationHistory(scopeId: string, conversationId: string): ChatMessage[] {
+    return this.readMessages(scopeId, -1, conversationId)
+  }
+
   listChatMessages(scopeId: string, limit = 200, conversationId?: string): ChatMessage[] {
     if (this.closed) return []
-    const bounded = Math.max(1, Math.min(500, Math.floor(limit)))
+    return this.readMessages(scopeId, Math.max(1, Math.min(500, Math.floor(limit))), conversationId)
+  }
+
+  private readMessages(scopeId: string, bounded: number, conversationId?: string): ChatMessage[] {
     const rows = conversationId
       ? this.db.prepare(`
           SELECT message_json FROM chat_messages
