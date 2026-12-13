@@ -2,7 +2,20 @@
  * Design tokens — a calm, professional "scientific workstation" palette.
  * Restrained: ink/slate neutrals, one muted teal accent, no gradients or neon.
  */
-:root {
+:root,
+.theme-sample[data-theme='dark'] {
+  color-scheme: dark;
+  --action: #56d5c2;
+  --action-hover: #78e2d1;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --motion-fast: 140ms ease;
+  --control-height: 34px;
+  --panel-shadow: 0 2px 5px rgb(0 0 0 / 12%);
   /* Surfaces (dark ink) */
   --bg-app: #0f141a;
   --bg-surface: #151c24;
@@ -19,7 +32,7 @@
   /* Text */
   --text: #e6edf3;
   --text-muted: #9bacbb;
-  --text-faint: #6b7c8c;
+  --text-faint: #91a4b6;
   --text-inverse: #0f141a;
 
   /* Accent — muted teal */
@@ -46,9 +59,9 @@
     sans-serif;
   --font-mono: 'SF Mono', ui-monospace, 'JetBrains Mono', 'Menlo', Consolas, monospace;
 
-  --fs-xs: 11px;
-  --fs-sm: 12px;
-  --fs-base: 13px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 14px;
   --fs-md: 14px;
   --fs-lg: 16px;
   --fs-xl: 20px;
@@ -56,8 +69,8 @@
 
   /* Radius / spacing */
   --r-sm: 4px;
-  --r-md: 6px;
-  --r-lg: 10px;
+  --r-md: 8px;
+  --r-lg: 12px;
   --r-xl: 14px;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
@@ -75,16 +88,21 @@
   --graph-bg: #e8edf2;
 
   --sidebar-w: 216px;
-  --topbar-h: 52px;
+  --topbar-h: 60px;
 }
 
 /*
  * Light theme — a clean, paper-bright "lab notebook" palette. The teal accent
  * carries over; surfaces invert to off-white with soft slate borders.
  */
-:root[data-theme='light'] {
+:root[data-theme='light'],
+.theme-sample[data-theme='light'] {
+  color-scheme: light;
+  --action: #086e65;
+  --action-hover: #055d56;
+  --panel-shadow: 0 2px 5px rgb(28 52 73 / 5%);
   /* Surfaces */
-  --bg-app: #eef1f4;
+  --bg-app: #f2f5f8;
   --bg-surface: #ffffff;
   --bg-surface-2: #f6f8fa;
   --bg-elevated: #eef2f6;
@@ -103,8 +121,8 @@
   --text-inverse: #ffffff;
 
   /* Accent — same muted teal, tuned for white backgrounds */
-  --accent: #2a9d8f;
-  --accent-strong: #1c8073;
+  --accent: #10796f;
+  --accent-strong: #09695f;
   --accent-dim: #2a7d74;
   --accent-wash: rgba(42, 157, 143, 0.12);
 

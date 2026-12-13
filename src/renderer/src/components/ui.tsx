@@ -117,10 +117,10 @@ export function Empty({
   action?: JSX.Element
 }): JSX.Element {
   return (
-    <div className="empty">
-      {icon}
-      <div style={{ fontSize: 'var(--fs-md)', color: 'var(--text-muted)' }}>{title}</div>
-      {hint && <div style={{ maxWidth: 420 }}>{hint}</div>}
+    <div className="empty empty-state">
+      {icon && <div className="empty-icon">{icon}</div>}
+      <div className="empty-title">{title}</div>
+      {hint && <div className="empty-hint">{hint}</div>}
       {action && <div style={{ marginTop: 4 }}>{action}</div>}
     </div>
   )
