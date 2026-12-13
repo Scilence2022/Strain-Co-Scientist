@@ -751,6 +751,8 @@ export const en = {
 
   'monitor.agentUtilizationWorkerTasks': 'Agent utilization (worker tasks)',
   'monitor.awaitingMeasuredValues': 'awaiting measured values',
+  'monitor.topRanked': 'Top-ranked design',
+  'monitor.frontier': 'Quality of the frontier',
   'monitor.bestElo': 'Best Elo',
   'monitor.confirmed': 'Confirmed',
   'monitor.createAStrainEngineeringCampaignTo': 'Create a strain-engineering campaign to begin generating, reviewing, and ranking designs.',

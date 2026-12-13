@@ -754,6 +754,8 @@ export const zhCN = {
 
   'monitor.agentUtilizationWorkerTasks': '智能体工作负载',
   'monitor.awaitingMeasuredValues': '等待实测数据',
+  'monitor.topRanked': '排名第一的设计',
+  'monitor.frontier': '前十名设计的平均水平',
   'monitor.bestElo': '最高 Elo',
   'monitor.confirmed': '已证实',
   'monitor.createAStrainEngineeringCampaignTo': '创建菌株工程研究项目，开始生成、评审和排序设计方案。',

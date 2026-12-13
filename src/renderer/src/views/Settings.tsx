@@ -589,13 +589,19 @@ function AppearanceTab({
               type="button"
               role="radio"
               aria-checked={draft.ui.theme === opt.value}
-              className={`btn${draft.ui.theme === opt.value ? ' btn-primary' : ''}`}
+              className="theme-option"
               onClick={() => {
                 patch((d) => (d.ui.theme = opt.value))
                 setSettingsThemePreview(opt.value)
               }}
             >
-              {t(opt.label)}
+              <span className="theme-sample" data-theme={opt.value} aria-hidden="true">
+                <span /><span /><span />
+              </span>
+              <span className="row">
+                {t(opt.label)}
+                {draft.ui.theme === opt.value && <IconCheck size={15} />}
+              </span>
             </button>
           ))}
         </div>

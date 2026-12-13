@@ -24,10 +24,12 @@ export function Dashboard(): JSX.Element {
           icon={<IconBeaker size={36} />}
           title={t('common.noCampaignSelected')}
           hint={t('monitor.createAStrainEngineeringCampaignTo')}
+          action={
+            <button className="btn btn-primary" onClick={() => setView('campaigns')}>
+              {t('monitor.goToCampaigns')}
+            </button>
+          }
         />
-        <div className="row" style={{ justifyContent: 'center' }}>
-          <button className="btn btn-primary" onClick={() => setView('campaigns')}>{t('monitor.goToCampaigns')}</button>
-        </div>
       </div>
     )
   }
@@ -76,15 +78,15 @@ export function Dashboard(): JSX.Element {
   const maxAgent = Math.max(1, ...agentCounts.values())
 
   return (
-    <div className="page col gap-lg">
-      <div className="grid grid-4">
+    <div className="page col gap-lg monitor">
+      <div className="grid monitor-stats">
         <Stat label={t('monitor.designsActive')} value={active.length} sub={t('monitor.totalGenerated', { count: designs.length })} />
-        <Stat label={t('monitor.bestElo')} value={bestElo} sub="Top-ranked design" />
-        <Stat label={t('monitor.top10AvgElo')} value={top10avg} sub="Quality of the frontier" />
+        <Stat label={t('monitor.bestElo')} value={bestElo} sub={t('monitor.topRanked')} />
+        <Stat label={t('monitor.top10AvgElo')} value={top10avg} sub={t('monitor.frontier')} />
         <Stat label={t('monitor.tournamentMatches')} value={matches.length} sub={t('monitor.reviews', { count: reviews.length })} />
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: '1.7fr 1fr' }}>
+      <div className="grid monitor-panels monitor-trend">
         <div className="card pad-lg">
           <div className="card-head">
             <div className="card-title">{t('monitor.eloOverComputeTestTimeScaling')}</div>
@@ -153,7 +155,7 @@ export function Dashboard(): JSX.Element {
         </div>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+      <div className="grid monitor-panels">
         <div className="card">
           <div className="section-title">{t('monitor.designsByStatus')}</div>
           <StackBar segments={statusSegments} />
@@ -185,7 +187,7 @@ export function Dashboard(): JSX.Element {
       </div>
 
       {(results.length > 0 || measuredCount > 0) && (
-        <div className="grid" style={{ gridTemplateColumns: '1.4fr 1fr' }}>
+        <div className="grid monitor-panels monitor-results">
           <div className="card">
             <div className="card-head">
               <div className="card-title">{t('monitor.predictionCalibration')}</div>
@@ -216,7 +218,7 @@ export function Dashboard(): JSX.Element {
         </div>
       )}
 
-      <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+      <div className="grid monitor-panels">
         <div className="card">
           <div className="card-head">
             <div className="card-title">{t('monitor.workerQueue')}</div>
