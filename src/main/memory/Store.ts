@@ -67,6 +67,7 @@ import {
 } from './SecretStore'
 import { recoverChatFiles } from './ChatRecovery'
 import { SqliteStorage, legacyConversationId } from './SqliteStorage'
+import { knowledgeDocument, literatureDocument, searchDocuments, studyDocuments, type SearchDocument } from './GlobalSearch'
 import {
   CHAT_ALL_SCOPES,
   CHAT_WORKSPACE_SCOPE,
@@ -208,6 +209,8 @@ export class Store {
   private cipher: SecretCipher
   private savedSecrets: SavedSecrets = new Map()
   private sqlite: SqliteStorage | null
+  /** Only populated without SQLite. Searches never read project files on the UI request path. */
+  private searchAssets = new Map<string, SearchDocument[]>()
 
   constructor(rootOverride?: string, cipher: SecretCipher = electronSecretCipher()) {
     this.cipher = cipher
@@ -823,6 +826,8 @@ export class Store {
         this.sqlite?.deleteCampaign(sid, false)
         await fs.rm(join(this.chatDir, `${sid}.json`), { force: true }).catch(() => {})
       }
+      this.searchAssets.delete(`knowledge:${projectId}`)
+      this.searchAssets.delete(`literature:${projectId}`)
       this.projects.delete(projectId)
       this.explicitProjectIds.delete(projectId)
       this.dirtyProjects.delete(projectId)
@@ -976,7 +981,7 @@ export class Store {
     this.indexProjectLiterature(project)
   }
 
-  /** Mirror a project folder's saved knowledge entries into the SQLite search index. */
+  /** Mirror a project folder's saved knowledge entries for cross-project search. */
   private indexProjectKnowledge(project: Project): void {
     try {
       if (!lstatSync(project.folderPath, { throwIfNoEntry: false })?.isDirectory()) return
@@ -988,7 +993,6 @@ export class Store {
   }
 
   private indexKnowledgeFile(file: string, scope: 'project' | 'shared', ownerId: string): void {
-    if (!this.sqlite) return
     try {
       this.syncKnowledgeIndex(scope, ownerId, readKnowledgeFile(file))
     } catch (error) {
@@ -997,7 +1001,6 @@ export class Store {
   }
 
   private indexProjectLiterature(project: Project): void {
-    if (!this.sqlite) return
     try {
       this.syncLiteratureIndex(project.id, readLiteratureFile(join(project.folderPath, 'literature', 'index.json')))
     } catch (error) {
@@ -1245,6 +1248,8 @@ export class Store {
       await fs.rm(join(this.chatDir, `${id}.json`), { force: true })
       if (removedProjectId && removedProjectScope) {
         await fs.rm(join(this.chatDir, `${removedProjectScope}.json`), { force: true })
+        this.searchAssets.delete(`knowledge:${removedProjectId}`)
+        this.searchAssets.delete(`literature:${removedProjectId}`)
         this.projects.delete(removedProjectId)
         this.chatFallbackCache.delete(removedProjectScope)
         this.sqlite?.deleteProject(removedProjectId)
@@ -1318,7 +1323,7 @@ export class Store {
     })
   }
 
-  /** Mirror knowledge entries into the SQLite FTS5 index for cross-project search. */
+  /** Mirror knowledge entries for cross-project search. */
   syncKnowledgeIndex(tierScope: 'project' | 'shared', idOrCampaignId: string, entries: KnowledgeEntry[]): void {
     const ownerId = tierScope === 'shared'
       ? '__shared__'
@@ -1333,13 +1338,16 @@ export class Store {
       ? 'Shared knowledge'
       : this.projects.get(ownerId)?.title ?? this.cache.get(idOrCampaignId)?.campaign.title ?? ownerId
     try {
-      this.sqlite?.syncKnowledgeEntries(tierScope, ownerId, title, entries)
+      if (this.sqlite) this.sqlite.syncKnowledgeEntries(tierScope, ownerId, title, entries)
+      else this.searchAssets.set(`knowledge:${ownerId}`, entries.map((entry) => knowledgeDocument(
+        entry, ownerId, title, tierScope === 'project' ? 'project' : entry.tier === 'lab' ? 'lab' : 'chassis'
+      )))
     } catch (err) {
-      console.error('Could not sync knowledge index to SQLite', err)
+      console.error('Could not update the knowledge search index', err)
     }
   }
 
-  /** Mirror a project's literature records into the SQLite FTS5 index for cross-project search. */
+  /** Mirror a project's literature records for cross-project search. */
   syncLiteratureIndex(idOrCampaignId: string, records: LiteratureRecord[]): void {
     let ownerId: string
     try {
@@ -1349,46 +1357,34 @@ export class Store {
     }
     const title = this.projects.get(ownerId)?.title ?? this.cache.get(idOrCampaignId)?.campaign.title ?? ownerId
     try {
-      this.sqlite?.syncLiteratureEntries(ownerId, title, records)
+      if (this.sqlite) this.sqlite.syncLiteratureEntries(ownerId, title, records)
+      else this.searchAssets.set(`literature:${ownerId}`, records.map((record) => literatureDocument(record, ownerId, title)))
     } catch (err) {
-      console.error('Could not sync literature index to SQLite', err)
+      console.error('Could not update the literature search index', err)
     }
   }
 
   /** Cross-project full-text search via SQLite FTS5 (falls back to in-memory scan). */
   searchGlobal(query: string, opts: GlobalSearchOptions = {}): GlobalSearchHit[] {
-    if (this.sqlite) {
-      const campaign = opts.campaignId ? this.getCampaign(opts.campaignId) : undefined
-      const hits = this.sqlite.searchGlobal(query, { ...opts, projectId: campaign ? projectIdOf(campaign) : undefined })
-      for (const hit of hits) {
-        if (hit.owner.kind === 'project') hit.campaignTitle = this.projects.get(hit.owner.id)?.title ?? hit.campaignTitle
-      }
-      return hits
-    }
-    const needle = query.trim().toLowerCase()
-    if (opts.kind && opts.kind !== 'design') return []
-    const limit = Math.max(1, Math.min(100, opts.limit ?? 30))
-    const hits: GlobalSearchHit[] = []
-    for (const snap of this.cache.values()) {
-      if (opts.campaignId && snap.campaign.id !== opts.campaignId) continue
-      for (const d of snap.designs) {
-        const text = `${d.title}\n${d.summary}\n${d.mechanism}`
-        if (text.toLowerCase().includes(needle)) {
-          hits.push({
-            recordId: d.id,
-            kind: 'design',
-            owner: { kind: 'study', id: snap.campaign.id },
-            campaignId: snap.campaign.id,
-            campaignTitle: snap.campaign.title,
-            title: d.title,
-            snippet: d.summary.slice(0, 200),
-            score: 1
-          })
-          if (hits.length >= limit) return hits
-        }
-      }
+    const campaign = opts.campaignId ? this.getCampaign(opts.campaignId) : undefined
+    const options = { ...opts, projectId: campaign ? projectIdOf(campaign) : undefined }
+    const hits = this.sqlite
+      ? this.sqlite.searchGlobal(query, options)
+      : searchDocuments(this.searchableRecords(opts), query, options)
+    for (const hit of hits) {
+      if (hit.owner.kind === 'project') hit.campaignTitle = this.projects.get(hit.owner.id)?.title ?? hit.campaignTitle
     }
     return hits
+  }
+
+  private *searchableRecords(opts: GlobalSearchOptions): Generator<SearchDocument> {
+    if (!opts.kind || opts.kind === 'knowledge' || opts.kind === 'literature') {
+      for (const docs of this.searchAssets.values()) yield* docs
+    }
+    if (opts.kind === 'knowledge' || opts.kind === 'literature' || opts.knowledgeStatus || opts.knowledgeTier) return
+    for (const snap of this.cache.values()) {
+      if (!opts.campaignId || snap.campaign.id === opts.campaignId) yield* studyDocuments(snap)
+    }
   }
 
   /** Keep library file operations ordered with project deletion and snapshot writes. */

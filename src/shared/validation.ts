@@ -9,7 +9,7 @@ import type { IpcApiChannel } from './ipc'
 import { GEM_MODEL_HOSTS } from './gemModels'
 import { MAX_COMPLETION_TIMEOUT_SECONDS, MIN_COMPLETION_TIMEOUT_SECONDS, PROVIDER_IDS } from './providers'
 import { citationReviewInputSchema } from './citationReview'
-import { knowledgeEntryInputSchema } from './knowledge'
+import { knowledgeEntryInputSchema, knowledgeEntryStatuses, knowledgeEntryTiers } from './knowledge'
 import { plasmidInputSchema, projectStrainInputSchema } from './projectAssets'
 import {
   MAX_LITERATURE_COLLECTION_LIMIT, literatureCandidateSchema, literatureEditSchema,
@@ -381,6 +381,9 @@ export const ipcArguments = {
     z.tuple([z.string().trim().max(300), z.object({
       campaignId: id.optional(),
       kind: z.enum(['design', 'review', 'result', 'roadmap', 'knowledge', 'literature']).optional(),
+      knowledgeStatus: z.enum(knowledgeEntryStatuses).optional(),
+      knowledgeTier: z.enum(knowledgeEntryTiers).optional(),
+      offset: integer(0, Number.MAX_SAFE_INTEGER).optional(),
       limit: integer(1, 100).optional()
     }).optional()])
   ]),

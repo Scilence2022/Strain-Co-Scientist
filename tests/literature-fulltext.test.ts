@@ -68,6 +68,17 @@ describe('literature full-text index', () => {
     }
   })
 
+  it('requires an actual passage match and checks the complete Chinese phrase', async () => {
+    const [record] = await library.save('one', {
+      title: 'Archive summary', fullText: '质量校准与准验记录。\n\n第二份校准验收记录。'
+    })
+    expect((await fullText.search('one', 'archive')).matches).toEqual([])
+    expect((await fullText.search('one', 'archive 校准验')).matches).toEqual([{
+      recordId: record.id,
+      hits: [expect.objectContaining({ passage: '第二份校准验收记录。', terms: ['校准验'] })]
+    }])
+  })
+
   it('extracts each attachment once and returns the best passages of a record', async () => {
     const [record] = await library.save('one', {
       title: 'Lactate dehydrogenase regulation', doi: '10.1/ldha',
