@@ -260,6 +260,15 @@ record type. Each result shows the passage that matched and opens the
 corresponding source record, including older roadmaps. The list displays design
 evidence grades, excluded experiment results, and AI-generated syntheses.
 
+Choose **All projects & shared lab** to browse the latest records or search
+across projects. Choose **Review** to browse reviews separately. Use **Show more
+records** to continue beyond the first page. In either scope, selecting the
+knowledge entry record type lets you filter by status and sharing tier. The
+cross-project index searches literature metadata. Select the current project
+to search inside its attachments. When SQLite is unavailable, cross-project
+search scans the same six record types in memory and gives title matches more
+weight than body matches. Relevance order can differ from SQLite.
+
 [MiniSearch](https://github.com/lucaong/minisearch) builds the index locally from
 the project's records. Existing project records are searchable offline without a
 separate service. Literature is indexed by title, author, year, and DOI, and the

@@ -6,7 +6,7 @@ import type {
   LiteratureAttachment, LiteratureFullTextResult, LiteratureFullTextStatus,
   LiteraturePassageHit, LiteraturePassageMatch
 } from '@shared/literature'
-import { prefixSearch, splitPassages, tokenize } from '@shared/knowledgeText'
+import { passageTermsFor, prefixSearch, splitPassages, tokenize } from '@shared/knowledgeText'
 import type { Store } from '../memory/Store'
 import { attachmentFile, readIndex } from './LiteratureLibrary'
 import { extractAttachmentText, MAX_EXTRACTED_CHARS } from './literatureText'
@@ -107,8 +107,12 @@ export class LiteratureFullText {
     if (!state) return { matches: [], status: { total: 0, indexed: 0, unreadable: 0 } }
     const results = query.trim() ? state.index.search(query) : []
     const grouped = new Map<string, LiteraturePassageMatch>()
-    for (const { id, terms } of results) {
+    const passageTerms = passageTermsFor(query)
+    for (const { id, match } of results) {
       const doc = state.docs.get(id)!
+      const terms = passageTerms(doc.text, [doc.title], match)
+      // A metadata-only hit cannot supply a passage from the attachment.
+      if (!terms?.length) continue
       const hit: LiteraturePassageHit = { fileId: doc.fileId, name: doc.fileName, passage: doc.text, terms }
       const group = grouped.get(doc.recordId)
       if (group) {

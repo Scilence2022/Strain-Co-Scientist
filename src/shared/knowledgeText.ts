@@ -5,7 +5,7 @@
 export type KnowledgeExcerpt = { parts: { text: string; match: boolean }[] }
 
 /** The words of a text after Unicode normalization: Han runs, or runs of other letters, digits and marks. */
-function wordsOf(text: string): string[] {
+export function wordsOf(text: string): string[] {
   return text.normalize('NFKC').match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}\p{M}])+/gu) ?? []
 }
 
@@ -17,6 +17,23 @@ export function tokenize(text: string): string[] {
     const pairs = characters.slice(1).map((character, index) => characters[index] + character)
     return [...characters, ...pairs]
   })
+}
+
+/** A bigram index can match scattered pairs. Verify each Han run within one
+ * field and highlight the complete phrase, without marking isolated characters. */
+export function passageTermsFor(query: string) {
+  const phrases = wordsOf(query).filter((word) => /^\p{Script=Han}/u.test(word))
+  return (body: string, other: string[], match: Record<string, string[]>): string[] | undefined => {
+    const terms = Object.keys(match).filter((term) => match[term].includes('text') && !/^\p{Script=Han}/u.test(term))
+    if (!phrases.length) return terms
+    const text = body.normalize('NFKC')
+    const fields = other.map((field) => field.normalize('NFKC'))
+    for (const phrase of phrases) {
+      if (text.includes(phrase)) terms.push(phrase)
+      else if (!fields.some((field) => field.includes(phrase))) return
+    }
+    return terms
+  }
 }
 
 /** Complete the final query word as a prefix; CJK tokens are already minimal. */
@@ -39,7 +56,10 @@ function escapeRegExp(text: string): string {
  */
 export function excerptOf(text: string, terms: string[]): KnowledgeExcerpt | undefined {
   const body = text.normalize('NFKC')
-  const pattern = [...new Set(terms)].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|')
+  const pattern = [...new Set(terms)].filter(Boolean).sort((a, b) => b.length - a.length)
+    .map((term) => /^\p{Script=Han}/u.test(term) ? escapeRegExp(term)
+      : String.raw`(?<!(?!\p{Script=Han})[\p{L}\p{N}\p{M}])` + escapeRegExp(term))
+    .join('|')
   if (!body || !pattern) return
   const matches = [...body.matchAll(new RegExp(pattern, 'giu'))]
     .map(({ 0: value, index }) => ({ value, index, term: value.toLowerCase() }))
@@ -101,9 +121,7 @@ export function excerptOf(text: string, terms: string[]): KnowledgeExcerpt | und
 }
 
 /** `excerptOf` as one string that marks the matched words with `[...]`, bounded in length. */
-export function markedExcerpt(text: string, terms: string[]): string | undefined {
-  const excerpt = excerptOf(text, terms)
-  if (!excerpt) return
+export function markedExcerpt(excerpt: KnowledgeExcerpt): string {
   const parts: string[] = []
   let length = 0
   for (const part of excerpt.parts) {
@@ -155,6 +173,10 @@ export function ftsQueryTokens(raw: string): string[] {
   return (terms.length ? terms : words).slice(0, 40)
 }
 
+export function ftsPrefix(token: string): boolean {
+  return token.length > 1 && !QUERY_STOPWORDS.has(token) && !/^\p{Script=Han}/u.test(token)
+}
+
 /**
  * An FTS5 phrase per query token, all of which a record must contain, with
  * Latin words completed as a prefix. Every token is quoted, so user text never
@@ -164,7 +186,7 @@ export function buildFtsQuery(raw: string): string {
   return ftsQueryTokens(raw)
     .map((token) => /^\p{Script=Han}/u.test(token)
       ? `"${Array.from(token).join(' ')}"`
-      : `"${token}"${token.length > 1 && !QUERY_STOPWORDS.has(token) ? '*' : ''}`)
+      : `"${token}"${ftsPrefix(token) ? '*' : ''}`)
     .join(' ')
 }
 

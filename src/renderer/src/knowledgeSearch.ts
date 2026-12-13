@@ -4,8 +4,9 @@ import {
   knowledgeScope,
   type KnowledgeEntry, type KnowledgeEntryKind, type KnowledgeEntryStatus, type KnowledgeEntryTier
 } from '@shared/knowledge'
+import type { GlobalSearchOptions } from '@shared/ipc'
 import type { LiteratureFullTextResult, LiteraturePassageMatch, LiteratureRecord } from '@shared/literature'
-import { excerptOf, prefixSearch, tokenize, type KnowledgeExcerpt } from '@shared/knowledgeText'
+import { excerptOf, passageTermsFor, prefixSearch, tokenize, type KnowledgeExcerpt } from '@shared/knowledgeText'
 import type { Translate } from './i18n/locale'
 
 export { excerptOf, tokenize }
@@ -159,18 +160,26 @@ export function createKnowledgeSearch(records: KnowledgeRecord[]) {
   ]))
   const index = new MiniSearch({
     fields: ['title', 'details', 'text', 'sourceId'],
-    storeFields: ['kind'],
     tokenize,
     searchOptions: { boost: { title: 3, sourceId: 2 }, combineWith: 'AND', prefix: prefixSearch }
   })
   index.addAll(Array.from(byId, ([id, record]) => ({ ...record, id })))
 
-  return (query: string, kind: KnowledgeKind | ''): KnowledgeMatch[] => {
-    if (!query.trim()) return kind ? sorted.filter((record) => record.kind === kind) : sorted
-    return index.search(query, { filter: (hit) => !kind || hit.kind === kind })
-      .map(({ id, terms }) => {
+  return (query: string, kind: KnowledgeKind | '', filters: Pick<GlobalSearchOptions, 'knowledgeStatus' | 'knowledgeTier'> = {}): KnowledgeMatch[] => {
+    const accepts = (record: KnowledgeRecord) => {
+      if (kind && record.kind !== kind) return false
+      if (!filters.knowledgeStatus && !filters.knowledgeTier) return true
+      return record.kind === 'entry' &&
+        (!filters.knowledgeStatus || record.status === filters.knowledgeStatus) &&
+        (!filters.knowledgeTier || (record.tier ?? 'project') === filters.knowledgeTier)
+    }
+    if (!query.trim()) return sorted.filter(accepts)
+    const passageTerms = passageTermsFor(query)
+    return index.search(query, { filter: ({ id }) => accepts(byId.get(id)!) })
+      .flatMap(({ id, match }) => {
         const record = byId.get(id)!
-        return { ...record, excerpt: excerptOf(record.text, terms) }
+        const terms = passageTerms(record.text, [record.title, record.details, record.sourceId], match)
+        return terms ? [{ ...record, excerpt: excerptOf(record.text, terms) }] : []
       })
   }
 }

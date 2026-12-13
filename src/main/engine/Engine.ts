@@ -182,7 +182,7 @@ export class Engine {
     this.fullText = new LiteratureFullText(this.store)
     this.literature = new LiteratureLibrary(this.store, (id) => {
       void this.fullText.index(id).catch((error) => console.error('Could not index literature full text', error))
-    })
+    }, (projectId) => this.emit({ kind: 'project-knowledge-changed', projectId }))
     this.knowledge = new KnowledgeEntries(this.store, (projectId) => {
       this.emit(projectId === null
         ? { kind: 'shared-knowledge-changed' }

@@ -68,7 +68,8 @@ export class LiteratureLibrary {
   constructor(
     private readonly store: Store,
     /** Called after a project's set of attachments changes, so full text gets indexed. */
-    private readonly onAttachmentsChanged?: (projectId: string) => void
+    private readonly onAttachmentsChanged?: (projectId: string) => void,
+    private readonly onRecordsChanged?: (projectId: string) => void
   ) {}
 
   list(projectId: string): Promise<LiteratureRecord[]> {
@@ -166,6 +167,7 @@ export class LiteratureLibrary {
       const remaining = records.filter((record) => record.id !== recordId)
       await writeIndex(remaining)
       this.store.syncLiteratureIndex(projectId, remaining)
+      this.onRecordsChanged?.(this.store.resolveProjectId(projectId))
       if (removed.attachments.length) this.onAttachmentsChanged?.(projectId)
       for (const file of removed.attachments) {
         if (!remaining.some((record) => record.attachments.some(({ id, format }) => id === file.id && format === file.format))) {
@@ -268,15 +270,18 @@ export class LiteratureLibrary {
             added++
           }
         }
-        if (added || updated) {
-          await writeIndex(records)
-          this.store.syncLiteratureIndex(projectId, records)
-        }
-        return { records, added, updated, attachmentsChanged }
+        if (added || updated) await writeIndex(records)
       } catch (error) {
         await Promise.all(createdPaths.map((path) => rm(path, { force: true }).catch(() => {})))
         throw error
       }
+      // The file is committed. A failed index or change notification must
+      // never remove attachments now referenced by that file.
+      if (added || updated) {
+        this.store.syncLiteratureIndex(projectId, records)
+        this.onRecordsChanged?.(this.store.resolveProjectId(projectId))
+      }
+      return { records, added, updated, attachmentsChanged }
     })
   }
 }

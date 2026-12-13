@@ -3,7 +3,7 @@ import type { ExperimentalResult, MetaReview, Review } from '../src/shared/domai
 import type { KnowledgeEntry } from '../src/shared/knowledge'
 import type { LiteratureFullTextResult, LiteraturePassageMatch, LiteratureRecord } from '../src/shared/literature'
 import { createI18n } from '../src/renderer/src/i18n/locale'
-import { createKnowledgeSearch, knowledgeRecords, withFullText } from '../src/renderer/src/knowledgeSearch'
+import { assetRecords, createKnowledgeSearch, knowledgeRecords, withFullText } from '../src/renderer/src/knowledgeSearch'
 import { design, snapshot } from './fixtures'
 
 function review(id: string, designId: string, campaignId: string, narrative: string): Review {
@@ -26,6 +26,36 @@ const marks = ({ parts }: { parts: { text: string; match: boolean }[] }) =>
   parts.filter(({ match }) => match).map(({ text }) => text)
 
 describe('project knowledge search', () => {
+  it('filters local and inherited conclusions by status and tier for browsing and search', () => {
+    const project: KnowledgeEntry = {
+      id: 'same', kind: 'lesson', status: 'active', statement: 'Archive review', sources: [],
+      author: 'Team', createdAt: 1, updatedAt: 3
+    }
+    const search = createKnowledgeSearch(assetRecords(snapshot().campaign, [], [project], [
+      { ...project, tier: 'lab', status: 'retired', refutation: 'Archived' },
+      { ...project, id: 'second', tier: 'chassis', status: 'active' }
+    ], createI18n('en').t))
+    for (const query of ['', 'archive']) {
+      expect(search(query, 'entry', { knowledgeStatus: 'active' })).toHaveLength(2)
+      expect(search(query, 'entry', { knowledgeTier: 'project' })).toMatchObject([{ sourceId: 'same', status: 'active' }])
+      expect(search(query, 'entry', { knowledgeTier: 'lab' })).toMatchObject([{ sourceId: 'same', status: 'retired' }])
+      expect(search(query, 'entry', { knowledgeTier: 'chassis', knowledgeStatus: 'retired' })).toEqual([])
+    }
+  })
+
+  it('verifies contiguous Chinese phrases and highlights only the field that matched', () => {
+    const snap = snapshot()
+    snap.designs = [
+      { ...design('scattered'), title: '质量校准', summary: '准验记录' },
+      { ...design('together'), title: 'Check', summary: '校准验收记录，校准中。' },
+      { ...design('title'), title: 'Archive', summary: 'Unarchived files' }
+    ]
+    const search = createKnowledgeSearch(knowledgeRecords(snap, [], [], createI18n('zh-CN').t))
+    expect(search('校准验', '')).toMatchObject([{ sourceId: 'together' }])
+    expect(marks(search('校准验', '')[0].excerpt!)).toEqual(['校准验'])
+    expect(search('archive', '')[0].excerpt).toBeUndefined()
+  })
+
   it('indexes each kind independently and preserves the evidence status of the source', () => {
     const snap = snapshot()
     const paper: LiteratureRecord = {

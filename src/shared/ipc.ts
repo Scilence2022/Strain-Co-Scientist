@@ -2,6 +2,7 @@ import type { EngineeringDecision, MetabolicTargetDraft, PlanningStage } from '.
 import type { MetabolicReference, MetabolicSearchHit } from './metabolicReference'
 import type { CitationReviewInput, CitationReviewResult } from './citationReview'
 import type { DownloadableGemHost } from './gemModels'
+import type { KnowledgeExcerpt } from './knowledgeText'
 import type { KnowledgeEntry, KnowledgeEntryInput, KnowledgeEntryStatus, KnowledgeEntryTier, KnowledgeProposal } from './knowledge'
 import type {
   LiteratureCandidate, LiteratureCollection, LiteratureEdit, LiteratureFullTextResult, LiteratureImport,
@@ -233,12 +234,23 @@ export interface GlobalSearchHit {
   title: string
   /** The passage that matched, with the matched words in `[...]`; the title when only it matched. */
   snippet: string
+  /** Structured highlights preserve literal brackets in the source. */
+  snippetParts?: KnowledgeExcerpt['parts']
+  /** Timestamp used when browsing the latest records. */
+  date?: number
   score: number
   knowledgeStatus?: KnowledgeEntryStatus
   knowledgeTier?: KnowledgeEntryTier
 }
 
-export type GlobalSearchOptions = { campaignId?: string; kind?: GlobalSearchHit['kind']; limit?: number }
+export type GlobalSearchOptions = {
+  campaignId?: string
+  kind?: GlobalSearchHit['kind']
+  knowledgeStatus?: KnowledgeEntryStatus
+  knowledgeTier?: KnowledgeEntryTier
+  limit?: number
+  offset?: number
+}
 
 /**
  * What the knowledge base searches in a study: its designs, reviews, results
