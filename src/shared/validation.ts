@@ -124,7 +124,7 @@ export const mcpExposureSettingsSchema = z.object({
   allowWrite: z.boolean()
 })
 
-const uiTheme = z.enum(['dark', 'light'])
+const uiTheme = z.enum(['dark', 'light', 'nord', 'midnight', 'sepia'])
 
 export const settingsSchema = z.object({
   llm: z.object({

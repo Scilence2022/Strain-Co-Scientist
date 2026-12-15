@@ -150,3 +150,187 @@
   --scrim: rgba(40, 52, 64, 0.4);
   --graph-bg: rgba(20, 32, 44, 0.04);
 }
+
+/*
+ * Nord — a cool, low-glare palette built on the Nord colour scheme. Polar
+ * night surfaces with frost-blue accents; made for long focused sessions.
+ */
+:root[data-theme='nord'],
+.theme-sample[data-theme='nord'] {
+  color-scheme: dark;
+  --action: #88c0d0;
+  --action-hover: #8fbcbb;
+  --panel-shadow: 0 2px 5px rgb(20 26 36 / 25%);
+
+  /* Surfaces (polar night) */
+  --bg-app: #2e3440;
+  --bg-surface: #353d4d;
+  --bg-surface-2: #3b4252;
+  --bg-elevated: #434c5e;
+  --bg-input: #323a49;
+  --bg-hover: #46506b;
+
+  /* Borders / lines */
+  --border: #434c5e;
+  --border-strong: #4c566a;
+  --border-subtle: #3a4250;
+
+  /* Text — snow storm */
+  --text: #eceff4;
+  --text-muted: #b8c2d0;
+  --text-faint: #96a2b3;
+  --text-inverse: #2e3440;
+
+  /* Accent — frost blue */
+  --accent: #88c0d0;
+  --accent-strong: #a5d3df;
+  --accent-dim: #527f8d;
+  --accent-wash: rgba(136, 192, 208, 0.14);
+
+  /* Secondary — aurora tones, kept muted */
+  --blue: #81a1c1;
+  --violet: #b48ead;
+  --amber: #d9b975;
+  --green: #a3be8c;
+  --red: #c67d76;
+
+  /* Status */
+  --ok: #a3be8c;
+  --warn: #d9b975;
+  --err: #c67d76;
+  --info: #81a1c1;
+
+  --shadow-sm: 0 1px 2px rgba(20, 26, 36, 0.4);
+  --shadow-md: 0 4px 16px rgba(20, 26, 36, 0.45);
+  --shadow-lg: 0 12px 40px rgba(20, 26, 36, 0.55);
+
+  --scrollbar-thumb: #4c566a;
+  --scrollbar-thumb-hover: #5d6b82;
+
+  --node-stroke-selected: #eceff4;
+  --scrim: rgba(36, 42, 54, 0.6);
+  --graph-bg: #dfe5ec;
+}
+
+/*
+ * Midnight — true-black OLED palette. Pure ink background, brighter accents
+ * and status colours so text and data stay crisp on the dark canvas.
+ */
+:root[data-theme='midnight'],
+.theme-sample[data-theme='midnight'] {
+  color-scheme: dark;
+  --action: #45d6c2;
+  --action-hover: #6ce4d3;
+  --panel-shadow: 0 2px 5px rgb(0 0 0 / 55%);
+
+  /* Surfaces (ink) */
+  --bg-app: #000000;
+  --bg-surface: #0b0e13;
+  --bg-surface-2: #12161d;
+  --bg-elevated: #171c24;
+  --bg-input: #080b10;
+  --bg-hover: #1d242e;
+
+  /* Borders / lines */
+  --border: #1d2530;
+  --border-strong: #2c3744;
+  --border-subtle: #141a22;
+
+  /* Text */
+  --text: #eef3f8;
+  --text-muted: #96a6b5;
+  --text-faint: #7c8ea0;
+  --text-inverse: #0b0e13;
+
+  /* Accent — teal, lifted for the black canvas */
+  --accent: #45d6c2;
+  --accent-strong: #6ce4d3;
+  --accent-dim: #2a7d74;
+  --accent-wash: rgba(69, 214, 194, 0.1);
+
+  /* Secondary */
+  --blue: #6ea8ff;
+  --violet: #a99bf0;
+  --amber: #e3b665;
+  --green: #5cc488;
+  --red: #e07a70;
+
+  /* Status */
+  --ok: #5cc488;
+  --warn: #e3b665;
+  --err: #e07a70;
+  --info: #6ea8ff;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.6);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.7);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.8);
+
+  --scrollbar-thumb: #2c3a48;
+  --scrollbar-thumb-hover: #405468;
+
+  --node-stroke-selected: #ffffff;
+  --scrim: rgba(0, 0, 0, 0.65);
+  --graph-bg: #e6eaf0;
+}
+
+/*
+ * Sepia — a warm paper palette for daylight reading. Cream surfaces, brown
+ * ink and a bronze accent; gentler on the eyes than the paper-white light
+ * theme, in the spirit of aged lab notebooks.
+ */
+:root[data-theme='sepia'],
+.theme-sample[data-theme='sepia'] {
+  color-scheme: light;
+  --action: #8a5c22;
+  --action-hover: #6f4a19;
+  --panel-shadow: 0 2px 5px rgb(70 56 32 / 8%);
+
+  /* Surfaces (warm paper) */
+  --bg-app: #f3ede2;
+  --bg-surface: #faf6ee;
+  --bg-surface-2: #f4efe4;
+  --bg-elevated: #efe8da;
+  --bg-input: #fffdf7;
+  --bg-hover: #ece4d3;
+
+  /* Borders / lines */
+  --border: #e0d6c2;
+  --border-strong: #cdbfa4;
+  --border-subtle: #eae2d1;
+
+  /* Text — brown ink */
+  --text: #3d3428;
+  --text-muted: #6b5d4a;
+  --text-faint: #84745d;
+  --text-inverse: #faf6ee;
+
+  /* Accent — bronze */
+  --accent: #a4712e;
+  --accent-strong: #8a5c22;
+  --accent-dim: #c2954f;
+  --accent-wash: rgba(164, 113, 46, 0.13);
+
+  /* Secondary — desaturated inks that sit well on cream */
+  --blue: #4f6f9e;
+  --violet: #7d6398;
+  --amber: #a8741c;
+  --green: #528a56;
+  --red: #b85c50;
+
+  /* Status */
+  --ok: #528a56;
+  --warn: #a8741c;
+  --err: #b85c50;
+  --info: #4f6f9e;
+
+  --shadow-sm: 0 1px 2px rgba(70, 56, 32, 0.1);
+  --shadow-md: 0 4px 16px rgba(70, 56, 32, 0.14);
+  --shadow-lg: 0 12px 40px rgba(70, 56, 32, 0.2);
+
+  --scrollbar-thumb: #d4c6a8;
+  --scrollbar-thumb-hover: #c2b18d;
+
+  --node-stroke-selected: #3d3428;
+  --scrim: rgba(58, 48, 32, 0.4);
+  --graph-bg: rgba(61, 52, 40, 0.05);
+}

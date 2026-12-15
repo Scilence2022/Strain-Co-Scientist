@@ -63,7 +63,10 @@ import { useAiContext } from '../hooks/useAiContext'
 
 const THEME_OPTIONS: { value: UiTheme; label: MessageKey }[] = [
   { value: 'dark', label: 'settings.dark' },
-  { value: 'light', label: 'settings.light' }
+  { value: 'light', label: 'settings.light' },
+  { value: 'nord', label: 'settings.nord' },
+  { value: 'midnight', label: 'settings.midnight' },
+  { value: 'sepia', label: 'settings.sepia' }
 ]
 
 type TabKey = SettingsTabKey
@@ -582,7 +585,7 @@ function AppearanceTab({
       <p className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 0, marginBottom: 14 }}>{t('settings.chooseTheInterfaceColourThemeApplies')}</p>
       <div className="field" style={{ marginBottom: 0 }}>
         <label>{t('settings.uiStyle')}</label>
-        <div className="row gap-sm" role="radiogroup" aria-label={t('settings.uiStyle')}>
+        <div className="row gap-sm theme-options" role="radiogroup" aria-label={t('settings.uiStyle')}>
           {THEME_OPTIONS.map((opt) => (
             <button
               key={opt.value}

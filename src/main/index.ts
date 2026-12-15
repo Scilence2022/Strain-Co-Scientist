@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ENGINE_EVENT_CHANNEL, type EngineEvent } from '@shared/ipc'
+import { nativeThemeSource } from '@shared/domain'
 import { Engine } from './engine/Engine'
 import { registerIpc } from './ipc'
 import { createBeforeQuitHandler } from './util/quit'
@@ -87,7 +88,7 @@ function startPrimaryInstance(): void {
       }
     }
     engine = new Engine(emitEngineEvent)
-    nativeTheme.themeSource = engine.getSettings().ui.theme
+    nativeTheme.themeSource = nativeThemeSource(engine.getSettings().ui.theme)
     registerIpc(engine, (event) => {
       return event.sender === mainWindow?.webContents &&
         event.senderFrame === event.sender.mainFrame &&

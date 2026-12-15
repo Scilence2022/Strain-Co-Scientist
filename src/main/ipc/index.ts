@@ -2,6 +2,7 @@ import { BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import { readFile, writeFile } from 'node:fs/promises'
 import type { ExportFileInput, ExportFileResult, GemModelDownloadResult, IpcApiChannel } from '@shared/ipc'
 import type { CitationReviewInput } from '@shared/citationReview'
+import { nativeThemeSource } from '@shared/domain'
 import type { Engine } from '../engine/Engine'
 import { ipcArguments } from '@shared/validation'
 import type { IpcMainInvokeEvent } from 'electron'
@@ -38,7 +39,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
   const handlers: Record<IpcApiChannel, (...args: any[]) => unknown> = {
     getSettings: () => engine.getSettings(),
     saveSettings: (settings) => engine.saveSettings(settings),
-    setNativeTheme: (theme) => { nativeTheme.themeSource = theme },
+    setNativeTheme: (theme) => { nativeTheme.themeSource = nativeThemeSource(theme) },
     getSystemStatus: () => engine.getSystemStatus(),
     getMcpServerStatus: () => engine.getMcpServerStatus(),
     openDataDirectory: async () => {
