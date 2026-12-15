@@ -5,7 +5,7 @@ import type { DownloadableGemHost } from './gemModels'
 import type { KnowledgeExcerpt } from './knowledgeText'
 import type { KnowledgeEntry, KnowledgeEntryInput, KnowledgeEntryStatus, KnowledgeEntryTier, KnowledgeProposal } from './knowledge'
 import type {
-  LiteratureCandidate, LiteratureCollection, LiteratureEdit, LiteratureFullTextResult, LiteratureImport,
+  LiteratureCandidate, LiteratureCollection, LiteratureEdit, LiteratureFullTextResult, LiteratureImportResult,
   LiteraturePreview, LiteratureRecord, LiteratureResearchStatus
 } from './literature'
 /**
@@ -360,7 +360,8 @@ export interface IpcApi {
   collectLiterature(projectId: string, query: string, limit?: number): Promise<LiteratureCollection>
   addLiteratureCandidate(projectId: string, candidate: LiteratureCandidate): Promise<LiteratureCollection>
   saveLiterature(projectId: string, input: LiteratureEdit, recordId: string | null): Promise<LiteratureRecord[]>
-  importLiterature(projectId: string, recordId: string | null): Promise<LiteratureImport | null>
+  /** Import local documents, extract their text, and return only after the knowledge index is current. */
+  importLiterature(projectId: string, recordId: string | null): Promise<LiteratureImportResult | null>
   removeLiterature(projectId: string, recordId: string): Promise<LiteratureRecord[]>
   openLiteratureFile(projectId: string, recordId: string, fileId: string): Promise<void>
   previewLiteratureFile(projectId: string, recordId: string, fileId: string): Promise<LiteraturePreview>

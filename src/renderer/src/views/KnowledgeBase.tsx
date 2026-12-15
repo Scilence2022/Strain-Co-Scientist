@@ -9,6 +9,7 @@ import {
 import { projectIdOf } from '@shared/studyTree'
 import type { LiteratureFullTextResult, LiteratureRecord } from '@shared/literature'
 import { DesignStatusBadge, Empty, EvidenceBadge, OutcomeBadge } from '../components/ui'
+import { IconPlus } from '../components/Icons'
 import { useI18n } from '../i18n'
 import {
   assetRecords, createKnowledgeSearch, knowledgeKinds, studyRecords, withFullText,
@@ -59,6 +60,10 @@ export function KnowledgeBase(): JSX.Element {
   const revision = useStore((state) => state.knowledgeRevision)
   const entriesRevision = useStore((state) => projectId ? state.projectKnowledgeRevisions[projectId] : undefined)
   const sharedRevision = useStore((state) => state.sharedKnowledgeRevision)
+  const runWorkspaceTask = useStore((state) => state.runWorkspaceTask)
+  const importTask = useStore((state) => projectId ? state.workspaceTasks.get(`knowledge-import:${projectId}`) : undefined)
+  const [importNotice, setImportNotice] = useState<{ projectId: string; message: string }>()
+  const currentImportNotice = importNotice?.projectId === projectId ? importNotice : undefined
   const current = state && state.projectId === projectId ? state : null
   const proposals = proposalState && proposalState.projectId === projectId ? proposalState.proposals : []
   useAiContext({
@@ -162,6 +167,29 @@ export function KnowledgeBase(): JSX.Element {
     setRecordsFailed(false)
     setRetry((count) => count + 1)
   }
+  const importFiles = () => {
+    if (!projectId) return
+    setImportNotice({ projectId, message: '' })
+    void runWorkspaceTask(`knowledge-import:${projectId}`, {
+      view: 'knowledge', projectId, labelKey: 'workspace.importKnowledge'
+    }, async () => {
+      const result = await window.api.importLiterature(projectId, null)
+      if (!result) return
+      setState((previous) => previous && previous.projectId === projectId
+        ? { ...previous, library: { ...previous.library, literature: result.records }, literatureFailed: false }
+        : previous)
+      setImportNotice({
+        projectId,
+        message: [
+          t('knowledge.imported', { saved: result.added + result.updated, duplicates: result.duplicates }),
+          result.unrecognized ? t('literature.unrecognized', { count: result.unrecognized }) : '',
+          result.failed ? t('literature.importFailed', { count: result.failed }) : '',
+          t('knowledge.importIndexed', { indexed: result.fullText.indexed, total: result.fullText.total }),
+          result.fullText.unreadable ? t('literature.unreadable', { count: result.fullText.unreadable }) : ''
+        ].filter(Boolean).join(' ')
+      })
+    })
+  }
 
   return (
     <div className="page col gap-lg">
@@ -171,6 +199,10 @@ export function KnowledgeBase(): JSX.Element {
           <h1>{t('knowledge.title')}</h1>
           <p className="muted">{t('knowledge.intro')}</p>
         </div>
+        {activeProject && tab !== 'shared' && <button className="btn btn-primary" disabled={importTask?.status === 'running'}
+          title={t('knowledge.importHelp')} onClick={importFiles}>
+          <IconPlus size={14} /> {t('knowledge.importFiles')}
+        </button>}
       </header>
       <div className="literature-nav row gap-sm wrap" role="group" aria-label={t('knowledge.title')}>
         <button className={tab === 'search' ? 'btn btn-primary' : 'btn'} aria-pressed={tab === 'search'}
@@ -184,6 +216,12 @@ export function KnowledgeBase(): JSX.Element {
         <button className={tab === 'shared' ? 'btn btn-primary' : 'btn'} aria-pressed={tab === 'shared'}
           onClick={() => selectTab('shared')}>{t('knowledge.tabs.shared')}</button>
       </div>
+      {activeProject && tab !== 'shared' && (importTask || currentImportNotice) &&
+        <div className="knowledge-feedback col gap-sm" aria-live="polite">
+          {importTask?.status === 'running' && <p role="status">{t('knowledge.importing')}</p>}
+          {importTask?.status === 'failed' && <p role="alert" className="form-error">{importTask.message}</p>}
+          {currentImportNotice?.message && <p role="status">{currentImportNotice.message}</p>}
+        </div>}
       {activeProject && projectId ? (
         <>
           <div className="grid grid-4" role="group" aria-label={t('knowledge.stats.heading')}>

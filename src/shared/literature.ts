@@ -59,7 +59,7 @@ export const literatureCandidateSchema = literatureMetadataSchema.extend({
   fullTextId: z.string().regex(/^PMC\d{1,15}$/).optional()
 })
 
-export const literatureFormats = ['pdf', 'xml', 'txt'] as const
+export const literatureFormats = ['pdf', 'xml', 'txt', 'md'] as const
 export type LiteratureFormat = typeof literatureFormats[number]
 export type LiteratureMetadata = z.infer<typeof literatureMetadataSchema>
 export type LiteratureEdit = z.infer<typeof literatureEditSchema>
@@ -83,10 +83,12 @@ export type LiteratureImport = {
   records: LiteratureRecord[]
   added: number
   updated: number
+  duplicates: number
   unrecognized: number
   failed: number
 }
-export type LiteraturePreview = { text: string; format: 'xml' | 'txt'; truncated: boolean }
+export type LiteratureImportResult = LiteratureImport & { fullText: LiteratureFullTextStatus }
+export type LiteraturePreview = { text: string; format: Exclude<LiteratureFormat, 'pdf'>; truncated: boolean }
 
 /** A passage of an attached full text that matched a query, with the terms to highlight. */
 export type LiteraturePassageHit = { fileId: string; name: string; passage: string; terms: string[] }

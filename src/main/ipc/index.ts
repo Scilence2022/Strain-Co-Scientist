@@ -100,11 +100,15 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
     importLiterature: async (id, recordId) => {
       const options = {
         properties: ['openFile', 'multiSelections'] as Array<'openFile' | 'multiSelections'>,
-        filters: [{ name: 'PDF / TXT / XML', extensions: ['pdf', 'txt', 'xml'] }]
+        filters: [{ name: 'PDF / TXT / Markdown / XML', extensions: ['pdf', 'txt', 'md', 'markdown', 'xml'] }]
       }
       const window = BrowserWindow.getFocusedWindow()
       const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
-      return result.canceled ? null : engine.literature.import(id, result.filePaths, recordId ?? undefined)
+      if (result.canceled) return null
+      const imported = await engine.literature.import(id, result.filePaths, recordId ?? undefined)
+      await engine.fullText.index(id)
+      const fullText = await engine.fullText.search(id, '')
+      return { ...imported, fullText: fullText.status }
     },
     removeLiterature: (id, recordId) => engine.literature.remove(id, recordId),
     openLiteratureFile: async (id, recordId, fileId) => {

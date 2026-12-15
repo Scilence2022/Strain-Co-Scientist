@@ -4,7 +4,7 @@ import type { LiteratureFormat } from '@shared/literature'
 export const MAX_EXTRACTED_CHARS = 2_000_000
 
 export async function extractAttachmentText(data: Buffer, format: LiteratureFormat): Promise<string> {
-  if (format === 'txt') return data.toString('utf8')
+  if (format === 'txt' || format === 'md') return data.toString('utf8')
   if (format === 'xml') return xmlToText(data.toString('utf8'))
   return pdfToText(data)
 }
