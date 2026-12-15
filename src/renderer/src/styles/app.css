@@ -3970,6 +3970,7 @@ input, select, textarea { font-size: 14px; }
 .empty-hint { max-width: 44ch; line-height: 1.65; color: var(--text-muted); }
 
 /* Theme samples inherit the same palettes as the application. */
+.theme-options { flex-wrap: wrap; }
 .theme-option {
   display: grid;
   gap: var(--space-2);

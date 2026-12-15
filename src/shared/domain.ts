@@ -1159,8 +1159,13 @@ export interface AppSettings {
   }
 }
 
-export type UiTheme = 'dark' | 'light'
+export type UiTheme = 'dark' | 'light' | 'nord' | 'midnight' | 'sepia'
 export type UiLocale = 'en' | 'zh-CN'
+
+/** Electron's nativeTheme only understands dark/light; map each theme onto its brightness. */
+export function nativeThemeSource(theme: UiTheme): 'dark' | 'light' {
+  return theme === 'light' || theme === 'sepia' ? 'light' : 'dark'
+}
 
 export const DEFAULT_SETTINGS: AppSettings = {
   llm: {
