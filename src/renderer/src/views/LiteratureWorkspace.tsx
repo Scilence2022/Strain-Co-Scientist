@@ -148,7 +148,9 @@ export function ProjectLiterature({ projectId, view, initialQuery, active = true
     const summary = recordId ? t('literature.attachFinished') : t('literature.imported', { count: result.added + result.updated })
     setMessage([
       summary,
+      result.duplicates ? t('literature.duplicates', { count: result.duplicates }) : '',
       result.unrecognized ? t('literature.unrecognized', { count: result.unrecognized }) : '',
+      result.fullText.unreadable ? t('literature.unreadable', { count: result.fullText.unreadable }) : '',
       result.failed ? t('literature.importFailed', { count: result.failed }) : ''
     ].filter(Boolean).join(' '))
   })

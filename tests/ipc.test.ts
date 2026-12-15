@@ -3,12 +3,13 @@ import type { Engine } from '../src/main/engine/Engine'
 
 const state = vi.hoisted(() => ({
   handlers: new Map<string, (...args: any[]) => Promise<unknown>>(),
-  nativeTheme: { themeSource: 'dark' }
+  nativeTheme: { themeSource: 'dark' },
+  dialog: { showOpenDialog: vi.fn() }
 }))
 vi.mock('electron', () => ({
   ipcMain: { handle: (name: string, handler: (...args: any[]) => Promise<unknown>) => state.handlers.set(name, handler) },
-  BrowserWindow: {},
-  dialog: {},
+  BrowserWindow: { getFocusedWindow: () => undefined, getAllWindows: () => [] },
+  dialog: state.dialog,
   nativeTheme: state.nativeTheme
 }))
 import { registerIpc } from '../src/main/ipc'
@@ -49,6 +50,28 @@ describe('privileged IPC boundary', () => {
     expect(collect).toHaveBeenLastCalledWith('campaign1', 'graph reading', undefined)
     await handler({}, 'campaign1', ' graph reading ', 100)
     expect(collect).toHaveBeenLastCalledWith('campaign1', 'graph reading', 100)
+  })
+
+  it('imports selected documents and waits for their knowledge index before returning', async () => {
+    state.dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: ['/tmp/notes.md'] })
+    const imported = { records: [], added: 1, updated: 0, duplicates: 0, unrecognized: 0, failed: 0 }
+    const importFiles = vi.fn(async () => imported)
+    const index = vi.fn(async () => {})
+    const status = { total: 1, indexed: 1, unreadable: 0 }
+    const search = vi.fn(async () => ({ matches: [], status }))
+    registerIpc({ literature: { import: importFiles }, fullText: { index, search } } as unknown as Engine, () => true)
+
+    await expect(state.handlers.get('importLiterature')!({}, 'project1', null)).resolves.toEqual({
+      ...imported, fullText: status
+    })
+    expect(importFiles).toHaveBeenCalledWith('project1', ['/tmp/notes.md'], undefined)
+    expect(index).toHaveBeenCalledWith('project1')
+    expect(search).toHaveBeenCalledWith('project1', '')
+    expect(index.mock.invocationCallOrder[0]).toBeGreaterThan(importFiles.mock.invocationCallOrder[0])
+    expect(state.dialog.showOpenDialog).toHaveBeenCalledWith(expect.objectContaining({
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'PDF / TXT / Markdown / XML', extensions: ['pdf', 'txt', 'md', 'markdown', 'xml'] }]
+    }))
   })
 
   it('rejects invalid inputs before mutating campaign data', async () => {

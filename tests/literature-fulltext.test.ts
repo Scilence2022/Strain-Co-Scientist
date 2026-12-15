@@ -130,6 +130,24 @@ describe('literature full-text index', () => {
     expect(titled.matches[0].hits.map(({ passage }) => passage)).toContain('Promoter <I>P</I> tuning in E. coli')
   })
 
+  it('imports Markdown into the knowledge index and skips the same file on retry', async () => {
+    const path = join(root, 'fermentation-notes.markdown')
+    await writeFile(path, '# Fermentation notes\n\nPyruvate accumulation increased after the promoter change.')
+
+    const first = await library.import('one', [path])
+    expect(first).toMatchObject({ added: 1, updated: 0, duplicates: 0, failed: 0 })
+    expect(first.records[0].attachments[0]).toMatchObject({ name: 'fermentation-notes.markdown', format: 'md' })
+    await fullText.index('one')
+    expect(await fullText.search('one', 'pyruvate')).toMatchObject({
+      status: { total: 1, indexed: 1, unreadable: 0 },
+      matches: [{ recordId: first.records[0].id, hits: [{ name: 'fermentation-notes.markdown' }] }]
+    })
+
+    const retry = await library.import('one', [path])
+    expect(retry).toMatchObject({ added: 0, updated: 0, duplicates: 1, failed: 0 })
+    expect(retry.records).toEqual(first.records)
+  })
+
   it('rebuilds when attachments change, forgets removed records and prunes their cached text', async () => {
     const [first] = await library.save('one', { title: 'First', fullText: 'Alpha pathway carries flux.' })
     await fullText.index('one')

@@ -47,7 +47,8 @@ function matchingRecord(records: LiteratureRecord[], metadata: LiteratureMetadat
 
 async function readLocalAttachment(path: string): Promise<PendingAttachment> {
   const name = basename(path)
-  const format = extname(name).slice(1).toLowerCase() as LiteratureFormat
+  const extension = extname(name).slice(1).toLowerCase()
+  const format = extension === 'markdown' ? 'md' : extension as LiteratureFormat
   if (!literatureFormats.includes(format)) throw new Error('Unsupported literature file')
   const handle = await open(path, 'r')
   try {
@@ -138,6 +139,7 @@ export class LiteratureLibrary {
     let updated = 0
     let failed = 0
     let unrecognized = 0
+    let duplicates = 0
     for (const path of paths) {
       const attachment = await readLocalAttachment(path).catch(() => undefined)
       if (!attachment) {
@@ -155,8 +157,9 @@ export class LiteratureLibrary {
       records = saved.records
       added += saved.added
       updated += saved.updated
+      if (!saved.added && !saved.updated) duplicates++
     }
-    return { records, added, updated, unrecognized, failed }
+    return { records, added, updated, duplicates, unrecognized, failed }
   }
 
   async remove(projectId: string, recordId: string): Promise<LiteratureRecord[]> {
