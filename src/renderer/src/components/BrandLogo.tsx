@@ -1,7 +1,7 @@
 import type { JSX } from 'react'
 
 /**
- * Strain Co-Scientist brand mark — "Plasmid Lattice" (fused Proposal A + C):
+ * StrainForge AI brand mark — "Plasmid Lattice" (fused Proposal A + C):
  * An open circular microbial plasmid ring with an upper-right rational-edit
  * spark framing an inner hexagonal metabolic flux lattice.
  */

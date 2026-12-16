@@ -111,7 +111,7 @@ export class McpConnection {
           })
         })()
 
-    const client = new Client({ name: 'strain-co-scientist', version: '0.1.0' })
+    const client = new Client({ name: 'strainforge-ai', version: '0.1.0' })
     try {
       await client.connect(transport)
       const tools = await client.listTools()

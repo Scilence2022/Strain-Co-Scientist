@@ -228,7 +228,7 @@ export class Engine {
     })
     this.mcpExposure = new StrainMcpServer(this)
     void this.mcpExposure.configure(settings.mcpServer)
-      .catch((error) => console.error('Could not start the Strain Co-Scientist MCP server', error))
+      .catch((error) => console.error('Could not start the StrainForge AI MCP server', error))
     // Hydrate SQLite FTS5 index with shared knowledge entries asynchronously on startup.
     void this.knowledge.listShared()
       .then((shared) => { if (shared.length) this.store.syncKnowledgeIndex('shared', '__shared__', shared) })

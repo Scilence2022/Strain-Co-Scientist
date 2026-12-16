@@ -1,10 +1,10 @@
-# Strain Co-Scientist — 深度改进开发计划
+# StrainForge AI — 深度改进开发计划
 
 > 语言 / Language: **简体中文** | [English](./DEVELOPMENT_PLAN.md)
 
 ## 1. 概述与演进愿景
 
-**Strain Co-Scientist** 将多智能体 Co-Scientist 架构适配到工业微生物菌株的理性设计中，并结合了完整的 DBTL（Design–Build–Test–Learn）实验闭环、作用域隔离的项目知识库与确定性 Elo 权重回放。
+**StrainForge AI** 将多智能体 Co-Scientist 架构适配到工业微生物菌株的理性设计中，并结合了完整的 DBTL（Design–Build–Test–Learn）实验闭环、作用域隔离的项目知识库与确定性 Elo 权重回放。
 
 本开发计划规划了 **P0 → P1 → P2** 三个阶段的演进路径，目标是将本项目从“严谨的多智能体文本推演与记录工作台”升级为**“具备计算生物学硬核验证、知识可跨项目复利、直通湿实验构建的工业菌株研发平台”**。
 

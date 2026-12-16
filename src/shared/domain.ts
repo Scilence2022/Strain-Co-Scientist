@@ -2,7 +2,7 @@ import type { LiteratureResearchStatus } from './literature'
 import type { EngineeringPlan, EngineeringScope, MetabolicTarget } from './engineering'
 
 /**
- * Domain model for Strain Co-Scientist.
+ * Domain model for StrainForge AI.
  *
  * Adapts the Co-Scientist architecture (Gottweis et al., Nature 2026) from
  * biomedical hypothesis generation to the rational engineering of industrial

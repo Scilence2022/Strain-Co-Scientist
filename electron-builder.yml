@@ -1,5 +1,5 @@
 appId: org.strain-co-scientist.app
-productName: Strain Co-Scientist
+productName: StrainForge AI
 directories:
   output: release
   buildResources: build

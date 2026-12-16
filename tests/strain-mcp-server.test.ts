@@ -66,7 +66,7 @@ afterEach(async () => {
   await server.close()
 })
 
-describe('Strain Co-Scientist MCP server', () => {
+describe('StrainForge AI MCP server', () => {
   it('requires a bearer token and rejects untrusted browser origins', async () => {
     const url = server.getStatus().url!
     const unauthorized = await fetch(url)

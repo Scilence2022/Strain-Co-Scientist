@@ -210,7 +210,7 @@ describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', ()
     expect(store.getSnapshot(imported.campaign.id)).toBeNull()
 
     await expect(importProjectArchive(store, knowledge, literature, '{"bad":true}'))
-      .rejects.toThrow('Strain Co-Scientist archive format')
+      .rejects.toThrow('StrainForge AI archive format')
   })
 
   it('returns project ownership for a knowledge hit with global and study-filtered search', async () => {

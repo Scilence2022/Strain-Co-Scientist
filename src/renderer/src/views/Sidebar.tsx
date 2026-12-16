@@ -205,9 +205,9 @@ export function Sidebar({ compact, onToggle }: { compact: boolean; onToggle: () 
 
   return (
     <aside id="research-sidebar" className={`sidebar${compact ? ' compact' : ''}`}>
-      <div className="brand" title="Strain Co-Scientist">
+      <div className="brand" title="StrainForge AI（菌构 AI）— AI Co-Scientist for Rational Strain Engineering">
         <div className="brand-mark"><BrandLogo size={23} /></div>
-        {!compact && <span className="brand-title">Strain Co-Scientist</span>}
+        {!compact && <span className="brand-title">StrainForge AI</span>}
       </div>
 
       {/* 1. Top-level Project Switcher & Folder Actions */}

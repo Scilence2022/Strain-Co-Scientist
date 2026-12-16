@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Optional local GEM / FBA / Thermodynamics sidecar for Strain Co-Scientist.
+Optional local GEM / FBA / Thermodynamics sidecar for StrainForge AI.
 
 Supports two JSON payload modes on stdin:
 1. Probe mode (Settings -> Test sidecar):

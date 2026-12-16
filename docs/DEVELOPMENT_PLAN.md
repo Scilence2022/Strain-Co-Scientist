@@ -1,10 +1,10 @@
-# Strain Co-Scientist — Deep Improvement Development Plan
+# StrainForge AI — Deep Improvement Development Plan
 
 > Language / 语言: **English** | [简体中文](./DEVELOPMENT_PLAN.zh-CN.md)
 
 ## 1. Executive Summary
 
-**Strain Co-Scientist** implements a multi-agent Co-Scientist architecture adapted to industrial microbial strain engineering, combined with a closed Design–Build–Test–Learn (DBTL) loop, scoped project knowledge, and deterministic Elo replay.
+**StrainForge AI** implements a multi-agent Co-Scientist architecture adapted to industrial microbial strain engineering, combined with a closed Design–Build–Test–Learn (DBTL) loop, scoped project knowledge, and deterministic Elo replay.
 
 This roadmap defines a three-phase evolution (**P0 → P1 → P2**) to transition the application from a rigorous LLM-driven hypothesis workspace into a **computationally grounded, auditable, wet-lab-ready strain engineering platform**.
 
