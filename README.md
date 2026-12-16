@@ -1,4 +1,8 @@
-# Strain Co-Scientist
+# StrainForge AI
+
+**菌构 AI**<br>
+*AI Co-Scientist for Rational Strain Engineering*<br>
+面向工业菌株理性设计的多智能体 AI 科研平台
 
 A TypeScript **Electron desktop application** that implements the multi-agent
 **Co-Scientist** architecture (Gottweis et al., *Nature* 2026), adapted from
@@ -8,7 +12,7 @@ of specialized agents then generates, peer-reviews, debates, ranks, evolves, and
 synthesizes concrete strain-design strategies — with a clean, professional
 monitoring & management UI.
 
-![Strain Co-Scientist — Research monitor (advanced view)](docs/screenshots/01_dashboard.png)
+![StrainForge AI — Research monitor (advanced view)](docs/screenshots/01_dashboard.png)
 
 ---
 
@@ -110,9 +114,9 @@ In **Settings → Grounding**, connect either or both servers (with a
 When a server is unreachable, the corresponding agent step degrades gracefully
 (the design is annotated rather than failing).
 
-### Expose Strain Co-Scientist to other agents
+### Expose StrainForge AI to other agents
 
-In **Settings → MCP Servers**, enable **Expose Strain Co-Scientist as an MCP
+In **Settings → MCP Servers**, enable **Expose StrainForge AI as an MCP
 Server** and save. The app starts a Streamable HTTP endpoint at
 `http://127.0.0.1:3927/mcp` while it is running. It listens only on loopback and
 requires a generated Bearer token on every request. The settings page shows the
@@ -121,7 +125,7 @@ live status and a copyable client configuration, for example:
 ```json
 {
   "mcpServers": {
-    "strain-co-scientist": {
+    "strainforge-ai": {
       "type": "http",
       "url": "http://127.0.0.1:3927/mcp",
       "headers": { "Authorization": "Bearer <access-token>" }
@@ -245,7 +249,7 @@ See the [Zhongkeyu API documentation](https://zhongkeyu.com/docs).
 
 ---
 
-## Using Strain Co-Scientist
+## Using StrainForge AI
 
 The default workspace follows a wet-lab decision process: **define the problem → select a host and pathway (once per project) → research the literature →
 compare strategies → choose an experimental batch → record results → refine**.

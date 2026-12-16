@@ -1,9 +1,9 @@
 {
-  "name": "strain-co-scientist",
+  "name": "strainforge-ai",
   "version": "0.1.0",
-  "description": "Strain Co-Scientist — a multi-agent AI system for rational engineering of industrial strains, adapted from Google's Co-Scientist (Nature 2026).",
+  "description": "StrainForge AI — a multi-agent AI system for rational engineering of industrial strains, adapted from Google's Co-Scientist (Nature 2026).",
   "main": "out/main/index.js",
-  "author": "Strain Co-Scientist",
+  "author": "StrainForge AI",
   "license": "MIT",
   "engines": {
     "node": ">=22.16.0"

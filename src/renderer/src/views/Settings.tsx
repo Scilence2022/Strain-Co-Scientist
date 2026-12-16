@@ -1333,7 +1333,7 @@ function StrainMcpExposureSection({
   const token = exposure.accessToken ?? ''
   const clientConfig = JSON.stringify({
     mcpServers: {
-      'strain-co-scientist': {
+      'strainforge-ai': {
         type: 'http',
         url,
         headers: { Authorization: `Bearer ${token || '<access-token>'}` }

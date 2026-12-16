@@ -148,7 +148,7 @@ export class StrainMcpServer {
       return
     }
     if (!bearerMatches(req.headers.authorization, token)) {
-      res.setHeader('WWW-Authenticate', 'Bearer realm="Strain Co-Scientist"')
+      res.setHeader('WWW-Authenticate', 'Bearer realm="StrainForge AI"')
       httpError(res, 401, -32002, 'A valid Bearer token is required')
       return
     }

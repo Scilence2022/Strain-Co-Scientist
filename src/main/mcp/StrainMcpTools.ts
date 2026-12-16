@@ -77,9 +77,9 @@ function studyResult(snapshot: CampaignSnapshot, detail: 'summary' | 'full'): Re
 
 export function createStrainMcpServer(engine: StrainMcpAdapter, allowWrite: boolean): McpServer {
   const server = new McpServer(
-    { name: 'strain-co-scientist', version: '0.1.0' },
+    { name: 'strainforge-ai', version: '0.1.0' },
     {
-      instructions: 'Access the local Strain Co-Scientist research workspace. Study IDs are campaign IDs. Read tools are always available; mutation and model-backed tools require the user to enable write access in Settings.'
+      instructions: 'Access the local StrainForge AI research workspace. Study IDs are campaign IDs. Read tools are always available; mutation and model-backed tools require the user to enable write access in Settings.'
     }
   )
 
@@ -169,7 +169,7 @@ export function createStrainMcpServer(engine: StrainMcpAdapter, allowWrite: bool
   })
 
   server.registerResource('projects', 'strain://projects', {
-    title: 'Strain Co-Scientist projects',
+    title: 'StrainForge AI projects',
     description: 'Current local projects and study summaries as JSON.',
     mimeType: 'application/json'
   }, async (uri) => {

@@ -136,7 +136,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
       return exportFile({
         defaultName: filename,
         contents,
-        filters: [{ name: 'Strain Co-Scientist Archive (.scs)', extensions: ['scs', 'json'] }]
+        filters: [{ name: 'StrainForge AI Archive (.scs)', extensions: ['scs', 'json'] }]
       })
     },
     importProjectArchive: async (rawJson?: string) => {
@@ -146,7 +146,7 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
           const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? undefined
           const opts = {
             properties: ['openFile'] as Array<'openFile'>,
-            filters: [{ name: 'Strain Co-Scientist Archive (.scs / .json)', extensions: ['scs', 'json'] }]
+            filters: [{ name: 'StrainForge AI Archive (.scs / .json)', extensions: ['scs', 'json'] }]
           }
           const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
           if (picked.canceled || !picked.filePaths[0]) return { ok: false, cancelled: true }

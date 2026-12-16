@@ -244,7 +244,7 @@ export class Store {
     if (configured) return resolve(configured)
     if (this.rootOverridden) return join(this.root, 'projects')
     try {
-      return join(app.getPath('documents'), 'StrainCoScientist')
+      return join(app.getPath('documents'), 'StrainForgeAI')
     } catch {
       return join(this.root, 'projects')
     }
@@ -676,7 +676,7 @@ export class Store {
       if (requested) {
         const resolved = resolve(requested)
         if (existsSync(join(resolved, 'project.json'))) {
-          throw new Error('Selected folder already contains a Strain Co-Scientist project. Use "Open existing folder" instead.')
+          throw new Error('Selected folder already contains a StrainForge AI project. Use "Open existing folder" instead.')
         }
         if (existsSync(resolved) && statSync(resolved).isDirectory() && readdirSync(resolved).length > 0) {
           folderPath = join(resolved, uniqueFolderSlug(resolved, title || productTarget, id))
@@ -842,7 +842,7 @@ export class Store {
   }
 
   async attachProjectFolder(folderPath: string): Promise<{ project: Project; studiesLoaded: number }> {
-    if (!folderPath.trim()) throw new Error('Select an existing Strain Co-Scientist project folder')
+    if (!folderPath.trim()) throw new Error('Select an existing StrainForge AI project folder')
     return this.enqueue(async () => {
       const resolved = realpathSync(resolve(folderPath.trim()))
       if (!statSync(resolved).isDirectory()) throw new Error('Selected path is not a readable folder')
@@ -853,7 +853,7 @@ export class Store {
         if (this.unlinkedLegacyProjects.has(legacyId) && resolved === join(realpathSync(this.campaignsDir), legacyId)) {
           return this.reattachLegacyProject(legacyId)
         }
-        throw new Error('Selected folder does not contain a Strain Co-Scientist project')
+        throw new Error('Selected folder does not contain a StrainForge AI project')
       }
       const raw = JSON.parse(readFileSync(metaPath, 'utf8')) as Partial<Project> | null
       if (!raw || typeof raw.id !== 'string') throw new Error('Invalid project metadata')

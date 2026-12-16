@@ -129,7 +129,7 @@ export default function App(): JSX.Element {
               <button className="btn btn-primary" onClick={() => void init()}>{t('common.retry')}</button>
             </div>
           ) : (
-            t('navigation.loadingStrainCoScientist')
+            t('navigation.loadingStrainForgeAi')
           )}
         </div>
       </div>

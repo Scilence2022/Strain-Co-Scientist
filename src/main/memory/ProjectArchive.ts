@@ -70,7 +70,7 @@ export async function importProjectArchive(
   if (!validated.success) {
     const issue = validated.error.issues[0]
     const field = issue.path.join('.') || 'archive'
-    throw new Error(`Archive file does not match the Strain Co-Scientist archive format (${field}: ${issue.message})`)
+    throw new Error(`Archive file does not match the StrainForge AI archive format (${field}: ${issue.message})`)
   }
 
   const archive = validated.data as unknown as ProjectArchive
