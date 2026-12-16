@@ -1,8 +1,8 @@
 # StrainForge AI
 
-**菌构 AI**<br>
-*AI Co-Scientist for Rational Strain Engineering*<br>
-面向工业菌株理性设计的多智能体 AI 科研平台
+English | [简体中文](README.zh-CN.md)
+
+*AI Co-Scientist for Rational Strain Engineering*
 
 A TypeScript **Electron desktop application** that implements the multi-agent
 **Co-Scientist** architecture (Gottweis et al., *Nature* 2026), adapted from
@@ -242,7 +242,7 @@ activate, or select the tier default. **Model defaults** controls the high and
 fast tiers and shared request parameters. **Save changes** applies the settings.
 Connection tests and model discovery work with the draft.
 
-For **Zhongkeyu (中科云)**, use a token from its dashboard. The preset uses
+For **Zhongkeyu**, use a token from its dashboard. The preset uses
 `https://zhongkeyu.com/v1`. Select a chat model ID available to your token.
 Its default completion timeout is 300 seconds.
 See the [Zhongkeyu API documentation](https://zhongkeyu.com/docs).
