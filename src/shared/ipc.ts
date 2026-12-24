@@ -2,6 +2,8 @@ import type { EngineeringDecision, MetabolicTargetDraft, PlanningStage } from '.
 import type { MetabolicReference, MetabolicSearchHit } from './metabolicReference'
 import type { CitationReviewInput, CitationReviewResult } from './citationReview'
 import type { ProjectShareFileCandidate, ProjectShareOptions } from './projectShare'
+import type { TeamClientConnection, TeamClientDraft, TeamClientMember, TeamClientProject, TeamClientResult,
+  TeamClientRevision, TeamClientTeam, ProjectClientMember, TeamImportResult } from './teamWorkspaceClient'
 import type { DownloadableGemHost } from './gemModels'
 import type { KnowledgeExcerpt } from './knowledgeText'
 import type { KnowledgeEntry, KnowledgeEntryInput, KnowledgeEntryStatus, KnowledgeEntryTier, KnowledgeProposal } from './knowledge'
@@ -411,6 +413,25 @@ export interface IpcApi {
   listShareableProjectFiles(projectId: string): Promise<ProjectShareFileCandidate[]>
   exportProjectShare(projectId: string, options: ProjectShareOptions): Promise<ExportFileResult>
   importProjectShare(): Promise<AttachProjectFolderResult>
+
+  // Explicit team workspace, local development service only. No general fetch
+  // or raw package channel; credentials are only the transient connect input.
+  teamStatus(): Promise<TeamClientConnection | null>
+  teamConnect(input: { url: string; token: string }): Promise<TeamClientResult<TeamClientConnection>>
+  teamDisconnect(): Promise<TeamClientResult>
+  teamListTeams(): Promise<TeamClientResult<TeamClientTeam[]>>
+  teamListProjects(teamId: string): Promise<TeamClientResult<TeamClientProject[]>>
+  teamListTeamMembers(teamId: string): Promise<TeamClientResult<TeamClientMember[]>>
+  teamListProjectMembers(teamId: string, projectId: string): Promise<TeamClientResult<ProjectClientMember[]>>
+  teamCreateTeam(name: string): Promise<TeamClientResult<TeamClientTeam>>
+  teamCreateProject(teamId: string, name: string): Promise<TeamClientResult<TeamClientProject>>
+  teamSetMember(teamId: string, projectId: string | null, userId: string, role: string | null): Promise<TeamClientResult<boolean>>
+  teamListDrafts(teamId: string, projectId: string): Promise<TeamClientResult<TeamClientDraft[]>>
+  teamListRevisions(teamId: string, projectId: string): Promise<TeamClientResult<TeamClientRevision[]>>
+  teamUploadDraft(localProjectId: string, teamId: string, projectId: string, baseRevision: string | null, options: ProjectShareOptions): Promise<TeamClientResult<TeamClientDraft>>
+  teamPublishDraft(teamId: string, projectId: string, draftId: string): Promise<TeamClientResult<TeamClientRevision>>
+  teamReconcile(teamId: string, projectId: string): Promise<TeamClientResult<'none' | 'found' | 'not-found'>>
+  teamImportRevision(teamId: string, projectId: string, revisionId: string): Promise<TeamImportResult>
 
   // Research overview
   regenerateOverview(campaignId: string): Promise<OverviewGenResult>

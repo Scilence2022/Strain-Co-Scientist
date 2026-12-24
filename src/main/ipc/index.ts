@@ -7,6 +7,7 @@ import type { CitationReviewInput } from '@shared/citationReview'
 import { nativeThemeSource } from '@shared/domain'
 import type { Engine } from '../engine/Engine'
 import { projectShareDialogs } from './ProjectShareDialogs'
+import { teamWorkspaceDialogs } from './TeamWorkspaceDialogs'
 import { ipcArguments } from '@shared/validation'
 import type { IpcMainInvokeEvent } from 'electron'
 import { lookupMetabolicReference, searchMetabolicDatabase } from '../reference/metabolicReference'
@@ -40,6 +41,7 @@ async function exportFile(input: ExportFileInput): Promise<ExportFileResult> {
 export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEvent) => boolean): void {
   let reviewingCitation = false
   const share = projectShareDialogs(engine)
+  const team = teamWorkspaceDialogs(engine)
   const handlers: Record<IpcApiChannel, (...args: any[]) => unknown> = {
     getSettings: () => engine.getSettings(),
     saveSettings: (settings) => engine.saveSettings(settings),
@@ -219,6 +221,22 @@ Restore an independent copy into a new folder? Existing projects and application
     listShareableProjectFiles: (projectId) => engine.listShareableProjectFiles(projectId),
     exportProjectShare: (projectId, options) => share.export(projectId, options),
     importProjectShare: () => share.import(),
+    teamStatus: team.status,
+    teamConnect: team.connect,
+    teamDisconnect: team.disconnect,
+    teamListTeams: team.listTeams,
+    teamListProjects: team.listProjects,
+    teamListTeamMembers: team.listTeamMembers,
+    teamListProjectMembers: team.listProjectMembers,
+    teamCreateTeam: team.createTeam,
+    teamCreateProject: team.createProject,
+    teamSetMember: team.setMember,
+    teamListDrafts: team.listDrafts,
+    teamListRevisions: team.listRevisions,
+    teamUploadDraft: team.uploadDraft,
+    teamPublishDraft: team.publishDraft,
+    teamReconcile: team.reconcile,
+    teamImportRevision: team.importRevision,
 
     regenerateOverview: (id) => engine.regenerateOverview(id),
 

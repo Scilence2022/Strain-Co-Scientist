@@ -209,6 +209,7 @@ and creating projects and checks for nested manifests before recursive deletion.
   Sibling studies, local attachments, and conversations stay outside the archive.
   For disaster recovery of the entire managed project, use **Complete project backup (.scsb)** and **Restore project backup**. See [backup scope and recovery instructions](docs/PROJECT_BACKUP.md).
 - **Share project (.sfproj)** and **Import shared project** transfer a user-reviewed project scope into an independent local copy. Optional files and conversations require explicit selection; this format is not encrypted and does not replace a complete backup. See [offline sharing and scope](docs/PROJECT_SHARING.md).
+- **Team Workspace** provides an explicit local development-service connection, scoped member/project visibility, reviewed draft publication and independent local imports. See [desktop workflow and limits](docs/TEAM_WORKSPACE_DESKTOP.md).
 
 ### Chat recovery
 

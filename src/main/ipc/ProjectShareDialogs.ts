@@ -41,7 +41,7 @@ async function readShareFile(path: string): Promise<string> {
 
 /** Prevent imported text from disguising another field or adding a fake
  * instruction to the native confirmation dialog. Only rendering is changed. */
-function display(text: string, length = 200): string {
+export function display(text: string, length = 200): string {
   const safe = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ')
   return safe.length > length ? safe.slice(0, length) + '…' : safe
 }
@@ -50,7 +50,7 @@ function list(items: string[], zh: boolean, limit = 12): string {
   if (items.length > limit) visible.push(zh ? `…另有 ${items.length - limit} 项未在此列出` : `…${items.length - limit} more not displayed here`)
   return visible.join('\n') || (zh ? '（无）' : '(none)')
 }
-function detail(preview: ProjectSharePreview, zh: boolean): string {
+export function detail(preview: ProjectSharePreview, zh: boolean): string {
   const created = new Date(preview.exportedAt).toLocaleString()
   const size = (preview.totalBytes / 1048576).toFixed(2)
   const omitted = preview.omissionCounts

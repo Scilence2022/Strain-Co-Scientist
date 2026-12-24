@@ -12,6 +12,7 @@ import { Drawer } from '../components/Drawer'
 import { IconCampaigns, IconFolder, IconFolderOpen, IconLayers, IconPlus, IconTrash } from '../components/Icons'
 import { ProjectStudyList } from '../components/ProjectStudyList'
 import { ProjectShareForm } from '../components/ProjectShareForm'
+import { TeamWorkspace } from '../components/TeamWorkspace'
 import { StudyConfigurationComparison } from '../components/StudyConfigurationComparison'
 import { Empty } from '../components/ui'
 
@@ -41,6 +42,7 @@ export function Campaigns(): JSX.Element {
   const [creatingProject, setCreatingProject] = useState(false)
   const [editingProject, setEditingProject] = useState<Project | null>(null)
   const [sharingProject, setSharingProject] = useState<Project | null>(null)
+  const [teamWorkspaceOpen, setTeamWorkspaceOpen] = useState(false)
   const [folderSummary, setFolderSummary] = useState<ProjectFolderSummary | null>(null)
   const [defaultWorkspaceRoot, setDefaultWorkspaceRoot] = useState<string>('')
 
@@ -181,6 +183,9 @@ export function Campaigns(): JSX.Element {
         </button>
         <button type="button" className="btn" disabled={backupBusy} onClick={() => void onImportShare()}>
           {t('projects.importShare')}
+        </button>
+        <button className="btn" type="button" onClick={() => setTeamWorkspaceOpen(true)}>
+          {t('projects.teamWorkspace')}
         </button>
         <button type="button" className="btn btn-primary" onClick={() => setCreatingProject(true)}>
           <IconPlus size={15} />{' '}{t('projects.newProject')}
@@ -340,6 +345,13 @@ export function Campaigns(): JSX.Element {
             </section>
           )}
         </>
+      )}
+
+      {teamWorkspaceOpen && (
+        <TeamWorkspace localProjects={projects} onClose={() => setTeamWorkspaceOpen(false)} onRefreshLocal={refreshProjects} onImported={async (project) => {
+          await refreshProjects()
+          await selectProject(project.id)
+        }} />
       )}
 
       {sharingProject && (
