@@ -107,9 +107,9 @@ function formatTranscriptMarkdown(
       lines.push('')
     }
     if (msg.citations?.length) {
-      lines.push('**Citation checks:**')
+      lines.push('**Bibliographic citation checks:** Bibliographic match only; claim support not assessed. Human review is separate.')
       for (const cit of msg.citations) {
-        lines.push(`- [${cit.status}] ${cit.canonicalTitle || cit.title}${cit.doi ? ` (DOI: ${cit.doi})` : ''}`)
+        lines.push(`- [${cit.status}] ${cit.canonicalTitle || cit.title}${cit.doi ? ` (DOI: ${cit.doi})` : ''}; source: ${cit.source ?? 'not recorded'}; checked: ${cit.checkedAt !== undefined ? new Date(cit.checkedAt).toISOString() : 'not recorded'}`)
       }
       lines.push('')
     }
@@ -938,6 +938,7 @@ function MessageBubble({
       {!isUser && message.citations && message.citations.length > 0 && (
         <div className="chat-citations">
           <div className="chat-citations-title">{t('chat.citationsTitle')}</div>
+          <p className="hint">{t('citation.scope')}</p>
           <div className="col gap-xs">
             {message.citations.map((cit, idx) => (
               <div key={`${cit.doi ?? cit.title}-${idx}`} className="chat-citation-row">
@@ -951,6 +952,10 @@ function MessageBubble({
                 ) : (
                   <span title={cit.note}>{cit.canonicalTitle || cit.title}</span>
                 )}
+                <span className="hint">
+                  {cit.doi ? `DOI: ${cit.doi} · ` : ''}
+                  {cit.source ? t(`citation.source.${cit.source}`) : t('citation.notRecorded')} · {cit.checkedAt !== undefined ? new Date(cit.checkedAt).toLocaleString() : t('citation.notRecorded')}
+                </span>
               </div>
             ))}
           </div>

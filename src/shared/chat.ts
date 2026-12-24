@@ -177,6 +177,7 @@ export interface ChatCitationCheck {
   url?: string
   status: 'verified' | 'unverified'
   source?: 'library' | 'crossref' | 'europepmc'
+  checkedAt?: number
   canonicalTitle?: string
   year?: number
   venue?: string
