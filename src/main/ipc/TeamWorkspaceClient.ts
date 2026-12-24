@@ -1,3 +1,4 @@
+import { TeamDiscussionEntrySchema, TeamCommentRequestSchema, TeamReviewRequestSchema } from '@shared/teamReview'
 import { z } from 'zod'
 import { createHash, randomUUID } from 'node:crypto'
 import { TextDecoder } from 'node:util'
@@ -228,6 +229,23 @@ export class TeamWorkspaceClient {
       if (!retry) this.pending.delete(key)
       throw error
     }
+  }
+  async discussion(teamId:string, projectId:string, type:'draft'|'revision', targetId:string) {
+    const scope = this.path(teamId,projectId) + '/' + (type==='draft'?'drafts':'revisions') + '/' + id(targetId)
+    const { entries } = await this.request(scope+'/discussion',z.strictObject({entries:z.array(TeamDiscussionEntrySchema).max(200)}))
+    if (entries.some(e=>e.teamId!==teamId||e.projectId!==projectId||e.targetType!==type||e.targetId!==targetId)) throw new TeamClientError('INVALID_RESPONSE')
+    return entries
+  }
+  async appendDiscussion(teamId:string, projectId:string, type:'draft'|'revision',targetId:string,input:{operationId:string;text:string;decision:'approve'|'request-changes'|'note'|null;baseRevision:string|null}) {
+    const review=input.decision!==null
+    if (review && type!=='draft') throw new TeamClientError('INVALID_REQUEST')
+    const common={operationId:input.operationId,text:input.text,confirmed:true as const}
+    const body=review?TeamReviewRequestSchema.parse({...common,decision:input.decision,expectedRevision:1,baseRevision:input.baseRevision}):TeamCommentRequestSchema.parse(common)
+    const actor=this.connection?.actor.userId
+    const scope=this.path(teamId,projectId)+'/'+(type==='draft'?'drafts':'revisions')+'/'+id(targetId)
+    const {entry}=await this.request(scope+(review?'/reviews':'/comments'),z.strictObject({entry:TeamDiscussionEntrySchema}),body,'POST')
+    if (entry.teamId!==teamId||entry.projectId!==projectId||entry.targetType!==type||entry.targetId!==targetId||entry.createdBy!==actor||entry.operationId!==input.operationId||entry.text!==body.text||entry.decision!==input.decision||entry.kind!==(review?'review':'comment')||entry.baseRevision!==(review?input.baseRevision:null)) throw new TeamClientError('MUTATION_OUTCOME_UNKNOWN')
+    return entry
   }
   async fetchDraft(teamId: string, projectId: string, draftId: string) {
     const result = await this.request(this.path(teamId, projectId) + `/drafts/${id(draftId)}/package`,

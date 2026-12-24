@@ -56,6 +56,25 @@ async function makeShare() {
 }
 
 describe('Team Workspace desktop privileged client', () => {
+  it('uses explicit discussion scope and operation ID, rejects forged cross-project response', async () => {
+    const entry={id:'entry-a',teamId:'team-a',projectId:'project-a',targetType:'revision',targetId:'rev-a',createdBy:actor.userId,createdAt:1,operationId:'op-a',text:'Plain note',kind:'comment',decision:null,baseRevision:null}
+    const f=mockFetch(async(url,init)=>{
+      if(url.endsWith('/me'))return jsonResponse(actor)
+      if(url.endsWith('/discussion'))return jsonResponse({entries:[entry]})
+      expect(JSON.parse(String(init?.body))).toEqual({operationId:'op-a',text:'Plain note',confirmed:true})
+      return jsonResponse({entry})
+    })
+    const client=new TeamWorkspaceClient(f)
+    await client.connect(origin,token)
+    expect(await client.discussion('team-a','project-a','revision','rev-a')).toEqual([entry])
+    const input={operationId:'op-a',text:'Plain note',decision:null,baseRevision:null}
+    expect(await client.appendDiscussion('team-a','project-a','revision','rev-a',input)).toEqual(entry)
+    expect(f.mock.calls.at(-1)?.[0]).toBe(origin+'/api/v1/teams/team-a/projects/project-a/revisions/rev-a/comments')
+    f.mockImplementationOnce(async()=>jsonResponse({entry:{...entry,projectId:'other'}}))
+    await expect(client.appendDiscussion('team-a','project-a','revision','rev-a',input)).rejects.toThrow('MUTATION_OUTCOME_UNKNOWN')
+    f.mockImplementationOnce(async()=>jsonResponse({entries:[{...entry,targetId:'other'}]}))
+    await expect(client.discussion('team-a','project-a','revision','rev-a')).rejects.toThrow('INVALID_RESPONSE')
+  })
   it('rejects remote, ambiguous and credential-bearing destinations; network is explicit and token not returned', async () => {
     for (const url of ['https://example.com', 'http://127.0.0.1', 'http://localhost:8787', 'http://127.1:8787', 'http://2130706433:8787',
       'http://127.0.0.1:8787/path', 'http://127.0.0.1:8787?q=1', 'http://127.0.0.1:8787#x',

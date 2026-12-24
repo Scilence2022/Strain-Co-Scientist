@@ -1,3 +1,4 @@
+import type { TeamDiscussionEntry } from './teamReview'
 import type { EngineeringDecision, MetabolicTargetDraft, PlanningStage } from './engineering'
 import type { MetabolicReference, MetabolicSearchHit } from './metabolicReference'
 import type { CitationReviewInput, CitationReviewResult } from './citationReview'
@@ -429,6 +430,8 @@ export interface IpcApi {
   teamListDrafts(teamId: string, projectId: string): Promise<TeamClientResult<TeamClientDraft[]>>
   teamListRevisions(teamId: string, projectId: string): Promise<TeamClientResult<TeamClientRevision[]>>
   teamUploadDraft(localProjectId: string, teamId: string, projectId: string, baseRevision: string | null, options: ProjectShareOptions): Promise<TeamClientResult<TeamClientDraft>>
+  teamDiscussion(teamId:string,projectId:string,type:'draft'|'revision',targetId:string): Promise<TeamClientResult<TeamDiscussionEntry[]>>
+  teamAppendDiscussion(teamId:string,projectId:string,type:'draft'|'revision',targetId:string,input:{operationId:string;text:string;decision:'approve'|'request-changes'|'note'|null;baseRevision:string|null}): Promise<TeamClientResult<TeamDiscussionEntry>>
   teamPublishDraft(teamId: string, projectId: string, draftId: string): Promise<TeamClientResult<TeamClientRevision>>
   teamReconcile(teamId: string, projectId: string): Promise<TeamClientResult<'none' | 'found' | 'not-found'>>
   teamImportRevision(teamId: string, projectId: string, revisionId: string): Promise<TeamImportResult>

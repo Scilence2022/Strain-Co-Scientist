@@ -70,3 +70,20 @@ review are separate production qualification tasks. Do not expose this
 development service to a network or treat its local tests as proof of
 multi-host production readiness. Existing application and project data
 are not involved in the fixture tests.
+
+### Human discussion records (T5)
+Each authorized project draft or published revision has an append-only discussion:
+`GET /api/v1/teams/:teamId/projects/:projectId/{drafts/:draftId|revisions/:revisionId}/discussion`.
+Owners, contributors and reviewers may explicitly append plain-text comments using
+the corresponding `POST .../comments` endpoint with
+`{operationId, text, confirmed:true}`. Contributors can see and comment on
+their own drafts only; viewers can read published discussions but cannot append.
+Owners and reviewers can separately record a review on a current unpublished
+draft using `POST .../drafts/:draftId/reviews` with
+`{operationId,text,decision,baseRevision,expectedRevision:1,confirmed:true}`.
+Decision is approve, request-changes or note. Current head and draft base must
+match. This operation **does not publish** and does not authorize execution.
+An explicit publish action remains separate. Text is bounded to 2,000 characters,
+200 entries per target, and must be displayed as plain text by clients.
+Retry only the identical operation identifier and content; altered replays are
+rejected. Audit records include only action and identifiers, not discussion text.

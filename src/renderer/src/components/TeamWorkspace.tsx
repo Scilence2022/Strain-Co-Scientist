@@ -1,3 +1,4 @@
+import type { TeamDiscussionEntry } from '@shared/teamReview'
 import { useEffect, useRef, useState } from 'react'
 import type { Project } from '@shared/domain'
 import type { ProjectShareFileCandidate } from '@shared/projectShare'
@@ -30,6 +31,17 @@ export function TeamWorkspace({ localProjects, onClose, onImported, onRefreshLoc
   const [projectMembers, setProjectMembers] = useState<ProjectClientMember[]>([])
   const [drafts, setDrafts] = useState<TeamClientDraft[]>([])
   const [revisions, setRevisions] = useState<TeamClientRevision[]>([])
+  const [discussionTarget, setDiscussionTarget] = useState<{type:'draft'|'revision';id:string;baseRevision:string|null}|null>(null)
+  const [discussionEntries,setDiscussionEntries]=useState<TeamDiscussionEntry[]>([])
+  const [discussionText,setDiscussionText]=useState('')
+  const [decision,setDecision]=useState<'approve'|'request-changes'|'note'|null>(null)
+  const discussionOperation=useRef<string|null>(null)
+  function resetDiscussion(){ setDiscussionTarget(null);setDiscussionEntries([]);setDiscussionText('');setDecision(null);discussionOperation.current=null }
+  async function openDiscussion(type:'draft'|'revision',id:string,baseRevision:string|null){
+    resetDiscussion()
+    const entries=get(await window.api.teamDiscussion(teamId,projectId,type,id))
+    if(entries){setDiscussionTarget({type,id,baseRevision});setDiscussionEntries(entries)}
+  }
   const [base, setBase] = useState('')
   const [teamName, setTeamName] = useState('')
   const [projectName, setProjectName] = useState('')
@@ -78,6 +90,7 @@ export function TeamWorkspace({ localProjects, onClose, onImported, onRefreshLoc
     return result.ok ? result.value : undefined
   }
   function resetProject() {
+    resetDiscussion()
     setProjectId(''); setProjectMembers([]); setDrafts([]); setRevisions([]); setBase(''); setConfirmed(false)
   }
   function resetTeam() {
@@ -95,6 +108,7 @@ export function TeamWorkspace({ localProjects, onClose, onImported, onRefreshLoc
     setProjects(get(p) ?? []); setMembers(get(m) ?? [])
   }
   async function chooseProject(id: string) {
+    resetDiscussion()
     setProjectId(id); setDrafts([]); setRevisions([]); setProjectMembers([]); setBase(''); setConfirmed(false)
     if (!id || !teamId) return
     const [d, r, m] = await Promise.all([
@@ -252,6 +266,7 @@ export function TeamWorkspace({ localProjects, onClose, onImported, onRefreshLoc
                         <strong>#{revision.sequence} · {revision.createdBy}</strong>
                         <span style={{ overflowWrap: 'anywhere' }} className="hint">{revision.id} · {byteLabel(revision.receipt.bytes)}</span>
                       </div>
+                      <button type="button" className="btn" disabled={busy} onClick={()=>void act(()=>openDiscussion('revision',revision.id,null))}>{tr('Discussion','讨论')}</button>
                       <button type="button" className="btn" disabled={busy} onClick={() => void act(async () => {
                         const res = await window.api.teamImportRevision(teamId, projectId, revision.id)
                         if (res.ok && res.project) { await onImported(res.project); setNotice(tr('Independent local project imported.', '独立本地项目已导入。')) }
@@ -269,6 +284,7 @@ export function TeamWorkspace({ localProjects, onClose, onImported, onRefreshLoc
                         <strong>{draft.status} · {draft.createdBy}</strong>
                         <span className="hint" style={{ overflowWrap: 'anywhere' }}>{draft.id} · {byteLabel(draft.receipt.bytes)} · {tr('Base', '基准')}: {draft.baseRevision ?? '—'}</span>
                       </div>
+                      <button type="button" className="btn" disabled={busy} onClick={()=>void act(()=>openDiscussion('draft',draft.id,draft.baseRevision))}>{tr('Discussion','讨论')}</button>
                       {mayPublish && draft.status === 'draft' && (
                         <button type="button" className="btn" disabled={busy} onClick={() => void act(async () => {
                           const revision = get(await window.api.teamPublishDraft(teamId, projectId, draft.id))
@@ -278,6 +294,41 @@ export function TeamWorkspace({ localProjects, onClose, onImported, onRefreshLoc
                     </div>
                   ))}
                 </div>
+                {discussionTarget && <div className="card col gap-sm">
+                  <div className="row gap-sm wrap"><strong>{tr('Human discussion','人工讨论')} · {discussionTarget.type} {discussionTarget.id}</strong>
+                    <button type="button" className="btn" disabled={busy} onClick={resetDiscussion}>{tr('Close','关闭')}</button>
+                    <button type="button" className="btn" disabled={busy} onClick={()=>void act(async()=>{const entries=get(await window.api.teamDiscussion(teamId,projectId,discussionTarget.type,discussionTarget.id));if(entries)setDiscussionEntries(entries)})}>{tr('Refresh discussion','刷新讨论')}</button>
+                  </div>
+                  {discussionEntries.length===0 && <span className="hint">{tr('No discussion records.','暂无讨论记录。')}</span>}
+                  {discussionEntries.map(entry=><div key={entry.id} className="card col gap-xs">
+                    <strong>{entry.createdBy} · {entry.kind}{entry.decision?' · '+entry.decision:''}</strong>
+                    <span className="hint">{new Date(entry.createdAt).toLocaleString()}</span>
+                    <span style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{entry.text}</span>
+                  </div>)}
+                  {projectRole && projectRole!=='viewer' && <>
+                    <label className="field"><span>{tr('Record type','记录类型')}</span><select disabled={busy} value={decision??''} onChange={e=>{setDecision((e.target.value||null) as typeof decision);discussionOperation.current=null}}>
+                      <option value="">{tr('Comment','评论')}</option>
+                      {mayPublish&&discussionTarget.type==='draft'&&<>
+                      <option value="approve">{tr('Review: approve','复核：同意')}</option>
+                      <option value="request-changes">{tr('Review: request changes','复核：请求修改')}</option>
+                      <option value="note">{tr('Review: note','复核：备注')}</option>
+                      </>}
+                    </select></label>
+                    <textarea aria-label={tr('Discussion text','讨论文本')} value={discussionText} maxLength={2000} disabled={busy} onChange={e=>{setDiscussionText(e.target.value);discussionOperation.current=null}}/>
+                    <span className="hint">{tr('A review record is not publication. No automatic action follows.','复核记录并非发布，不会触发自动操作。')}</span>
+                    <button type="button" className="btn" disabled={busy||!discussionText.trim()} onClick={()=>void act(async()=>{
+                      discussionOperation.current??=crypto.randomUUID()
+                      const reply=await window.api.teamAppendDiscussion(teamId,projectId,discussionTarget.type,discussionTarget.id,{operationId:discussionOperation.current,text:discussionText,decision,baseRevision:decision?discussionTarget.baseRevision:null})
+                      if(reply.ok&&reply.value){
+                        setDiscussionEntries(previous=>previous.some(entry=>entry.id===reply.value!.id)?previous:[...previous,reply.value!])
+                        setDiscussionText('');setDecision(null);discussionOperation.current=null
+                        setNotice(tr('Discussion record saved.','讨论记录已保存。'))
+                      }else if(!reply.cancelled){
+                        setError(reply.code==='MUTATION_OUTCOME_UNKNOWN'?tr('Outcome uncertain. Refresh discussion first; retry unchanged text to reuse the same operation ID.','结果不确定。先刷新讨论；保持文本不变重试可复用同一操作编号。'):message(reply.code))
+                      }
+                    })}>{tr('Review & record','复核并记录')}</button>
+                  </>}
+                </div>}
                 {mayUpload && (
                   <div className="card col gap-sm">
                     <strong>{tr('Upload a new draft from a local project', '从本地项目上传新草稿')}</strong>

@@ -1,6 +1,7 @@
 import { readDevDevices } from './auth'
 import { createTeamService } from './service'
 import { teamMembershipMigration, teamMembershipRoutes } from './membership'
+import { teamDiscussionMigration, teamDiscussionRoutes } from './discussion'
 import { teamVersionMigration, teamVersionRoutes } from './version-store'
 
 async function main() {
@@ -10,7 +11,7 @@ async function main() {
   const portText = process.env.STRAINFORGE_TEAM_PORT ?? '3928'
   if (!/^\d+$/.test(portText)) throw new Error('Invalid port')
   const service = createTeamService({ databasePath, devDevices: readDevDevices(config),
-    migrations: [teamMembershipMigration, teamVersionMigration], routes: [...teamMembershipRoutes, ...teamVersionRoutes] })
+    migrations: [teamMembershipMigration, teamVersionMigration, teamDiscussionMigration], routes: [...teamMembershipRoutes, ...teamVersionRoutes, ...teamDiscussionRoutes] })
   try {
     const address = await service.listen(Number(portText))
     console.log(`Development team service listening on http://${address.host}:${address.port}`)
