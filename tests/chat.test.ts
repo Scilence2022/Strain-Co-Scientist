@@ -527,7 +527,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
       deps
     )
     expect(expCtx).toContain('SCS-MVA-01')
-    expect(expCtx).toContain('Spearman=0.850')
+    expect(expCtx).not.toContain('Spearman=0.850')
 
     const overviewCtx = await assembleChatContext(
       { view: 'overview', campaignId: c.id, selectedMetaReviewId: meta.id },

@@ -472,9 +472,8 @@ export type DesignStatus =
 
 /**
  * Outcome of building + testing a design in the wet lab (the DBTL "Test"/
- * "Learn" step). `build-failed`/`inconclusive` are recorded but never downgrade
- * a design below `predicted-only` — only a decisive measured outcome moves the
- * evidence grade.
+ * "Learn" step). `build-failed`/`inconclusive` alone represent insufficient
+ * evidence, distinct from the absence of any recorded result.
  */
 export type ResultOutcome =
   | 'confirmed' // measured improvement met or beat the prediction
@@ -502,12 +501,16 @@ export type EvidenceGrade =
   | 'measured-partial'
   | 'predicted-only' // the default for every design with no wet-lab data
   | 'measured-refuted'
+  | 'measured-conflicted'
+  | 'measured-insufficient'
 
 export const EVIDENCE_GRADE_LABELS: Record<EvidenceGrade, string> = {
   'measured-confirmed': 'Confirmed in lab',
   'measured-partial': 'Partially supported',
   'predicted-only': 'Predicted only',
-  'measured-refuted': 'Refuted in lab'
+  'measured-refuted': 'Refuted in lab',
+  'measured-conflicted': 'Conflicting recorded outcomes',
+  'measured-insufficient': 'Inconclusive recorded outcomes'
 }
 
 /** Sort rank for evidence grades; higher = more authoritative. */
@@ -515,7 +518,9 @@ export const EVIDENCE_RANK: Record<EvidenceGrade, number> = {
   'measured-confirmed': 3,
   'measured-partial': 2,
   'predicted-only': 1,
-  'measured-refuted': 0
+  'measured-refuted': 0,
+  'measured-conflicted': 1,
+  'measured-insufficient': 1
 }
 
 export interface EloSnapshot {
@@ -669,6 +674,12 @@ export interface ExperimentalResult {
  * loop is that these numbers improve over time — the system learns to predict
  * better. Computed purely from designs + their results.
  */
+export const CALIBRATION_EXCLUSIONS = [
+  'inactive', 'target-only', 'no-prediction', 'metric-mismatch', 'nondecisive',
+  'invalid-values', 'missing-context', 'baseline-mismatch', 'context-conflict', 'not-latest'
+] as const
+export type CalibrationExclusion = (typeof CALIBRATION_EXCLUSIONS)[number]
+
 export interface CalibrationProfile {
   campaignId: string
   cycle: number
@@ -676,11 +687,14 @@ export interface CalibrationProfile {
   /** Number of (prediction, measurement) pairs the profile is computed from. */
   nPairs: number
   /** Mean signed error (predicted − measured relative change). >0 = over-optimism. */
-  signedBias: number
+  signedBias: number | null
   /** Mean absolute error of the predicted relative change. */
-  meanAbsError: number
+  meanAbsError: number | null
   /** Spearman rank correlation between predicted and measured effect (−1..1). */
-  spearman: number
+  spearman: number | null
+  /** Versioned selection diagnostics; absent on historical profiles. */
+  comparisonVersion?: 1
+  excluded?: Partial<Record<CalibrationExclusion, number>>
   /** Brier score on the predicted-direction hit, when confidences are present (0..1, lower better). */
   brier?: number
   /** Mean signed error broken down by intervention type, to expose class-specific bias. */
@@ -1270,17 +1284,19 @@ export interface CampaignSnapshot {
 
 /**
  * Derive a design's authoritative evidence grade from its results. Only
- * `recorded` results count (disputed/superseded are ignored). The most decisive
- * recorded outcome wins, in priority order confirmed > partial > refuted;
- * `build-failed`/`inconclusive` carry no decisive signal and leave the design at
- * `predicted-only`. Pure: same inputs always yield the same grade.
+ * `recorded` results count (disputed/superseded are ignored). Opposing
+ * recorded outcomes stay visible, and inconclusive records are not
+ * equivalent to the absence of a measurement.
  */
 export function evidenceGradeFor(results: ExperimentalResult[], targetId?: string): EvidenceGrade {
-  const decisive = results.filter((r) => r.status === 'recorded' && r.targetId === targetId)
-  if (decisive.some((r) => r.outcome === 'confirmed')) return 'measured-confirmed'
-  if (decisive.some((r) => r.outcome === 'partial')) return 'measured-partial'
-  if (decisive.some((r) => r.outcome === 'refuted')) return 'measured-refuted'
-  return 'predicted-only'
+  const recorded = results.filter((r) => r.status === 'recorded' && r.targetId === targetId)
+  const supports = recorded.some((r) => r.outcome === 'confirmed' || r.outcome === 'partial')
+  const refutes = recorded.some((r) => r.outcome === 'refuted')
+  if (supports && refutes) return 'measured-conflicted'
+  if (recorded.some((r) => r.outcome === 'confirmed')) return 'measured-confirmed'
+  if (recorded.some((r) => r.outcome === 'partial')) return 'measured-partial'
+  if (refutes) return 'measured-refuted'
+  return recorded.length ? 'measured-insufficient' : 'predicted-only'
 }
 
 /** The numeric evidence rank for a design (defaulting absent → predicted-only). */

@@ -34,7 +34,7 @@ export function normalizeStageKind(value: unknown): RoadmapStageKind | undefined
   return STAGE_KIND_ALIASES[key]
 }
 
-export type RoadmapStageStatus = 'validated' | 'partial' | 'refuted' | 'shortlisted' | 'planned'
+export type RoadmapStageStatus = 'validated' | 'partial' | 'refuted' | 'conflicted' | 'insufficient' | 'shortlisted' | 'planned'
 
 /** Derive the empirical standing of a roadmap stage from its linked candidate designs. */
 export function deriveStageStatus(
@@ -47,9 +47,11 @@ export function deriveStageStatus(
     .map((id) => byId.get(id))
     .filter((d): d is StrainDesign => !!d)
   if (!linked.length) return 'planned'
+  if (linked.some((d) => d.evidence === 'measured-conflicted')) return 'conflicted'
   if (linked.some((d) => d.evidence === 'measured-confirmed')) return 'validated'
   if (linked.some((d) => d.evidence === 'measured-partial')) return 'partial'
   if (linked.some((d) => d.evidence === 'measured-refuted')) return 'refuted'
+  if (linked.some((d) => d.evidence === 'measured-insufficient')) return 'insufficient'
   if (linked.some((d) => d.status === 'flagged')) return 'shortlisted'
   return 'planned'
 }
@@ -59,6 +61,8 @@ export interface EvidenceStandingSummary {
   confirmedDesigns: number
   partialDesigns: number
   refutedDesigns: number
+  conflictedDesigns: number
+  insufficientDesigns: number
   shortlistedDesigns: number
   activeDesigns: number
   isModelOnly: boolean
@@ -77,6 +81,8 @@ export function summarizeEvidenceStanding(
     confirmedDesigns: nonRejected.filter((d) => d.evidence === 'measured-confirmed').length,
     partialDesigns: nonRejected.filter((d) => d.evidence === 'measured-partial').length,
     refutedDesigns: nonRejected.filter((d) => d.evidence === 'measured-refuted').length,
+    conflictedDesigns: nonRejected.filter((d) => d.evidence === 'measured-conflicted').length,
+    insufficientDesigns: nonRejected.filter((d) => d.evidence === 'measured-insufficient').length,
     shortlistedDesigns: nonRejected.filter((d) => d.status === 'flagged').length,
     activeDesigns: nonRejected.length,
     isModelOnly: recordedResults === 0

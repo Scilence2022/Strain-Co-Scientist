@@ -1,3 +1,4 @@
+import { currentCalibration, formatCalibration } from '@shared/calibration'
 import { compareDesigns } from '@shared/domain'
 import { CHAT_BUILTIN_TOOLS, type ChatToolTrace } from '@shared/chat'
 import { availablePathways, effectiveHost, engineeringScopeId, formatHost, inEngineeringScope, selectedPathway } from '@shared/engineering'
@@ -279,13 +280,13 @@ export async function executeChatTool(
         const designId = typeof args.designId === 'string' && args.designId.trim() ? args.designId.trim() : undefined
         const results = designId ? snap.results.filter((r) => r.designId === designId) : snap.results
         const strains = designId ? (snap.strains ?? []).filter((s) => s.designId === designId) : (snap.strains ?? [])
-        const cal = snap.calibration.at(-1)
+        const cal = currentCalibration(snap)
         const lines = [
           `Experimental results (${results.length}):`,
           ...results.slice(-10).map((r) => `- [${r.id}] design=${r.designId} | ${r.outcome} (${r.status})${r.measuredValue !== undefined ? ` measured=${r.measuredValue}${r.unit ? ` ${resUnit(r.unit)}` : ''}` : ''}: ${clip(r.observations, 160)}`),
           `Strains (${strains.length}): ${strains.slice(0, 8).map((s) => `${s.label} [${s.genotypeSummary}]`).join('; ') || 'none'}`,
           cal
-            ? `Latest Calibration (Cycle ${cal.cycle}): nPairs=${cal.nPairs}, signedBias=${cal.signedBias.toFixed(3)}, MAE=${cal.meanAbsError.toFixed(3)}, Spearman=${cal.spearman.toFixed(3)}`
+            ? formatCalibration(cal)
             : 'Calibration: none'
         ]
         return finish('ok', 'builtin', `Loaded ${results.length} result(s), ${strains.length} strain(s)`, lines.join('\n'))

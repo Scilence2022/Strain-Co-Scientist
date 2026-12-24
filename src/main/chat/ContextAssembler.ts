@@ -1,3 +1,4 @@
+import { currentCalibration, formatCalibration } from '@shared/calibration'
 import {
   AGENT_LABELS,
   compareDesigns,
@@ -524,7 +525,7 @@ async function buildModuleSection(
     case 'experiments': {
       if (!snap) return '## Module: Experiments & Results\nNo active campaign.'
       const queue = currentBatch(snap)
-      const latestCal = snap.calibration.at(-1)
+      const latestCal = currentCalibration(snap)
       const strains = snap.strains ?? []
       const lines = [
         `## Module: Experiments & Results (tab: ${ctx.subView ?? 'queue'})`,
@@ -540,7 +541,7 @@ async function buildModuleSection(
         lines.push(`Strain Lineage (${strains.length}): ${strains.slice(0, 8).map((s) => `${s.label} (${clip(s.genotypeSummary, 80)})`).join('; ')}`)
       }
       if (latestCal) {
-        lines.push(`Latest Calibration (Cycle ${latestCal.cycle}): nPairs=${latestCal.nPairs}, signedBias=${latestCal.signedBias.toFixed(3)}, MAE=${latestCal.meanAbsError.toFixed(3)}, Spearman=${latestCal.spearman.toFixed(3)}`)
+        lines.push(formatCalibration(latestCal))
       }
       return lines.join('\n')
     }

@@ -391,6 +391,8 @@ export function ResearchOverview(): JSX.Element {
                     confirmed: standing.confirmedDesigns,
                     partial: standing.partialDesigns,
                     refuted: standing.refutedDesigns,
+                    conflicted: standing.conflictedDesigns,
+                    insufficient: standing.insufficientDesigns,
                     shortlisted: standing.shortlistedDesigns
                   })}
             </span>
@@ -698,6 +700,8 @@ function statusBadgeClass(status: ReturnType<typeof deriveStageStatus>): string 
     case 'validated': return 'ok'
     case 'partial': return 'blue'
     case 'refuted': return 'err'
+    case 'conflicted': return 'warn'
+    case 'insufficient': return ''
     case 'shortlisted': return 'warn'
     case 'planned': return ''
   }

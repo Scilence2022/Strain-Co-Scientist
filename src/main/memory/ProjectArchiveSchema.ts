@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-  AGENT_LABELS, CRITERIA_KEYS, DEFAULT_COMPUTE_BUDGET, DEFAULT_TOURNAMENT_CONFIG, EVOLUTION_STRATEGY_LABELS,
+  AGENT_LABELS, CALIBRATION_EXCLUSIONS, CRITERIA_KEYS, DEFAULT_COMPUTE_BUDGET, DEFAULT_TOURNAMENT_CONFIG, EVOLUTION_STRATEGY_LABELS,
   INTERVENTION_LABELS, QUANT_METRICS, RESULT_OUTCOME_LABELS, REVIEW_TYPE_LABELS
 } from '@shared/domain'
 import { PATHWAY_EVIDENCE, YIELD_KINDS } from '@shared/engineering'
@@ -168,7 +168,8 @@ export const archiveEnvelopeSchema = z.object({
       appliedEdits: z.array(intervention), genotypeSummary: text, notes: text.optional()
     })).default([]),
     calibration: z.array(z.looseObject({
-      at: number, cycle: count, nPairs: count, signedBias: number, meanAbsError: number, spearman: number,
+      at: number, cycle: count, nPairs: count, signedBias: number.nullable(), meanAbsError: number.nullable(), spearman: number.nullable(),
+      comparisonVersion: z.literal(1).optional(), excluded: z.partialRecord(z.enum(CALIBRATION_EXCLUSIONS), count).optional(),
       brier: number.optional(), biasByInterventionType: z.partialRecord(z.enum(Object.keys(INTERVENTION_LABELS)), number)
     })).default([]),
     usage: usageCounter.partial().required({ calls: true }).extend({

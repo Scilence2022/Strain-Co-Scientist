@@ -143,7 +143,7 @@ export function BiasTrend({ profiles }: { profiles: CalibrationProfile[] }): JSX
   const W = 320
   const H = 120
   const pad = { l: 30, r: 10, t: 10, b: 18 }
-  const pts = profiles.filter((p) => p.nPairs > 0)
+  const pts = profiles.flatMap((p) => p.comparisonVersion && p.nPairs > 0 && p.signedBias !== null ? [{ ...p, signedBias: p.signedBias }] : [])
   if (pts.length < 1) {
     return <div className="empty" style={{ height: H }}>{t('charts.noCalibrationHistoryYet')}</div>
   }
