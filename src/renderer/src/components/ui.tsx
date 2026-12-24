@@ -77,7 +77,9 @@ export function EvidenceBadge({
     'measured-confirmed': 'ok',
     'measured-partial': 'blue',
     'predicted-only': '',
-    'measured-refuted': 'err'
+    'measured-refuted': 'err',
+    'measured-conflicted': 'warn',
+    'measured-insufficient': ''
   }
   return (
     <span className={`badge ${cls[g]}`} title={t('status.evidenceGradeMeasuredOutranksPredicted')}>

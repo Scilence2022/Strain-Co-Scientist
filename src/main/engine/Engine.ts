@@ -1451,7 +1451,7 @@ export class Engine {
     const cycle = stats.length ? stats[stats.length - 1].cycle : 0
     const at = Date.now()
     const profile = computeCalibration(campaignId, cycle, at, designs, results) ?? {
-      campaignId, cycle, at, nPairs: 0, signedBias: 0, meanAbsError: 0, spearman: 0, biasByInterventionType: {}
+      campaignId, cycle, at, nPairs: 0, signedBias: null, meanAbsError: null, spearman: null, comparisonVersion: 1, excluded: {}, biasByInterventionType: {}
     }
     this.ctx.addCalibration(profile)
   }

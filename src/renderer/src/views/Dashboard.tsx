@@ -1,4 +1,5 @@
 import { useI18n } from '../i18n'
+import { currentCalibration } from '@shared/calibration'
 import { engineeringScopeId } from '@shared/engineering'
 import { researchProgress } from '@shared/researchRounds'
 import { useStore } from '../store/useStore'
@@ -37,11 +38,13 @@ export function Dashboard(): JSX.Element {
   const { designs, reviews, matches, statistics, events, tasks } = snapshot
   const results = snapshot.results ?? []
   const calibration = snapshot.calibration ?? []
-  const latestCal = calibration[calibration.length - 1]
+  const latestCal = currentCalibration(snapshot)
   const evidenceSegments = [
     { label: t('monitor.confirmed'), value: designs.filter((d) => d.evidence === 'measured-confirmed').length, color: 'var(--green)' },
     { label: t('monitor.partial'), value: designs.filter((d) => d.evidence === 'measured-partial').length, color: 'var(--blue)' },
-    { label: t('monitor.refuted'), value: designs.filter((d) => d.evidence === 'measured-refuted').length, color: 'var(--red)' }
+    { label: t('monitor.refuted'), value: designs.filter((d) => d.evidence === 'measured-refuted').length, color: 'var(--red)' },
+    { label: t('grade.measured-conflicted'), value: designs.filter((d) => d.evidence === 'measured-conflicted').length, color: 'var(--amber)' },
+    { label: t('grade.measured-insufficient'), value: designs.filter((d) => d.evidence === 'measured-insufficient').length, color: 'var(--text-faint)' }
   ]
   const measuredCount = evidenceSegments.reduce((s, x) => s + x.value, 0)
   const active = designs.filter((d) => d.status === 'active' || d.status === 'flagged')
@@ -198,11 +201,13 @@ export function Dashboard(): JSX.Element {
               )}
             </div>
             <BiasTrend profiles={calibration} />
+            {latestCal && Object.keys(latestCal.excluded ?? {}).length > 0 && <p className="hint">{t('experiments.excludedRecords')}: {Object.entries(latestCal.excluded ?? {}).map(([reason, count]) => `${t(`calibration.excluded.${reason as import("@shared/domain").CalibrationExclusion}`)}: ${count}`).join(' · ')}</p>}
+            {calibration.some((p) => !p.comparisonVersion) && <p className="hint">{t('experiments.legacyCalibration')}</p>}
             {latestCal && (
               <div className="row wrap gap-md" style={{ marginTop: 10 }}>
-                <CalMetric label={t('monitor.signedBias')} value={t('monitor.pts', { points: signed(latestCal.signedBias) })} hint={t('monitor.positiveOverOptimistic')} />
-                <CalMetric label={t('monitor.meanAbsErr')} value={t('monitor.pts', { points: Math.round(latestCal.meanAbsError * 100) })} />
-                <CalMetric label="Spearman" value={latestCal.spearman.toFixed(2)} hint={t('monitor.predictedVsMeasuredRank')} />
+                <CalMetric label={t('monitor.signedBias')} value={latestCal.signedBias === null ? t('experiments.notEstimable') : t('monitor.pts', { points: signed(latestCal.signedBias) })} hint={t('monitor.positiveOverOptimistic')} />
+                <CalMetric label={t('monitor.meanAbsErr')} value={latestCal.meanAbsError === null ? t('experiments.notEstimable') : t('monitor.pts', { points: Math.round(latestCal.meanAbsError * 100) })} />
+                <CalMetric label="Spearman" value={latestCal.spearman?.toFixed(2) ?? t('experiments.notEstimable')} hint={t('monitor.predictedVsMeasuredRank')} />
                 {typeof latestCal.brier === 'number' && <CalMetric label="Brier" value={latestCal.brier.toFixed(2)} />}
               </div>
             )}

@@ -4,10 +4,9 @@ import { engineeringScope, inEngineeringScope } from '@shared/engineering'
 import {
   compareDesigns,
   type CampaignSnapshot,
-  type ExperimentalResult,
-  type InterventionType,
-  type StrainDesign
+  type InterventionType
 } from '@shared/domain'
+import { currentCalibration, selectCalibrationPairs } from '@shared/calibration'
 import { currentBatch } from '@shared/resultNotebook'
 import { experimentBrief, exportName } from '@shared/workbench'
 import { useStore, type ExperimentSection } from '../store/useStore'
@@ -194,54 +193,13 @@ export function ExperimentsView(): JSX.Element {
   )
 }
 
-function signedPredicted(d: StrainDesign): number | undefined {
-  const p = d.quantPrediction
-  if (!p || typeof p.relativeChange !== 'number') return undefined
-  const mag = Math.abs(p.relativeChange)
-  return p.direction === 'decrease' ? -mag : mag
-}
-
-function signedMeasured(r: ExperimentalResult): number | undefined {
-  if (
-    typeof r.measuredValue !== 'number' ||
-    typeof r.baselineValue !== 'number' ||
-    r.baselineValue === 0
-  ) {
-    return undefined
-  }
-  return (r.measuredValue - r.baselineValue) / r.baselineValue
-}
-
 function Calibration({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Element {
   const { t } = useI18n()
-  const points = useMemo(() => {
-    const designs = snapshot.designs
-    const results = snapshot.results
-    const byId = new Map(designs.map((d) => [d.id, d]))
-
-    // Latest recorded, measurable result per design → a calibration scatter point.
-    const latest = new Map<string, ExperimentalResult>()
-    for (const r of results) {
-      if (r.status !== 'recorded' || r.targetId || signedMeasured(r) === undefined) continue
-      const prediction = byId.get(r.designId)?.quantPrediction
-      if (r.metric && prediction && r.metric !== prediction.metric) continue
-      const prev = latest.get(r.designId)
-      if (!prev || r.createdAt >= prev.createdAt) latest.set(r.designId, r)
-    }
-    const points: { predicted: number; measured: number; label: string }[] = []
-    for (const [designId, r] of latest) {
-      const d = byId.get(designId)
-      if (!d) continue
-      const predicted = signedPredicted(d)
-      const measured = signedMeasured(r)
-      if (predicted === undefined || measured === undefined) continue
-      points.push({ predicted, measured, label: d.title })
-    }
-
-    return points
-  }, [snapshot.designs, snapshot.results])
+  const points = useMemo(() => selectCalibrationPairs(snapshot.designs, snapshot.results).pairs.map(
+    ({ design, predicted, measured }) => ({ predicted, measured, label: design.title })
+  ), [snapshot.designs, snapshot.results])
   const calibration = snapshot.calibration ?? []
-  const latestCal = calibration[calibration.length - 1]
+  const latestCal = currentCalibration(snapshot)
   const typeBias = latestCal
     ? (Object.entries(latestCal.biasByInterventionType) as [InterventionType, number][])
         .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
@@ -253,12 +211,16 @@ function Calibration({ snapshot }: { snapshot: CampaignSnapshot }): JSX.Element 
     <section className="card pad-lg">
       <h2 className="card-title">{t('experiments.projectPredictionAccuracy')}</h2>
       <p className="hint">{t('experiments.comparesLatestActiveMeasurementsWithQuantified')}</p>
+      {latestCal && Object.keys(latestCal.excluded ?? {}).length > 0 && (
+        <p className="hint">{t('experiments.excludedRecords')}: {Object.entries(latestCal.excluded ?? {}).map(([reason, count]) => `${t(`calibration.excluded.${reason as import("@shared/domain").CalibrationExclusion}`)}: ${count}`).join(' · ')}</p>
+      )}
+      {calibration.some((p) => !p.comparisonVersion) && <p className="hint">{t('experiments.legacyCalibration')}</p>}
       <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
         <div className="card">
           <div className="card-head">
             <div className="card-title">{t('experiments.predictedVsMeasured')}</div>
-            {latestCal && latestCal.nPairs > 1 && (
-              <span className="badge">Spearman {latestCal.spearman.toFixed(2)}</span>
+            {latestCal && (
+              <span className="badge">Spearman {latestCal.spearman?.toFixed(2) ?? t('experiments.notEstimable')}</span>
             )}
           </div>
           <CalibrationScatter points={points} />

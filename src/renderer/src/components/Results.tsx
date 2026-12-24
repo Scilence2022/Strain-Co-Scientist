@@ -177,6 +177,7 @@ export function RecordResultForm({
         <div className="brief-summary">
           <b>{predictionText(t, locale, number, design)}</b>
           <div className="hint">{t('results.predictionReferenceChooseTheConclusionFrom', { reference: design.quantPrediction?.baselineNote || t('common.notSpecified') })}</div>
+          <div className="hint">{t('results.calibrationRecordHint')}</div>
         </div>
       )}
       <h4 className="entry-section">{t('results.batchAndControl')}</h4>

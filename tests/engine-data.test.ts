@@ -20,7 +20,7 @@ async function setup(status: StrainDesign['status'] = 'active') {
   const snap = snapshot()
   snap.designs = [design('a'), design('b')]
   snap.designs[0].status = status
-  snap.designs[0].quantPrediction = { metric: 'titer', direction: 'increase', relativeChange: 0.5 }
+  snap.designs[0].quantPrediction = { metric: 'titer', direction: 'increase', relativeChange: 0.5, baselineNote: 'reference | context' }
   snap.matches = [{ id: 'match1', campaignId: 'campaign1', cycle: 1, createdAt: 2, designAId: 'a', designBId: 'b', winnerId: 'a', mode: 'single-turn', transcript: '', rationale: '', eloDelta: 16, scoresA: { effectiveness: 8 }, scoresB: { effectiveness: 8 } }]
   await mkdir(join(root, 'campaigns/campaign1'), { recursive: true })
   await writeFile(join(root, 'campaigns/campaign1/snapshot.json'), JSON.stringify(snap))
@@ -120,7 +120,7 @@ describe('campaign data consistency', () => {
 
   it('clears stale calibration when the last comparable result is disputed', async () => {
     const { engine } = await setup()
-    const input: RecordResultInput = { campaignId: 'campaign1', designId: 'a', outcome: 'confirmed', metric: 'titer', measuredValue: 15, baselineValue: 10, observations: 'Test observation' }
+    const input: RecordResultInput = { campaignId: 'campaign1', designId: 'a', outcome: 'confirmed', metric: 'titer', measuredValue: 15, baselineValue: 10, observations: 'Test observation', unit: 'units', controlStrain: 'reference', conditions: 'context', assay: 'method', samplingPoint: 'point' }
     const result = await engine.recordExperimentalResult(input)
     expect(engine.getSnapshot('campaign1')!.calibration.at(-1)?.nPairs).toBe(1)
     await engine.disputeResult('campaign1', result.id, true)
@@ -129,6 +129,17 @@ describe('campaign data consistency', () => {
     expect(snap.designs[0].evidence).toBe('predicted-only')
     await engine.disputeResult('campaign1', result.id, false)
     expect(engine.getSnapshot('campaign1')!.calibration.at(-1)?.nPairs).toBe(1)
+    await engine.recordExperimentalResult({ ...input, outcome: 'refuted' })
+    expect(engine.getSnapshot('campaign1')!.designs[0].evidence).toBe('measured-conflicted')
+    expect(engine.getSnapshot('campaign1')!.calibration.at(-1)).toMatchObject({
+      nPairs: 0, signedBias: null, spearman: null, excluded: { 'context-conflict': 2 }
+    })
+    const saved = active[active.length - 1]
+    await engine.shutdown()
+    const reloaded = new Engine(() => {}, saved.root)
+    saved.engine = reloaded
+    expect(reloaded.getSnapshot('campaign1')!.designs[0].evidence).toBe('measured-conflicted')
+    expect(reloaded.getSnapshot('campaign1')!.results).toHaveLength(2)
   })
   it('requires both selections and persists literature research progress independently for each pathway', async () => {
     const { engine, events } = await setup()

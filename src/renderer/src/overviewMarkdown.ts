@@ -61,6 +61,8 @@ export function buildOverviewMarkdown(
       confirmed: standing.confirmedDesigns,
       partial: standing.partialDesigns,
       refuted: standing.refutedDesigns,
+                    conflicted: standing.conflictedDesigns,
+                    insufficient: standing.insufficientDesigns,
       shortlisted: standing.shortlistedDesigns
     })}`)
   }
