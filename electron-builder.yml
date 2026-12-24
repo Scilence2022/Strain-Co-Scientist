@@ -7,6 +7,8 @@ files:
   - out/**/*
   - package.json
 extraResources:
+  - from: build/icon.png
+    to: icon.png
   - from: scripts/metabolic_sidecar.py
     to: scripts/metabolic_sidecar.py
 mac:

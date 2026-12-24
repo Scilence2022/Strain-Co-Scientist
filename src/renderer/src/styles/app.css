@@ -129,11 +129,8 @@ a {
   flex: none;
   width: 31px;
   height: 31px;
-  border-radius: 9px;
-  color: var(--accent-strong);
-  background: var(--accent-wash);
 }
-.brand-logo { width: 23px; height: 23px; }
+.brand-logo { display: block; object-fit: contain; }
 .brand-title { font-size: 14px; font-weight: 650; letter-spacing: -.25px; }
 
 .project-switcher {
@@ -3939,10 +3936,6 @@ input, select, textarea { font-size: 14px; }
 
 /* Shared workspace surfaces */
 :root { accent-color: var(--accent); }
-.brand-mark {
-  background: var(--action);
-  color: var(--text-inverse);
-}
 .nav-item, .sidebar-toggle, .tab {
   transition: color var(--motion-fast), background-color var(--motion-fast);
 }
