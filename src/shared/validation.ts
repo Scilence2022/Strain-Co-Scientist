@@ -391,6 +391,8 @@ export const ipcArguments = {
   acceptKnowledgeProposal: z.tuple([id, id, knowledgeEntryInputSchema]),
   removeKnowledgeProposal: z.tuple([id, id]),
   exportProjectArchive: z.tuple([id]),
+  exportProjectBackup: z.tuple([id]),
+  restoreProjectBackup: z.tuple([]),
   importProjectArchive: z.union([z.tuple([]), z.tuple([z.string().max(50_000_000).optional()])]),
   listProjects: z.tuple([]),
   createProject: z.tuple([projectInputSchema]),

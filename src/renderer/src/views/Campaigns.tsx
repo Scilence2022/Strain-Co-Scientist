@@ -125,6 +125,27 @@ export function Campaigns(): JSX.Element {
     }
   }
 
+  const [backupBusy, setBackupBusy] = useState(false)
+  const onBackup = async (projectId: string) => {
+    setBackupBusy(true)
+    try {
+      const res = await window.api.exportProjectBackup(projectId)
+      if (!res.ok && !res.cancelled) reportError(res.message ?? t('projects.backupFailed'))
+    } catch (error) { reportError(error) }
+    finally { setBackupBusy(false) }
+  }
+  const onRestoreBackup = async () => {
+    setBackupBusy(true)
+    try {
+      const res = await window.api.restoreProjectBackup()
+      if (res.ok && res.project) {
+        await refreshProjects()
+        await selectProject(res.project.id)
+      } else if (!res.cancelled) reportError(res.message ?? t('projects.backupFailed'))
+    } catch (error) { reportError(error) }
+    finally { setBackupBusy(false) }
+  }
+
   return (
     <div className="page col gap-lg">
       <div className="row gap-sm wrap">
@@ -135,6 +156,9 @@ export function Campaigns(): JSX.Element {
         </button>
         <button type="button" className="btn" onClick={() => void onImportArchive()}>
           {t('projects.importArchive')}
+        </button>
+        <button type="button" className="btn" disabled={backupBusy} onClick={() => void onRestoreBackup()}>
+          {t('projects.restoreBackup')}
         </button>
         <button type="button" className="btn btn-primary" onClick={() => setCreatingProject(true)}>
           <IconPlus size={15} />{' '}{t('projects.newProject')}
@@ -237,6 +261,9 @@ export function Campaigns(): JSX.Element {
                     {activeProject.folderPath}
                   </span>
                   <span className="spacer" />
+                  <button type="button" className="btn btn-sm" disabled={backupBusy} title={t('projects.backupHint')} onClick={() => void onBackup(activeProject.id)}>
+                    {t('projects.exportBackup')}
+                  </button>
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost"

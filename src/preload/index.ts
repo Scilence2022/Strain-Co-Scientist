@@ -48,6 +48,8 @@ const api: PreloadBridge = {
   removeKnowledgeProposal: (...args) => ipcRenderer.invoke('removeKnowledgeProposal', ...args),
   exportProjectArchive: (campaignId) => ipcRenderer.invoke('exportProjectArchive', campaignId),
   importProjectArchive: (...args) => ipcRenderer.invoke('importProjectArchive', ...args),
+  exportProjectBackup: (projectId) => ipcRenderer.invoke('exportProjectBackup', projectId),
+  restoreProjectBackup: () => ipcRenderer.invoke('restoreProjectBackup'),
 
   regenerateOverview: (id) => ipcRenderer.invoke('regenerateOverview', id),
 
