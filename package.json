@@ -14,7 +14,7 @@
     "build": "electron-vite build",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
-    "typecheck": "npm run typecheck:node && npm run typecheck:web && npm run typecheck:test",
+    "typecheck": "npm run typecheck:node && npm run typecheck:web && npm run typecheck:test && tsc --noEmit -p tsconfig.team-server.json",
     "dist": "electron-vite build && electron-builder",
     "dist:mac": "electron-vite build && electron-builder --mac",
     "dist:win": "electron-vite build && electron-builder --win",
@@ -22,7 +22,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm run typecheck && npm test && npm run build",
-    "typecheck:test": "tsc --noEmit -p tsconfig.test.json"
+    "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
+    "build:team": "tsc --noEmit -p tsconfig.team-server.json && vite build --config team.vite.config.ts",
+    "start:team": "node out-team/cli.cjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",
