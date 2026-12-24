@@ -79,6 +79,15 @@ describe('StrainForge AI MCP server', () => {
     await expect(connect('wrong-token')).rejects.toThrow()
   })
 
+  it('does not echo malformed request contents in parse errors', async () => {
+    const response = await fetch(server.getStatus().url!, {
+      method: 'POST', headers: { Authorization: `Bearer ${TOKEN}` },
+      body: 'PRIVATE_FIXTURE_PAYLOAD'
+    })
+    expect(response.status).toBe(400)
+    expect(await response.text()).not.toContain('PRIVATE_FIXTURE_PAYLOAD')
+  })
+
   it('discovers and calls read tools through a real MCP HTTP session', async () => {
     const client = await connect()
     const { tools } = await client.listTools()

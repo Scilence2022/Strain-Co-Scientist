@@ -85,7 +85,7 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     const study = store.upsertCampaign(campaign('chat-study'))
     const conversationId = 'fixture-conversation'
     const message: ChatMessage = {
-      id: 'message', conversationId, scopeId: study.id, role: 'assistant', content: '', createdAt: 1, status: 'complete',
+      id: 'message', conversationId, scopeId: study.id, role: 'assistant', content: '', createdAt: Date.now(), status: 'complete',
       proposals: [
         { id: 'save', kind: 'save-knowledge-entry', summary: 'Save entry', status: 'pending', payload: {
           campaignId: study.id, entry: { kind: 'finding', status: 'active', statement: 'Fixture entry', sources: [] }
@@ -131,6 +131,113 @@ describe('Unified AI chat window (MVP + Phase 2 + Phase 3)', () => {
     expect(saveSpy).toHaveBeenCalledTimes(1)
     expect(await engine.knowledge.list(study.id)).toHaveLength(1)
     expect(engine.getSnapshot(study.id)?.campaign.goal).toBe(study.goal)
+  })
+
+  it('rejects expired, cancelled, archived and cross-project confirmations without dispatch', async () => {
+    const root = await makeRoot()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    const study = store.upsertCampaign(campaign('scope-study'))
+    const other = store.upsertCampaign(campaign('other-study'))
+    const now = Date.now()
+    const variants = [
+      { id: 'expired', createdAt: now - 31 * 60_000 },
+      { id: 'cancelled', status: 'cancelled' as const },
+      { id: 'archived', archived: true },
+      { id: 'cross-project', target: other.id },
+      { id: 'wrong-role', role: 'user' as const }
+    ]
+    for (const variant of variants) {
+      const conversationId = `conv-${variant.id}`
+      await store.upsertChatConversation({
+        id: conversationId, scopeId: study.id, title: 'Fixture',
+        createdAt: now, updatedAt: now, messageCount: 0, archived: variant.archived
+      })
+      await store.upsertChatMessage({
+        id: variant.id, conversationId, scopeId: study.id, content: '',
+        role: variant.role ?? 'assistant', status: variant.status ?? 'complete',
+        createdAt: variant.createdAt ?? now,
+        proposals: [{ id: 'save', kind: 'save-knowledge-entry', summary: 'Save entry', status: 'pending', payload: {
+          campaignId: variant.target ?? study.id,
+          entry: { kind: 'finding', status: 'active', statement: 'Fixture entry', sources: [] }
+        } }]
+      })
+    }
+    await store.close()
+    const engine = new Engine(() => {}, root)
+    cleanup.engines.push(engine)
+    const save = vi.spyOn(engine.knowledge, 'save')
+    for (const variant of variants) {
+      const result = await engine.chat.executeAction(study.id, variant.id, 'save', `conv-${variant.id}`)
+      expect(result.proposals?.[0].status).toBe('failed')
+    }
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('consumes a confirmation before dispatch and never replays a failed write', async () => {
+    const root = await makeRoot()
+    const store = new Store(root)
+    const study = store.upsertCampaign(campaign('single-use-study'))
+    const now = Date.now()
+    await store.upsertChatConversation({
+      id: 'single-use-conversation', scopeId: study.id, title: 'Fixture',
+      createdAt: now, updatedAt: now, messageCount: 0
+    })
+    await store.upsertChatMessage({
+      id: 'single-use-message', conversationId: 'single-use-conversation', scopeId: study.id,
+      content: '', role: 'assistant', status: 'complete', createdAt: now,
+      proposals: [{ id: 'save', kind: 'save-knowledge-entry', summary: 'Save entry', status: 'pending', payload: {
+        campaignId: study.id, entry: { kind: 'finding', status: 'active', statement: 'Fixture entry', sources: [] }
+      } }]
+    })
+    await store.close()
+    const engine = new Engine(() => {}, root)
+    cleanup.engines.push(engine)
+    const dispatch: { proposals?: ChatMessage['proposals'] } = {}
+    const save = vi.spyOn(engine.knowledge, 'save').mockImplementation(async () => {
+      const [persisted] = engine.chat.listMessages(study.id, 'single-use-conversation')
+      dispatch.proposals = persisted.proposals
+      throw new Error('PRIVATE_FIXTURE_SECRET')
+    })
+    const first = await engine.chat.executeAction(study.id, 'single-use-message', 'save', 'single-use-conversation')
+    expect(dispatch.proposals?.[0].status).toBe('failed')
+    expect(dispatch.proposals?.[0].confirmedAt).toBeDefined()
+    expect(dispatch.proposals?.[0].executedAt).toBeUndefined()
+    expect(first.proposals?.[0].status).toBe('failed')
+    expect(first.proposals?.[0].error).not.toContain('PRIVATE_FIXTURE_SECRET')
+    await engine.chat.executeAction(study.id, 'single-use-message', 'save', 'single-use-conversation')
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('revalidates a target removed while the confirmation is being persisted', async () => {
+    const root = await makeRoot()
+    const store = new Store(root)
+    const study = store.upsertCampaign(campaign('revoked-study'))
+    const now = Date.now()
+    await store.upsertChatConversation({
+      id: 'revoked-conversation', scopeId: study.id, title: 'Fixture',
+      createdAt: now, updatedAt: now, messageCount: 0
+    })
+    await store.upsertChatMessage({
+      id: 'revoked-message', conversationId: 'revoked-conversation', scopeId: study.id,
+      content: '', role: 'assistant', status: 'complete', createdAt: now,
+      proposals: [{ id: 'save', kind: 'save-knowledge-entry', summary: 'Save entry', status: 'pending', payload: {
+        campaignId: study.id, entry: { kind: 'finding', status: 'active', statement: 'Fixture entry', sources: [] }
+      } }]
+    })
+    await store.close()
+    const engine = new Engine(() => {}, root)
+    cleanup.engines.push(engine)
+    const save = vi.spyOn(engine.knowledge, 'save')
+    const persist = Store.prototype.upsertChatMessage
+    vi.spyOn(Store.prototype, 'upsertChatMessage').mockImplementationOnce(async function (this: Store, message) {
+      await persist.call(this, message)
+      // Reproduce the destination disappearing between durable consumption and dispatch.
+      await this.deleteCampaign(study.id, { keepProject: true })
+    })
+    const result = await engine.chat.executeAction(study.id, 'revoked-message', 'save', 'revoked-conversation')
+    expect(result.proposals?.[0].status).toBe('failed')
+    expect(save).not.toHaveBeenCalled()
   })
 
   it.each(['SQLite', 'JSON'])('recovers and searches project conversation history in %s', async (backend) => {

@@ -73,6 +73,7 @@ export class StrainMcpServer {
   private config: McpExposureSettings = { enabled: false, port: 3927, allowWrite: false }
   private operation: Promise<unknown> = Promise.resolve()
   private running = false
+  private generation = 0
   private url: string | undefined
   private lastError: string | undefined
 
@@ -106,8 +107,8 @@ export class StrainMcpServer {
     }
 
     const httpServer = createServer((req, res) => {
-      void this.handleRequest(req, res).catch((error) => {
-        if (!res.headersSent) httpError(res, 500, -32603, error instanceof Error ? error.message : String(error))
+      void this.handleRequest(req, res).catch(() => {
+        if (!res.headersSent) httpError(res, 500, -32603, 'Internal server error')
         else res.end()
       })
     })
@@ -138,6 +139,7 @@ export class StrainMcpServer {
   }
 
   private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const generation = this.generation
     const token = this.config.accessToken
     if (!this.running || !token) {
       httpError(res, 503, -32000, 'MCP server is not running')
@@ -173,12 +175,17 @@ export class StrainMcpServer {
     if (req.method === 'POST') {
       try {
         body = await readJson(req)
-      } catch (error) {
-        httpError(res, 400, -32700, error instanceof Error ? error.message : String(error))
+      } catch {
+        httpError(res, 400, -32700, 'Invalid JSON or request body too large')
         return
       }
     }
 
+    // The configuration may have been revoked or rotated while awaiting the request body.
+    if (!this.running || generation !== this.generation) {
+      httpError(res, 503, -32000, 'MCP configuration changed; reconnect')
+      return
+    }
     const sessionId = req.headers['mcp-session-id']
     const existing = typeof sessionId === 'string' ? this.sessions.get(sessionId) : undefined
     if (sessionId && !existing) {
@@ -196,6 +203,12 @@ export class StrainMcpServer {
 
     const session = await this.createSession()
     try {
+      if (!this.running || generation !== this.generation) {
+        this.allSessions.delete(session)
+        await session.server.close().catch(() => {})
+        httpError(res, 503, -32000, 'MCP configuration changed; reconnect')
+        return
+      }
       await session.transport.handleRequest(req, res, body)
     } catch (error) {
       this.allSessions.delete(session)
@@ -232,6 +245,7 @@ export class StrainMcpServer {
   }
 
   private async closeTransport(): Promise<void> {
+    ++this.generation
     this.running = false
     this.url = undefined
     const sessions = [...this.allSessions]

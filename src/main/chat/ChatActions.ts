@@ -236,7 +236,7 @@ export interface ChatActionExecutors {
   startNewStudy: (input: StartNewStudyInput) => Promise<Campaign>
 }
 
-function validateProposalPayload(
+export function validateProposalPayload(
   kind: ChatActionKind,
   rawPayload: Record<string, unknown>,
   activeCampaignId: string | null,
