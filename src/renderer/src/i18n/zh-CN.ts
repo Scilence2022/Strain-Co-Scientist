@@ -820,8 +820,8 @@ export const zhCN = {
   'monitor.inputTokens': '输入',
   'monitor.llmCalls': '{count} 次调用',
   'monitor.outputTokens': '输出',
-  'monitor.tokenBudget': '预算：{used} / {limit}',
-  'monitor.tokenUsage': 'Token 消耗',
+  'monitor.tokenBudget': '预算扣减（报告值及估算）：{used} / {limit}',
+  'monitor.tokenUsage': '服务商报告的 Token 消耗',
   'monitor.viewAll': '查看全部',
   'monitor.workerQueue': '任务队列',
 

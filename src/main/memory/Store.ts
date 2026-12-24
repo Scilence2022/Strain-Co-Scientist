@@ -48,6 +48,7 @@ import {
   DEFAULT_SETTINGS,
   emptyUsageCounter,
   emptyUsageTotals,
+  budgetTokenTotal,
   evidenceGradeFor
 } from '@shared/domain'
 import {
@@ -138,7 +139,8 @@ function normalizeUsageTotals(raw: Partial<UsageTotals> | undefined): UsageTotal
   for (const key of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens'] as const) {
     if (raw?.[key] === undefined) base[key] = Object.values(byAgent).reduce((total, counter) => total + counter[key], 0)
   }
-  return { ...base, byAgent }
+  return { ...base, byAgent, ...(typeof raw?.budgetTokens === 'number' && Number.isFinite(raw.budgetTokens)
+    && raw.budgetTokens >= 0 ? { budgetTokens: raw.budgetTokens } : {}) }
 }
 
 /**
@@ -1609,6 +1611,18 @@ export class Store {
       snap.events.splice(0, snap.events.length - MAX_EVENTS)
     }
     this.markDirty(event.campaignId)
+  }
+
+  /** Atomically debit the conservative reservation before dispatch; settlements may reduce it. */
+  adjustBudget(campaignId: string, delta: number, cap?: number): UsageTotals | undefined {
+    const snap = this.cache.get(campaignId)
+    if (!snap) return undefined
+    const totals = snap.usage ?? (snap.usage = emptyUsageTotals())
+    const next = Math.max(0, budgetTokenTotal(totals) + delta)
+    if (cap && cap > 0 && next > cap) return undefined
+    totals.budgetTokens = next
+    this.markDirty(campaignId)
+    return structuredClone(totals)
   }
 
   /** Accumulate token usage for a completed LLM call and return the updated totals. */

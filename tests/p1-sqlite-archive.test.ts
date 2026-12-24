@@ -213,6 +213,26 @@ describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', ()
       .rejects.toThrow('StrainForge AI archive format')
   })
 
+  it('preserves conservative request budget debits in study exchange and supports legacy usage records', async () => {
+    const store = new Store(await makeRoot())
+    cleanup.stores.push(store)
+    const knowledge = new KnowledgeEntries(store)
+    const literature = new LiteratureLibrary(store)
+    const original = campaign('budget-record')
+    store.upsertCampaign(original)
+    store.recordUsage(original.id, 'reflection', { inputTokens: 5, outputTokens: 3 })
+    const debited = store.adjustBudget(original.id, 125)!
+    expect(debited.budgetTokens).toBe(133)
+    const { contents } = await serializeProjectArchive(store, knowledge, literature, original.id)
+    const copied = await importProjectArchive(store, knowledge, literature, contents)
+    expect(store.getUsage(copied.campaign.id).budgetTokens).toBe(133)
+    const legacy = JSON.parse(contents)
+    delete legacy.snapshot.usage.budgetTokens
+    const restored = await importProjectArchive(store, knowledge, literature, JSON.stringify(legacy))
+    expect(store.getUsage(restored.campaign.id)).toMatchObject({ inputTokens: 5, outputTokens: 3 })
+    expect(store.getUsage(restored.campaign.id).budgetTokens).toBeUndefined()
+  })
+
   it('returns project ownership for a knowledge hit with global and study-filtered search', async () => {
     const store = new Store(await makeRoot())
     cleanup.stores.push(store)

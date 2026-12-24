@@ -1229,7 +1229,13 @@ export interface UsageCounter {
 }
 
 export interface UsageTotals extends UsageCounter {
+  /** Conservative budget debits, including unresolved/estimated requests; not provider billing. */
+  budgetTokens?: number
   byAgent: Partial<Record<AgentRole, UsageCounter>>
+}
+
+export function budgetTokenTotal(usage: UsageTotals): number {
+  return usage.budgetTokens ?? (usage.inputTokens + usage.outputTokens)
 }
 
 export function emptyUsageCounter(): UsageCounter {

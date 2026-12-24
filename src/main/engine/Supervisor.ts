@@ -8,7 +8,7 @@ import type {
   ReviewType,
   TournamentConfig
 } from '@shared/domain'
-import { compareDesigns, DEFAULT_TOURNAMENT_CONFIG } from '@shared/domain'
+import { compareDesigns, DEFAULT_TOURNAMENT_CONFIG, budgetTokenTotal } from '@shared/domain'
 import { engineeringScopeId, inEngineeringScope } from '@shared/engineering'
 import type { EngineContext } from './context'
 import { TaskQueue, type AgentTask } from './TaskQueue'
@@ -26,6 +26,7 @@ import { uniqueTargets } from './agents/util'
 import { computeCoverageGrid, underexploredPromptHint } from './CoverageGrid'
 import { selectInformationGainPairs } from './tournament/Rating'
 import { activeResearchRound } from '@shared/researchRounds'
+import { RequestBudgetExceeded } from './RequestBudget'
 
 const GEN_STRATEGIES: GenerationStrategy[] = ['literature', 'debate', 'assumptions', 'expansion']
 const DEEP_REVIEW_TYPES: ReviewType[] = ['deep-verification', 'simulation', 'observation', 'tournament']
@@ -178,7 +179,7 @@ export class Supervisor {
       }
 
       const cycleTasks = this.ctx.store.getSnapshot(after.id)?.tasks.filter((t) => t.cycle === cycle) ?? []
-      if (cycleTasks.length && cycleTasks.every((t) => t.state === 'failed')) {
+      if (!this.ctx.budgetBlocked && cycleTasks.length && cycleTasks.every((t) => t.state === 'failed')) {
         throw new Error('All tasks in the cycle failed. Check provider settings and the Activity log before resuming.')
       }
 
@@ -596,7 +597,7 @@ export class Supervisor {
     const cap = campaign.computeBudget.maxTotalTokens
     if (!cap || cap <= 0) return false
     const usage = this.ctx.store.getUsage(campaign.id)
-    return usage.inputTokens + usage.outputTokens >= cap
+    return this.ctx.budgetBlocked || budgetTokenTotal(usage) >= cap
   }
 
   private isTerminal(campaign: Campaign, cycle: number): boolean {
@@ -640,7 +641,7 @@ export class Supervisor {
     const existingForCycle = (this.ctx.store.getSnapshot(campaign.id)?.metaReviews ?? []).some(
       (m) => m.engineeringScopeId === scopeId && m.cycle === cycle && !isEmptyOverview(m)
     )
-    if (active.length >= 1 && !existingForCycle) {
+    if (active.length >= 1 && !existingForCycle && !this.tokenBudgetReached(campaign)) {
       const maxAttempts = 3
       let lastErr: unknown
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -651,6 +652,7 @@ export class Supervisor {
         } catch (err) {
           this.ctx.signal?.throwIfAborted()
           lastErr = err
+          if (err instanceof RequestBudgetExceeded) break
           if (attempt < maxAttempts) {
             this.ctx.log(
               campaign.id,
