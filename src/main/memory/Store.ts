@@ -42,6 +42,7 @@ import type {
   UsageTotals
 } from '@shared/domain'
 import { checkProjectLocation, checkRemoval, containsPath } from './ProjectFolders'
+import { readProjectShareReceipt } from './ProjectShareReceipt'
 import { genId } from '../util/id'
 import {
   DEFAULT_ASSISTANT_SETTINGS,
@@ -639,15 +640,25 @@ export class Store {
 
   // -- Project-level access & independent project folders -------------------
 
+  private projectForDisplay(project: Project): Project {
+    const copy = structuredClone(project)
+    const receipt = readProjectShareReceipt(project.folderPath)
+    // Derive the status from the local-only receipt on every read (including restart).
+    // Never accept a stale status flag from project metadata or an imported record.
+    delete copy.shareImportIncomplete
+    if (receipt === 'invalid' || receipt?.status === 'pending') copy.shareImportIncomplete = true
+    return copy
+  }
+
   listProjects(): Project[] {
     return Array.from(this.projects.values())
-      .map((project) => structuredClone(project))
+      .map((project) => this.projectForDisplay(project))
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
   getProject(id: string): Project | undefined {
     const project = this.projects.get(id)
-    return project ? structuredClone(project) : undefined
+    return project ? this.projectForDisplay(project) : undefined
   }
 
   /** Resolve either a Project ID or a Study/Campaign ID to its owning Project ID. */
