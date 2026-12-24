@@ -174,6 +174,8 @@ npm test             # offline regression tests (no API key required)
 npm run check        # typecheck + tests + production build
 ```
 
+Upgrading from Strain Co-Scientist? See [application profile recovery](docs/profile-recovery.md) if the renamed app cannot locate your projects or conversations, or reports conflicting profiles.
+
 ### Reliability and development checks
 
 Campaigns interrupted by an application restart are restored as **paused**;

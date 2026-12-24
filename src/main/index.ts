@@ -7,6 +7,7 @@ import { nativeThemeSource } from '@shared/domain'
 import { Engine } from './engine/Engine'
 import { registerIpc } from './ipc'
 import { createBeforeQuitHandler } from './util/quit'
+import { chooseProfileDirectory, requestedProfile } from './util/profile'
 
 let mainWindow: BrowserWindow | null = null
 let engine: Engine | null = null
@@ -117,5 +118,22 @@ function startPrimaryInstance(): void {
   ))
 }
 
-if (app.requestSingleInstanceLock()) startPrimaryInstance()
+function configureProfile(): boolean {
+  try {
+    const defaultUserData = app.getPath('userData')
+    const profile = chooseProfileDirectory(app.getPath('appData'), defaultUserData, requestedProfile(process.argv))
+    if (profile !== defaultUserData) {
+      // Electron and the single-instance lock must use the same profile as
+      // the application store. Do this before ready and before acquiring it.
+      app.setPath('userData', profile)
+      app.setPath('sessionData', profile)
+    }
+    return true
+  } catch (error) {
+    dialog.showErrorBox('Cannot open application data', String(error))
+    return false
+  }
+}
+
+if (configureProfile() && app.requestSingleInstanceLock()) startPrimaryInstance()
 else app.quit()
