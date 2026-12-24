@@ -49,14 +49,14 @@ const backupSchema = z.object({
   files: z.array(z.object({ path: z.string().min(1).max(1024), bytes: z.number().int().nonnegative().max(MAX_BACKUP_BYTES), sha256: digest, base64: z.string() })).max(MAX_FILES)
 })
 type ChatRecord = { conversation: ChatConversation; messages: ChatMessage[] }
-type BackupFile = z.infer<typeof backupSchema>['files'][number]
+export type BackupFile = z.infer<typeof backupSchema>['files'][number]
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2), 'utf8')
-const manifestHash = (exportedAt: number, files: BackupFile[]) => hash(json({ format: FORMAT, version: 1, exportedAt, files: files.map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 })) }))
-function fileEntry(path: string, bytes: Buffer): BackupFile {
+export const backupManifestHash = (exportedAt: number, files: BackupFile[]) => hash(json({ format: FORMAT, version: 1, exportedAt, files: files.map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 })) }))
+export function backupFileEntry(path: string, bytes: Buffer): BackupFile {
   return { path, bytes: bytes.length, sha256: hash(bytes), base64: bytes.toString('base64') }
 }
-function safePath(path: string) {
+export function safeBackupPath(path: string) {
   const parts = path.split('/')
   if (parts.length > 30 || parts.some((p) => !p || p === '.' || p === '..' || p !== p.normalize('NFC') ||
     /[\\:\x00-\x1f<>|"?*]/.test(p) || /[. ]$/.test(p) ||
@@ -95,7 +95,7 @@ function chatRecords(store: Store, projectId: string, studyIds: Set<string>): Ch
       return { conversation, messages }
     })
 }
-interface Verified {
+export interface Verified {
   files: Map<string, Buffer>
   project: Project
   studies: Map<string, CampaignSnapshot>
@@ -108,13 +108,13 @@ function verify(raw: string): Verified {
   const envelope = backupSchema.safeParse(parseJson(Buffer.from(raw), 'backup'))
   if (!envelope.success) throw new Error('Invalid or unsupported project backup')
   const { files: entries, exportedAt, manifestSha256 } = envelope.data
-  if (manifestHash(exportedAt, entries) !== manifestSha256) throw new Error('Backup manifest integrity check failed')
+  if (backupManifestHash(exportedAt, entries) !== manifestSha256) throw new Error('Backup manifest integrity check failed')
   const files = new Map<string, Buffer>()
   const casePaths = new Set<string>()
   const casePrefixes = new Map<string, string>()
   let totalBytes = 0
   for (const entry of entries) {
-    safePath(entry.path)
+    safeBackupPath(entry.path)
     if (casePaths.has(entry.path.toLowerCase())) throw new Error(`Duplicate backup path: ${entry.path}`)
     casePaths.add(entry.path.toLowerCase())
     const parts = entry.path.split('/')
@@ -188,11 +188,21 @@ function verify(raw: string): Verified {
 }
 
 /** Read-only integrity and scope check; does not create folders or modify the Store. */
+export const verifyProjectBackup = verify
+
 export function previewProjectBackup(raw: string): ProjectBackupPreview {
   return verify(raw).preview
 }
 
-export async function serializeProjectBackup(store: Store, id: string): Promise<{ filename: string; contents: string }> {
+/** Internal selective collector used by share export. The legacy public backup
+ * always includes all managed content; only explicitly scoped share calls filter.
+ */
+export interface BackupSelection {
+  includeChat: boolean
+  includePath: (path: string, isDirectory: boolean) => boolean
+  transform: (path: string, data: Buffer) => Buffer
+}
+export async function serializeProjectBackup(store: Store, id: string, selection?: BackupSelection): Promise<{ filename: string; contents: string }> {
   const projectId = store.resolveProjectId(id)
   const studies = store.listCampaigns().filter((study) => (study.projectId ?? study.id) === projectId)
   if (studies.some((study) => study.status === 'running')) throw new Error('Pause running studies before creating a complete backup')
@@ -202,24 +212,25 @@ export async function serializeProjectBackup(store: Store, id: string): Promise<
       .map((study) => store.getSnapshot(study.id))
     const initial = snapshots()
     const studyIds = new Set(initial.map((snapshot) => snapshot!.campaign.id))
-    const chat = chatRecords(store, projectId, studyIds)
+    const chat = !selection || selection.includeChat ? chatRecords(store, projectId, studyIds) : []
     const files: BackupFile[] = []
     let total = 0
     const add = (path: string, data: Buffer) => {
       total += data.length
       if (total > MAX_BACKUP_BYTES || files.length >= MAX_FILES) throw new Error('Project backup exceeds supported limits (100 MiB or 10,000 files)')
-      files.push(fileEntry(path, data))
+      files.push(backupFileEntry(path, data))
     }
     const collect = async (path: string) => {
       const absolute = join(directory, ...path.split('/'))
       const info = await fs.lstat(absolute)
+      if (selection && !selection.includePath(path, info.isDirectory())) return
       if (await fs.realpath(absolute) !== absolute) throw new Error(`Backup cannot follow symbolic links: ${path}`)
       if (info.isDirectory()) {
         if (!MANAGED_DIRS.has(path.split('/')[0])) throw new Error(`Unexpected project directory: ${path}`)
         for (const item of await fs.readdir(absolute)) await collect(`${path}/${item}`)
         return
       }
-      safePath(path)
+      safeBackupPath(path)
       if (!info.isFile() || info.nlink !== 1) throw new Error(`Backup cannot include links or non-regular files: ${path}`)
       if (info.size + total > MAX_BACKUP_BYTES) throw new Error(`Project backup exceeds supported limit at ${path}`)
       const handle = await fs.open(absolute, constants.O_RDONLY | constants.O_NOFOLLOW)
@@ -229,24 +240,24 @@ export async function serializeProjectBackup(store: Store, id: string): Promise<
         const data = await handle.readFile()
         const after = await handle.stat()
         if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || data.length !== before.size) throw new Error(`File changed while creating backup: ${path}`)
-        add(path, data)
+        add(path, selection ? selection.transform(path, data) : data)
       } finally { await handle.close() }
     }
     const names = await fs.readdir(directory)
     if (!names.includes('project.json')) throw new Error('Complete backup requires an independent project folder; legacy studies can use .scs exchange')
     for (const item of names) {
       if (ROOT_FILES.has(item) || MANAGED_DIRS.has(item)) await collect(item)
-      else if (!['.DS_Store', 'Thumbs.db'].includes(item)) throw new Error(`Unmanaged project root file: ${item}. Move project assets into data/ or another managed folder before creating a complete backup.`)
+      else if (!selection && !['.DS_Store', 'Thumbs.db'].includes(item)) throw new Error(`Unmanaged project root file: ${item}. Move project assets into data/ or another managed folder before creating a complete backup.`)
     }
-    add(CHAT_FILE, json(chat))
+    add(CHAT_FILE, selection ? selection.transform(CHAT_FILE, json(chat)) : json(chat))
     const exportedAt = Date.now()
-    const contents = JSON.stringify({ format: FORMAT, version: 1, exportedAt, manifestSha256: manifestHash(exportedAt, files), files })
+    const contents = JSON.stringify({ format: FORMAT, version: 1, exportedAt, manifestSha256: backupManifestHash(exportedAt, files), files })
     const verified = verify(contents)
     if (verified.project.id !== projectId || verified.studies.size !== studyIds.size ||
       [...verified.studies.values()].some(({ campaign }) => !studyIds.has(campaign.id))) throw new Error('Project folder is missing a registered study or contains an unregistered study')
     if (initial.some((snapshot) => ![...verified.studies.values()].some((saved) => saved.campaign.id === snapshot!.campaign.id &&
-      JSON.stringify(saved) === JSON.stringify(snapshot)))) throw new Error('Persisted study differs from the current in-memory record. Save and retry.')
-    if (JSON.stringify(snapshots()) !== JSON.stringify(initial) || JSON.stringify(chatRecords(store, projectId, studyIds)) !== JSON.stringify(chat)) {
+      JSON.stringify(saved) === JSON.stringify(selection ? JSON.parse(selection.transform('study.json', json(snapshot)).toString('utf8')) : snapshot)))) throw new Error('Persisted study differs from the current in-memory record. Save and retry.')
+    if (JSON.stringify(snapshots()) !== JSON.stringify(initial) || (!selection || selection.includeChat) && JSON.stringify(chatRecords(store, projectId, studyIds)) !== JSON.stringify(chat)) {
       throw new Error('Project or chat changed during backup. Retry when it is idle.')
     }
     const slug = verified.project.title.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 60) || projectId
