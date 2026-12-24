@@ -78,6 +78,7 @@ import { KnowledgeRetrieval } from '../knowledge/KnowledgeRetrieval'
 import { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
 import { ChatService } from '../chat/ChatService'
 import { importProjectArchive, serializeProjectArchive } from '../memory/ProjectArchive'
+import { restoreProjectBackup, serializeProjectBackup } from '../memory/ProjectBackup'
 import { literatureResearch, type LiteratureResearchStatus } from '@shared/literature'
 import { activeResearchRound, scopeCyclesCompleted } from '@shared/researchRounds'
 import { scopedMetaReviews } from '@shared/roadmap'
@@ -353,6 +354,19 @@ export class Engine {
 
   async exportProjectArchive(campaignId: string): Promise<{ filename: string; contents: string }> {
     return serializeProjectArchive(this.store, this.knowledge, this.literature, campaignId)
+  }
+
+  exportProjectBackup(projectId: string) {
+    return serializeProjectBackup(this.store, projectId)
+  }
+
+  async restoreProjectBackup(raw: string, parent: string): Promise<Project> {
+    const project = await restoreProjectBackup(this.store, raw, parent)
+    this.emit({ kind: 'project-upsert', project })
+    for (const campaign of this.store.listCampaigns().filter((study) => study.projectId === project.id)) {
+      this.emit({ kind: 'campaign-upsert', campaignId: campaign.id, campaign })
+    }
+    return project
   }
 
   async importProjectArchive(rawJson: string): Promise<{ campaign: Campaign; knowledgeEntries: number; literatureRecords: number }> {

@@ -1,5 +1,7 @@
 import { BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, writeFile, stat, link, rm, open } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { MAX_BACKUP_JSON_BYTES, previewProjectBackup } from '../memory/ProjectBackup'
 import type { ExportFileInput, ExportFileResult, GemModelDownloadResult, IpcApiChannel } from '@shared/ipc'
 import type { CitationReviewInput } from '@shared/citationReview'
 import { nativeThemeSource } from '@shared/domain'
@@ -156,6 +158,59 @@ export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEven
         return { ok: true, ...imported }
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : String(err) }
+      }
+    },
+
+    exportProjectBackup: async (projectId: string) => {
+      let temporary: string | undefined
+      try {
+        const { filename, contents } = await engine.exportProjectBackup(projectId)
+        const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+        const options = { defaultPath: filename, filters: [{ name: 'StrainForge project backup', extensions: ['scsb'] }] }
+        const picked = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
+        if (picked.canceled || !picked.filePath) return { ok: false, cancelled: true }
+        const candidate = `${picked.filePath}.${randomUUID()}.tmp`
+        const handle = await open(candidate, 'wx', 0o600)
+        temporary = candidate
+        try { await handle.writeFile(contents); await handle.sync() } finally { await handle.close() }
+        // Exclusive publication prevents overwriting an earlier backup even when the OS save dialog permits it.
+        await link(temporary, picked.filePath)
+        return { ok: true, path: picked.filePath }
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) }
+      } finally {
+        if (temporary) await rm(temporary, { force: true }).catch((error) => console.error('Could not remove temporary backup file', error))
+      }
+    },
+    restoreProjectBackup: async () => {
+      try {
+        const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+        const options = { properties: ['openFile'] as Array<'openFile'>, filters: [{ name: 'StrainForge project backup', extensions: ['scsb'] }] }
+        const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+        if (picked.canceled || !picked.filePaths[0]) return { ok: false, cancelled: true }
+        const path = picked.filePaths[0]
+        if ((await stat(path)).size > MAX_BACKUP_JSON_BYTES) throw new Error('Backup exceeds the supported size limit')
+        const contents = await readFile(path, 'utf8')
+        const preview = previewProjectBackup(contents)
+        const zh = engine.getSettings().ui.locale === 'zh-CN'
+        const confirmation = {
+          type: 'question' as const, title: zh ? '已验证项目备份' : 'Verified project backup',
+          message: preview.title,
+          detail: zh ? `备份时间：${new Date(preview.exportedAt).toLocaleString()}\n${preview.studyCount} 项研究、${preview.knowledgeCount} 条知识、${preview.literatureCount} 条文献、${preview.attachmentCount} 个附件、${preview.conversationCount} 个会话（${preview.messageCount} 条消息）\n${preview.fileCount} 个项目文件，共 ${(preview.totalBytes / 1048576).toFixed(2)} MiB，校验通过。\n是否将独立副本恢复到新文件夹？不会覆盖现有项目或应用设置。` : `Backup: ${new Date(preview.exportedAt).toLocaleString()}
+${preview.studyCount} studies, ${preview.knowledgeCount} knowledge entries, ${preview.literatureCount} literature records, ${preview.attachmentCount} attachments, ${preview.conversationCount} conversations (${preview.messageCount} messages)
+${preview.fileCount} project files; ${(preview.totalBytes / 1048576).toFixed(2)} MiB verified.
+Restore an independent copy into a new folder? Existing projects and application settings will not be replaced.`,
+          buttons: zh ? ['取消', '选择恢复位置'] : ['Cancel', 'Choose restore location'], defaultId: 0, cancelId: 0
+        }
+        const confirmed = win ? await dialog.showMessageBox(win, confirmation) : await dialog.showMessageBox(confirmation)
+        if (confirmed.response !== 1) return { ok: false, cancelled: true }
+        const destinationOptions = { properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'> }
+        const destination = win ? await dialog.showOpenDialog(win, destinationOptions) : await dialog.showOpenDialog(destinationOptions)
+        if (destination.canceled || !destination.filePaths[0]) return { ok: false, cancelled: true }
+        const project = await engine.restoreProjectBackup(contents, destination.filePaths[0])
+        return { ok: true, project, studiesLoaded: preview.studyCount }
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) }
       }
     },
 

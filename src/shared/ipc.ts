@@ -258,6 +258,19 @@ export type GlobalSearchOptions = {
  */
 export type StudyRecords = Pick<CampaignSnapshot, 'campaign' | 'designs' | 'reviews' | 'results' | 'metaReviews'>
 
+export interface ProjectBackupPreview {
+  title: string
+  exportedAt: number
+  fileCount: number
+  totalBytes: number
+  studyCount: number
+  attachmentCount: number
+  conversationCount: number
+  messageCount: number
+  knowledgeCount: number
+  literatureCount: number
+}
+
 export interface ProjectArchiveImportResult {
   ok: boolean
   cancelled?: boolean
@@ -389,6 +402,8 @@ export interface IpcApi {
   // Portable project archives (.scs)
   exportProjectArchive(campaignId: string): Promise<ExportFileResult>
   importProjectArchive(rawJson?: string): Promise<ProjectArchiveImportResult>
+  exportProjectBackup(projectId: string): Promise<ExportFileResult>
+  restoreProjectBackup(): Promise<AttachProjectFolderResult>
 
   // Research overview
   regenerateOverview(campaignId: string): Promise<OverviewGenResult>

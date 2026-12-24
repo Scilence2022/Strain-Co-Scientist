@@ -207,6 +207,7 @@ and creating projects and checks for nested manifests before recursive deletion.
 - **Import** creates an independent project from a `.scs` study archive.
   The copy includes the study's saved plan, knowledge, and bibliography.
   Sibling studies, local attachments, and conversations stay outside the archive.
+  For disaster recovery of the entire managed project, use **Complete project backup (.scsb)** and **Restore project backup**. See [backup scope and recovery instructions](docs/PROJECT_BACKUP.md).
 
 ### Chat recovery
 
