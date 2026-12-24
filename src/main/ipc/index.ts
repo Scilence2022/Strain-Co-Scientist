@@ -234,6 +234,8 @@ Restore an independent copy into a new folder? Existing projects and application
     teamListDrafts: team.listDrafts,
     teamListRevisions: team.listRevisions,
     teamUploadDraft: team.uploadDraft,
+    teamDiscussion: team.discussion,
+    teamAppendDiscussion: team.appendDiscussion,
     teamPublishDraft: team.publishDraft,
     teamReconcile: team.reconcile,
     teamImportRevision: team.importRevision,

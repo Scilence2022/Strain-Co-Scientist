@@ -58,6 +58,23 @@ export function teamWorkspaceDialogs(engine: Engine, client = new TeamWorkspaceC
     listProjectMembers: (teamId: string, projectId: string) => result(() => client.listProjectMembers(teamId, projectId)),
     listDrafts: (teamId: string, projectId: string) => result(() => client.listDrafts(teamId, projectId)),
     listRevisions: (teamId: string, projectId: string) => result(() => client.listRevisions(teamId, projectId)),
+    discussion: (teamId:string,projectId:string,type:'draft'|'revision',targetId:string) => result(()=>client.discussion(teamId,projectId,type,targetId)),
+    appendDiscussion: (teamId:string,projectId:string,type:'draft'|'revision',targetId:string,input:{operationId:string;text:string;decision:'approve'|'request-changes'|'note'|null;baseRevision:string|null}) => exclusive(async()=>{
+      const session=client.status()
+      const destination=await target(teamId,projectId)
+      let packageDetail=''
+      if(input.decision!==null){
+        if(type!=='draft') return {ok:false,code:'INVALID_REQUEST'}
+        const {draft,package:contents}=await client.fetchDraft(teamId,projectId,targetId)
+        if(draft.status!=='draft'||draft.baseRevision!==input.baseRevision) return {ok:false,code:'CONFLICT'}
+        const preview=await engine.previewProjectShareImport(contents)
+        packageDetail='\n\n'+display(preview.title)+'\n'+detail(preview,zh())
+      } else await client.discussion(teamId,projectId,type,targetId)
+      if(!await confirm(tr('Record human discussion','记录人工讨论'),input.decision??tr('Comment','评论'),
+        destination+'\n'+type+' '+targetId+'\n'+tr('Base','基准')+': '+(input.baseRevision??'—')+packageDetail+'\n\n'+display(input.text,2000)+'\n\n'+tr('Append a permanent plain-text record. This does not publish, sync or execute anything.','追加永久纯文本记录。不会发布、同步或执行任何任务。'),tr('Confirm record','确认记录'))) return {ok:false,cancelled:true}
+      if(JSON.stringify(client.status())!==JSON.stringify(session)) return {ok:false,code:'DISCONNECTED'}
+      return result(()=>client.appendDiscussion(teamId,projectId,type,targetId,input))
+    }),
     createTeam: (name: string) => exclusive(async () => {
       const connection = client.status()
       if (!connection) throw new TeamClientError('DISCONNECTED')

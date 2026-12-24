@@ -421,6 +421,8 @@ export const ipcArguments = {
   teamListDrafts: z.tuple([id, id]),
   teamListRevisions: z.tuple([id, id]),
   teamUploadDraft: z.tuple([id, id, id, id.nullable(), projectShareOptionsSchema]),
+  teamDiscussion: z.tuple([id,id,z.enum(['draft','revision']),id]),
+  teamAppendDiscussion: z.tuple([id,id,z.enum(['draft','revision']),id,z.strictObject({operationId:id,text:z.string().trim().min(1).max(2000).refine(value=>!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)),decision:z.enum(['approve','request-changes','note']).nullable(),baseRevision:id.nullable()})]),
   teamPublishDraft: z.tuple([id, id, id]),
   teamReconcile: z.tuple([id, id]),
   teamImportRevision: z.tuple([id, id, id]),
