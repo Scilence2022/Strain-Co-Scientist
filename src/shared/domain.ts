@@ -235,6 +235,8 @@ export interface Project {
    * `data/`, `exports/`, and `studies/<study-folder>/`.
    */
   folderPath: string
+  /** A local project-share receipt is pending or invalid. Do not present it as a completed import. */
+  shareImportIncomplete?: boolean
   /**
    * The host the project was briefed with, if any. Studies do not choose a host
    * of their own: each carries a copy of this plan (`Campaign.host`).
