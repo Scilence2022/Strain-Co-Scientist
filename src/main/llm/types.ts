@@ -70,6 +70,8 @@ export interface LLMUsage {
 export interface LLMResponse {
   text: string
   usage: LLMUsage
+  /** False when a provider omitted token counts; zeros are not evidence of zero spend. */
+  usageReported?: boolean
   model: string
   /**
    * Why generation stopped (e.g. 'end_turn', 'max_tokens', 'refusal' for

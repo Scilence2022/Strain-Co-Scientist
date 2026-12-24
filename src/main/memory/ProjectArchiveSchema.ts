@@ -173,6 +173,7 @@ export const archiveEnvelopeSchema = z.object({
       brier: number.optional(), biasByInterventionType: z.partialRecord(z.enum(Object.keys(INTERVENTION_LABELS)), number)
     })).default([]),
     usage: usageCounter.partial().required({ calls: true }).extend({
+      budgetTokens: count.optional(),
       byAgent: z.record(text, usageCounter).optional()
     }).optional()
   }),

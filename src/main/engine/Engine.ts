@@ -1327,7 +1327,7 @@ export class Engine {
     const cap = campaign.computeBudget.maxTotalTokens
     if (cap && cap > 0) {
       const usage = this.store.getUsage(id)
-      const used = usage.inputTokens + usage.outputTokens
+      const used = usage.budgetTokens ?? (usage.inputTokens + usage.outputTokens)
       if (used >= cap) {
         // The token cap would stop the round before its first cycle; grow it
         // proportionally so the approved continuation can actually run.

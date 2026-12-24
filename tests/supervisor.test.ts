@@ -406,7 +406,7 @@ describe('supervisor orchestration', () => {
     expect(reviewTypes.has('tournament')).toBe(true)
   })
 
-  it('tracks cumulative token usage and terminates cleanly when maxTotalTokens is reached', async () => {
+  it('terminates without a provider call when the first reservation cannot fit', async () => {
     const complete = vi.fn(async (req: LLMRequest): Promise<LLMResponse> => ({
       text: req.agent === 'generation'
         ? '[{"title":"Budgeted design"}]'
@@ -423,10 +423,22 @@ describe('supervisor orchestration', () => {
 
     const snap = store.getSnapshot(c.id)!
     expect(snap.statistics).toHaveLength(1)
-    expect(snap.usage!.inputTokens).toBeGreaterThanOrEqual(600)
-    expect(snap.usage!.outputTokens).toBeGreaterThanOrEqual(400)
-    expect(snap.usage!.cacheReadTokens).toBeGreaterThanOrEqual(100)
+    expect(complete).not.toHaveBeenCalled()
+    expect(snap.usage!.inputTokens).toBe(0)
+    expect(snap.usage!.outputTokens).toBe(0)
+    expect(snap.events.some((e) => e.meta?.status === 'budget-blocked')).toBe(true)
     expect(snap.events.some((e) => e.message.includes('Token budget reached'))).toBe(true)
+  })
+
+  it('does not invoke final model synthesis after the cap is exhausted', async () => {
+    const complete = vi.fn(async () => response('unused'))
+    const { supervisor, store, campaign: c } = await setup(complete)
+    c.computeBudget.maxTotalTokens = 1000
+    store.recordUsage(c.id, 'supervisor', { inputTokens: 600, outputTokens: 400 })
+    store.upsertDesign(design('existing'))
+    await expect(supervisor.run()).resolves.toBe('completed')
+    expect(complete).not.toHaveBeenCalled()
+    expect(store.getUsage(c.id).inputTokens).toBe(600)
   })
 
   it('retries transient failures during final meta-review so the terminal cycle overview is persisted', async () => {

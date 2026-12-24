@@ -20,6 +20,9 @@ import type {
 import type { EngineEvent } from '@shared/ipc'
 import type { Store } from '../memory/Store'
 import type { LLMClient } from '../llm'
+import { resolveModelRef } from '../llm/ModelRouter'
+import { resolveMaxOutputTokens } from '@shared/models'
+import { estimateInputTokens, reportedBudgetTokens, RequestBudgetExceeded } from './RequestBudget'
 import type { DeepResearchClient } from '../mcp/DeepResearchClient'
 import type { CodexomicsClient } from '../mcp/CodexomicsClient'
 import type { McpManager } from '../mcp/McpManager'
@@ -43,6 +46,7 @@ export type DesignSimulatorFn = (
  * id assignment, writing to context memory, and pushing live events to the UI.
  */
 export class EngineContext {
+  budgetBlocked = false
   constructor(
     public store: Store,
     public llm: LLMClient,
@@ -67,30 +71,79 @@ export class EngineContext {
   forRun(signal?: AbortSignal, campaignId?: string): EngineContext {
     const llm: LLMClient = {
       complete: async (req) => {
-        signal?.throwIfAborted()
-        const result = await this.llm.complete({ ...req, signal })
-        signal?.throwIfAborted()
-        if (campaignId && result?.usage) {
-          this.recordUsage(campaignId, req.agent, result.usage)
+        const cancellation = signal && req.signal ? AbortSignal.any([signal, req.signal]) : signal ?? req.signal
+        cancellation?.throwIfAborted()
+        if (!campaignId || typeof this.store.adjustBudget !== 'function') {
+          const result = await this.llm.complete({ ...req, signal: cancellation })
+          cancellation?.throwIfAborted()
+          if (campaignId && result?.usage) this.recordUsage(campaignId, req.agent, result.usage)
+          return result
         }
-        return result
+        const cap = this.store.getCampaign(campaignId)?.computeBudget.maxTotalTokens
+        const model = resolveModelRef(req.agent, this.settings)
+        const maxTokens = resolveMaxOutputTokens(model.model, req.maxTokens ?? this.settings.llm.maxTokens)
+        const estimate = estimateInputTokens(req) + maxTokens
+        const capped = Boolean(cap && cap > 0)
+        const maxRetries = capped ? 0 : req.maxRetries ?? 2
+        const reserved = estimate * (1 + maxRetries)
+        const id = this.newId()
+        const startedAt = Date.now()
+        const metadata = {
+          requestId: id, provider: model.provider, model: model.model, maxTokens, maxRetries,
+          // Only request settings, never prompt text, endpoint, credentials or response.
+          requestedEffort: req.effort, requestedThinking: req.think, configuredTemperature: this.settings.llm.temperature,
+          reservedTokens: reserved, estimatedInputTokens: estimate - maxTokens, startedAt
+        }
+        const receipt = (status: string, actual?: number, debitTokens = reserved) => this.log(campaignId, req.agent,
+          status === 'completed' ? 'info' : 'warning', `Model request ${status}`, {
+            ...metadata, status, elapsedMs: Date.now() - startedAt,
+            accounting: actual === undefined ? 'estimate' : 'provider-reported', reportedTokens: actual,
+            budgetDebitTokens: debitTokens
+          })
+        const debit = this.store.adjustBudget(campaignId, reserved, cap)
+        if (!debit) {
+          scoped.budgetBlocked = true
+          receipt('budget-blocked', undefined, 0)
+          throw new RequestBudgetExceeded()
+        }
+        this.emit({ kind: 'usage-updated', campaignId, usage: debit })
+        // Checkpoint a capped reservation before dispatch; interruption cannot silently
+        // make already-reserved tokens available again.
+        let dispatched = false
+        let actual: number | undefined
+        try {
+          if (capped) {
+            receipt('reserved')
+            await this.store.flush([campaignId])
+          }
+          cancellation?.throwIfAborted()
+          dispatched = true
+          const result = await this.llm.complete({ ...req, maxTokens, maxRetries, signal: cancellation })
+          actual = reportedBudgetTokens(result, model.provider)
+          // Record returned usage even when cancellation arrives after provider completion.
+          if (actual !== undefined) this.recordUsage(campaignId, req.agent, result.usage)
+          // Capped requests have retries disabled; uncapped totals use reported
+          // usage, not unknown charges from earlier attempts.
+          if (actual !== undefined) this.store.adjustBudget(campaignId, actual - reserved)
+          cancellation?.throwIfAborted()
+          receipt('completed', actual, actual ?? reserved)
+          return result
+        } catch (error) {
+          if (!dispatched) this.store.adjustBudget(campaignId, -reserved)
+          receipt(cancellation?.aborted ? 'cancelled' : 'failed', actual, dispatched ? actual ?? reserved : 0)
+          throw error
+        } finally {
+          this.emit({ kind: 'usage-updated', campaignId, usage: this.store.getUsage(campaignId) })
+        }
       },
       ping: (model) => this.llm.ping(model)
     }
-    return new EngineContext(
-      this.store,
-      llm,
-      this.deepResearch,
-      this.codexomics,
-      this.settings,
-      this.emitter,
-      signal,
-      this.knowledge,
-      this.proposals,
-      this.mcp,
-      this.verifyCitations,
-      this.simulateDesign
+    const scoped = new EngineContext(
+      this.store, llm, this.deepResearch, this.codexomics, this.settings,
+      this.emitter, signal, this.knowledge, this.proposals, this.mcp,
+      this.verifyCitations, this.simulateDesign
     )
+    return scoped
   }
 
   recordUsage(

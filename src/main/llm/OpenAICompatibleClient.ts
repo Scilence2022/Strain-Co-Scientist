@@ -80,6 +80,10 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+function usageReported(raw: any): boolean {
+  return [raw?.prompt_tokens, raw?.completion_tokens].every((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0)
+}
+
 function extractUsage(raw: any): LLMUsage {
   const cached = raw?.prompt_tokens_details?.cached_tokens ?? raw?.prompt_cache_hit_tokens
   return {
@@ -117,6 +121,7 @@ async function readSseCompletion(
   let text = ''
   let stopReason: string | undefined
   let doneSeen = false
+  let reported = false
   let usage: LLMUsage = { inputTokens: 0, outputTokens: 0 }
 
   const consumeLine = (line: string) => {
@@ -144,7 +149,10 @@ async function readSseCompletion(
     if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
       stopReason = choice.finish_reason
     }
-    if (chunk?.usage) usage = extractUsage(chunk.usage)
+    if (chunk?.usage) {
+      usage = extractUsage(chunk.usage)
+      reported = usageReported(chunk.usage)
+    }
   }
 
   try {
@@ -166,7 +174,7 @@ async function readSseCompletion(
 
   if (!doneSeen && !stopReason) throw new Error('LLM event stream ended before the response completed')
   if (!text.trim()) throw new Error('LLM returned no text content')
-  return { text, model, stopReason, usage }
+  return { text, model, stopReason, usage, ...(!reported ? { usageReported: false } : {}) }
 }
 
 /**
@@ -306,7 +314,8 @@ export class OpenAICompatibleClient implements LLMClient {
             text,
             model,
             stopReason: json.choices?.[0]?.finish_reason ?? undefined,
-            usage: extractUsage(json.usage)
+            usage: extractUsage(json.usage),
+            ...(!usageReported(json.usage) ? { usageReported: false } : {})
           }
         } catch (err) {
           if (!signal.aborted && !emittedDelta && attempt < maxRetries && isRetryableTransportError(err)) {

@@ -817,8 +817,8 @@ export const en = {
   'monitor.inputTokens': 'Input',
   'monitor.llmCalls': { one: '{count} call', other: '{count} calls' },
   'monitor.outputTokens': 'Output',
-  'monitor.tokenBudget': 'Budget: {used} / {limit}',
-  'monitor.tokenUsage': 'Token usage',
+  'monitor.tokenBudget': 'Budget debit (reported + estimates): {used} / {limit}',
+  'monitor.tokenUsage': 'Reported token usage',
   'monitor.viewAll': 'View all',
   'monitor.workerQueue': 'Worker queue',
 

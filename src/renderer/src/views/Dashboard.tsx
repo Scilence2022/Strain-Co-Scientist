@@ -6,7 +6,7 @@ import { useStore } from '../store/useStore'
 import { EloChart, ChartLegend, StackBar, BiasTrend } from '../components/Charts'
 import { Empty } from '../components/ui'
 import { IconBeaker } from '../components/Icons'
-import { AGENT_LABELS, type AgentRole, type SystemStatistics } from '@shared/domain'
+import { AGENT_LABELS, budgetTokenTotal, type AgentRole, type SystemStatistics } from '@shared/domain'
 import { useAiContext } from '../hooks/useAiContext'
 
 export function Dashboard(): JSX.Element {
@@ -72,7 +72,7 @@ export function Dashboard(): JSX.Element {
   const runningTasks = tasks.filter((t) => t.state === 'running')
   const queued = tasks.filter((t) => t.state === 'queued').length
   const usage = snapshot.usage
-  const totalTokens = (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0)
+  const totalTokens = usage ? budgetTokenTotal(usage) : 0
   const tokenCap = snapshot.campaign.computeBudget.maxTotalTokens
 
   // Agent utilization (task counts).
@@ -130,7 +130,7 @@ export function Dashboard(): JSX.Element {
             <WinRate label={t('monitor.evolutionWinRate')} value={latest?.evolutionWinRate ?? 0} color="var(--blue)" />
           </div>
 
-          {usage && usage.calls > 0 && (
+          {usage && (usage.calls > 0 || tokenCap || totalTokens > 0) && (
             <div className="card">
               <div className="card-head">
                 <div className="section-title" style={{ marginBottom: 0 }}>{t('monitor.tokenUsage')}</div>
