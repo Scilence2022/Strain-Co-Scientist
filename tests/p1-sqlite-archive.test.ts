@@ -213,6 +213,82 @@ describe('SQLite WAL+FTS5 storage and portable .scs project archives (P1.4)', ()
       .rejects.toThrow('StrainForge AI archive format')
   })
 
+  it('keeps repeated study archive imports in independent knowledge indexes across restart', async () => {
+    const root = await makeRoot()
+    const store = new Store(root)
+    cleanup.stores.push(store)
+    expect(store.sqliteEnabled).toBe(true)
+    const knowledge = new KnowledgeEntries(store)
+    const literature = new LiteratureLibrary(store)
+    const source = campaign('archive-source')
+    store.upsertCampaign(source)
+    store.upsertDesign(design('local-record', source.id))
+    store.addResult({ id: 'local-result', campaignId: source.id, designId: 'local-record', createdAt: 5,
+      outcome: 'confirmed', status: 'recorded', author: 'Scientist', observations: 'Generic sample observation' })
+    await store.flush()
+    const [paper] = await literature.save(source.id, { title: 'Sample bibliography' })
+    const [entry] = await knowledge.save(source.id, {
+      statement: 'Archive isolation marker', kind: 'lesson', status: 'active',
+      sources: [{ kind: 'design', id: 'local-record' }, { kind: 'result', id: 'local-result' },
+        { kind: 'literature', id: paper.id }], notes: 'Preserve this original entry'
+    })
+    const sourceFile = join(root, 'campaigns', source.id, 'knowledge', 'entries.json')
+    const originalBytes = await readFile(sourceFile)
+    const { contents } = await serializeProjectArchive(store, knowledge, literature, source.id)
+    const archive = JSON.parse(contents)
+    const origin = { projectId: 'historical-project', entryId: 'historical-entry' }
+    archive.knowledgeEntries[0].origin = origin
+    const exportedWithOrigin = JSON.stringify(archive)
+    const copyA = await importProjectArchive(store, knowledge, literature, exportedWithOrigin)
+    const copyB = await importProjectArchive(store, knowledge, literature, exportedWithOrigin)
+    const owners = [source.id, copyA.campaign.id, copyB.campaign.id]
+    const expectOwnership = async (current: Store) => {
+      const entries = await Promise.all(owners.map((id) => new KnowledgeEntries(current).list(id)))
+      expect(entries.map((list) => list.length)).toEqual([1, 1, 1])
+      const ids = entries.map(([record]) => record.id)
+      expect(ids[0]).toBe(entry.id)
+      const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite')
+      const db = new DatabaseSync(join(root, 'strain-co-scientist.db'), { readOnly: true })
+      try {
+        const rows = db.prepare('SELECT id, campaign_id FROM knowledge_entries WHERE statement = ?').all(entry.statement)
+        expect(rows).toHaveLength(3)
+        expect(new Set(rows.map((row: { campaign_id: string }) => row.campaign_id))).toEqual(new Set(owners))
+        expect(new Set(ids).size).toBe(3)
+        expect(new Set(rows.map((row: { id: string }) => row.id))).toEqual(new Set(ids))
+      } finally { db.close() }
+      for (const [index, owner] of owners.entries()) {
+        expect(current.searchGlobal('Archive isolation marker', { kind: 'knowledge', campaignId: owner })).toEqual([
+          expect.objectContaining({ recordId: ids[index], owner: { kind: 'project', id: owner } })
+        ])
+        expect(entries[index][0].sources).toEqual(entry.sources)
+        expect(entries[index][0].origin).toEqual(index === 0 ? entry.origin : origin)
+        expect(current.getSnapshot(owner)?.designs[0].id).toBe('local-record')
+        expect(current.getSnapshot(owner)?.results[0].id).toBe('local-result')
+        expect((await new LiteratureLibrary(current).list(owner))[0].id).toBe(paper.id)
+      }
+      expect(await readFile(sourceFile)).toEqual(originalBytes)
+      return ids
+    }
+    const ids = await expectOwnership(store)
+    await store.close()
+    cleanup.stores.splice(cleanup.stores.indexOf(store), 1)
+    const reopened = new Store(root)
+    cleanup.stores.push(reopened)
+    expect(await expectOwnership(reopened)).toEqual(ids)
+    await new KnowledgeEntries(reopened).remove(copyA.campaign.id, ids[1])
+    expect(reopened.searchGlobal('Archive isolation marker', { kind: 'knowledge' }).map((hit) => hit.recordId).sort())
+      .toEqual([entry.id, ids[2]].sort())
+    expect(await readFile(sourceFile)).toEqual(originalBytes)
+
+    const duplicated = JSON.parse(contents)
+    duplicated.knowledgeEntries.push(duplicated.knowledgeEntries[0])
+    const projectsBefore = reopened.listProjects().map(({ id }) => id).sort()
+    await expect(importProjectArchive(reopened, new KnowledgeEntries(reopened), new LiteratureLibrary(reopened), JSON.stringify(duplicated)))
+      .rejects.toThrow('Duplicate knowledge identifier')
+    expect(reopened.listProjects().map(({ id }) => id).sort()).toEqual(projectsBefore)
+    expect(await readFile(sourceFile)).toEqual(originalBytes)
+  })
+
   it('preserves conservative request budget debits in study exchange and supports legacy usage records', async () => {
     const store = new Store(await makeRoot())
     cleanup.stores.push(store)
