@@ -393,6 +393,18 @@ export const ipcArguments = {
   exportProjectArchive: z.tuple([id]),
   exportProjectBackup: z.tuple([id]),
   restoreProjectBackup: z.tuple([]),
+  listShareableProjectFiles: z.tuple([id]),
+  exportProjectShare: z.tuple([id, z.strictObject({
+    confirmedScope: z.literal(true),
+    includeChat: z.boolean(),
+    includeLiteratureAttachments: z.boolean(),
+    selectedFiles: z.array(z.string().min(1).max(1024).refine(
+      (name) => name.split('/').every((part) => !!part && part !== '.' && part !== '..') &&
+        name.normalize('NFC') === name && !/[\\:\x00-\x1f]/.test(name),
+      'Expected a relative managed-file path'
+    )).max(10_000)
+  }).refine((opts) => new Set(opts.selectedFiles).size === opts.selectedFiles.length, 'Duplicate selected files')]),
+  importProjectShare: z.tuple([]),
   importProjectArchive: z.union([z.tuple([]), z.tuple([z.string().max(50_000_000).optional()])]),
   listProjects: z.tuple([]),
   createProject: z.tuple([projectInputSchema]),

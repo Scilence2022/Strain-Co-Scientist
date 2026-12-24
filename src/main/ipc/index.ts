@@ -6,6 +6,7 @@ import type { ExportFileInput, ExportFileResult, GemModelDownloadResult, IpcApiC
 import type { CitationReviewInput } from '@shared/citationReview'
 import { nativeThemeSource } from '@shared/domain'
 import type { Engine } from '../engine/Engine'
+import { projectShareDialogs } from './ProjectShareDialogs'
 import { ipcArguments } from '@shared/validation'
 import type { IpcMainInvokeEvent } from 'electron'
 import { lookupMetabolicReference, searchMetabolicDatabase } from '../reference/metabolicReference'
@@ -38,6 +39,7 @@ async function exportFile(input: ExportFileInput): Promise<ExportFileResult> {
  */
 export function registerIpc(engine: Engine, isTrusted: (event: IpcMainInvokeEvent) => boolean): void {
   let reviewingCitation = false
+  const share = projectShareDialogs(engine)
   const handlers: Record<IpcApiChannel, (...args: any[]) => unknown> = {
     getSettings: () => engine.getSettings(),
     saveSettings: (settings) => engine.saveSettings(settings),
@@ -213,6 +215,10 @@ Restore an independent copy into a new folder? Existing projects and application
         return { ok: false, message: error instanceof Error ? error.message : String(error) }
       }
     },
+
+    listShareableProjectFiles: (projectId) => engine.listShareableProjectFiles(projectId),
+    exportProjectShare: (projectId, options) => share.export(projectId, options),
+    importProjectShare: () => share.import(),
 
     regenerateOverview: (id) => engine.regenerateOverview(id),
 
