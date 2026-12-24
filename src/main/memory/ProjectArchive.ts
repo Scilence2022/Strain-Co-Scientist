@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Campaign, CampaignSnapshot } from '@shared/domain'
 import type { KnowledgeEntry } from '@shared/knowledge'
 import type { LiteratureRecord } from '@shared/literature'
@@ -74,6 +75,12 @@ export async function importProjectArchive(
   }
 
   const archive = validated.data as unknown as ProjectArchive
+  // Knowledge IDs are global keys in the local SQLite mirror. Reject an ambiguous
+  // source archive before registering a new project, then allocate fresh IDs for
+  // every imported knowledge entry (even when no collision exists yet).
+  if (new Set(archive.knowledgeEntries.map(({ id }) => id)).size !== archive.knowledgeEntries.length) {
+    throw new Error('Duplicate knowledge identifier in study archive')
+  }
   const now = Date.now()
   const src = archive.snapshot
   const { id: newId } = await store.createProject({
@@ -110,11 +117,15 @@ export async function importProjectArchive(
     if (validated.data.snapshot.usage) store.restoreUsage(newId, validated.data.snapshot.usage)
     await store.flush([newId])
 
-    // Restore project knowledge entries (preserving original ids so design/result source links stay valid).
+    // Knowledge records need distinct IDs in the receiving workspace. Their typed
+    // sources reference owner-scoped design/result/literature/roadmap records,
+    // whose IDs are preserved by this import; do not rewrite those source IDs
+    // or historical origin provenance into the new knowledge ID namespace.
     let importedEntries = 0
     if (archive.knowledgeEntries.length) {
       const sanitized: KnowledgeEntry[] = archive.knowledgeEntries.map((entry) => ({
         ...structuredClone(entry),
+        id: randomUUID(),
         tier: 'project'
       }))
       await store.withKnowledgeDirectory(newId, async (_dir, write) => {
