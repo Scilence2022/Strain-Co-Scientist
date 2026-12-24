@@ -11,6 +11,7 @@ import { useStore } from '../store/useStore'
 import { Drawer } from '../components/Drawer'
 import { IconCampaigns, IconFolder, IconFolderOpen, IconLayers, IconPlus, IconTrash } from '../components/Icons'
 import { ProjectStudyList } from '../components/ProjectStudyList'
+import { ProjectShareForm } from '../components/ProjectShareForm'
 import { StudyConfigurationComparison } from '../components/StudyConfigurationComparison'
 import { Empty } from '../components/ui'
 
@@ -39,6 +40,7 @@ export function Campaigns(): JSX.Element {
 
   const [creatingProject, setCreatingProject] = useState(false)
   const [editingProject, setEditingProject] = useState<Project | null>(null)
+  const [sharingProject, setSharingProject] = useState<Project | null>(null)
   const [folderSummary, setFolderSummary] = useState<ProjectFolderSummary | null>(null)
   const [defaultWorkspaceRoot, setDefaultWorkspaceRoot] = useState<string>('')
 
@@ -146,6 +148,23 @@ export function Campaigns(): JSX.Element {
     finally { setBackupBusy(false) }
   }
 
+  const onImportShare = async () => {
+    setBackupBusy(true)
+    try {
+      const res = await window.api.importProjectShare()
+      if (res.ok && res.project) {
+        await refreshProjects()
+        await selectProject(res.project.id)
+      } else if (!res.cancelled) {
+        // If an interrupted import left an isolated, marked-incomplete copy,
+        // show the latest project list with that status rather than hiding it.
+        await refreshProjects()
+        reportError(res.message ?? t('projects.shareFailed'))
+      }
+    } catch (err) { reportError(err) }
+    finally { setBackupBusy(false) }
+  }
+
   return (
     <div className="page col gap-lg">
       <div className="row gap-sm wrap">
@@ -159,6 +178,9 @@ export function Campaigns(): JSX.Element {
         </button>
         <button type="button" className="btn" disabled={backupBusy} onClick={() => void onRestoreBackup()}>
           {t('projects.restoreBackup')}
+        </button>
+        <button type="button" className="btn" disabled={backupBusy} onClick={() => void onImportShare()}>
+          {t('projects.importShare')}
         </button>
         <button type="button" className="btn btn-primary" onClick={() => setCreatingProject(true)}>
           <IconPlus size={15} />{' '}{t('projects.newProject')}
@@ -181,6 +203,9 @@ export function Campaigns(): JSX.Element {
           {/* Active Project Workspace Hub */}
           {activeProject && (
             <section className="card project-hub-card col gap-md">
+              {activeProject.shareImportIncomplete && (
+                <div className="form-error" role="alert">{t('projects.shareIncomplete')}</div>
+              )}
               <div className="row gap-md wrap" style={{ alignItems: 'flex-start' }}>
                 <div className="col gap-xs" style={{ flex: 1, minWidth: 240 }}>
                   <div className="eyebrow">{t('projects.activeProjectWorkspace')}</div>
@@ -264,6 +289,10 @@ export function Campaigns(): JSX.Element {
                   <button type="button" className="btn btn-sm" disabled={backupBusy} title={t('projects.backupHint')} onClick={() => void onBackup(activeProject.id)}>
                     {t('projects.exportBackup')}
                   </button>
+                  <button type="button" className="btn btn-sm" disabled={backupBusy || !!activeProject.shareImportIncomplete}
+                    onClick={() => setSharingProject(activeProject)}>
+                    {t('projects.shareProject')}
+                  </button>
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost"
@@ -311,6 +340,10 @@ export function Campaigns(): JSX.Element {
             </section>
           )}
         </>
+      )}
+
+      {sharingProject && (
+        <ProjectShareForm key={sharingProject.id} project={sharingProject} onClose={() => setSharingProject(null)} />
       )}
 
       {creatingProject && (

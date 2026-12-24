@@ -208,6 +208,7 @@ and creating projects and checks for nested manifests before recursive deletion.
   The copy includes the study's saved plan, knowledge, and bibliography.
   Sibling studies, local attachments, and conversations stay outside the archive.
   For disaster recovery of the entire managed project, use **Complete project backup (.scsb)** and **Restore project backup**. See [backup scope and recovery instructions](docs/PROJECT_BACKUP.md).
+- **Share project (.sfproj)** and **Import shared project** transfer a user-reviewed project scope into an independent local copy. Optional files and conversations require explicit selection; this format is not encrypted and does not replace a complete backup. See [offline sharing and scope](docs/PROJECT_SHARING.md).
 
 ### Chat recovery
 

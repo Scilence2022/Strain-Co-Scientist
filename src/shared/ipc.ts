@@ -1,6 +1,7 @@
 import type { EngineeringDecision, MetabolicTargetDraft, PlanningStage } from './engineering'
 import type { MetabolicReference, MetabolicSearchHit } from './metabolicReference'
 import type { CitationReviewInput, CitationReviewResult } from './citationReview'
+import type { ProjectShareFileCandidate, ProjectShareOptions } from './projectShare'
 import type { DownloadableGemHost } from './gemModels'
 import type { KnowledgeExcerpt } from './knowledgeText'
 import type { KnowledgeEntry, KnowledgeEntryInput, KnowledgeEntryStatus, KnowledgeEntryTier, KnowledgeProposal } from './knowledge'
@@ -404,6 +405,12 @@ export interface IpcApi {
   importProjectArchive(rawJson?: string): Promise<ProjectArchiveImportResult>
   exportProjectBackup(projectId: string): Promise<ExportFileResult>
   restoreProjectBackup(): Promise<AttachProjectFolderResult>
+
+  // Offline, selectively shared project packages (.sfproj). All external file
+  // paths, confirmed manifests, and destination choices stay in the main process.
+  listShareableProjectFiles(projectId: string): Promise<ProjectShareFileCandidate[]>
+  exportProjectShare(projectId: string, options: ProjectShareOptions): Promise<ExportFileResult>
+  importProjectShare(): Promise<AttachProjectFolderResult>
 
   // Research overview
   regenerateOverview(campaignId: string): Promise<OverviewGenResult>

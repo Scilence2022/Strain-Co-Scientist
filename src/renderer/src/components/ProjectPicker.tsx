@@ -23,6 +23,9 @@ export function ProjectPicker({ compact = false }: { compact?: boolean }): JSX.E
   } = useStore()
 
   const activeProject = projects.find((p) => p.id === selectedProjectId) ?? null
+  const projectLabel = (project: typeof projects[number]) => project.shareImportIncomplete
+    ? `${project.title} (${t('projects.shareIncompleteShort')})`
+    : project.title
   // Sub-studies sit indented under the study they build on.
   const activeStudies = activeProject
     ? flattenStudyTree(buildStudyTree(studiesOfProject(campaigns, activeProject.id)))
@@ -45,12 +48,12 @@ export function ProjectPicker({ compact = false }: { compact?: boolean }): JSX.E
           <select
             value={selectedProjectId ?? ''}
             disabled={!projects.length}
-            title={activeProject?.title}
+            title={activeProject ? projectLabel(activeProject) : undefined}
             onChange={(event) => void selectProject(event.target.value || null)}
           >
             {!projects.length && <option value="">{t('topBar.noResearchProjectsYet')}</option>}
             {projects.map((project) => (
-              <option key={project.id} value={project.id}>{project.title}</option>
+              <option key={project.id} value={project.id}>{projectLabel(project)}</option>
             ))}
           </select>
         </label>
@@ -109,7 +112,7 @@ export function ProjectPicker({ compact = false }: { compact?: boolean }): JSX.E
           className="project-picker-select"
           value={selectedProjectId ?? ''}
           disabled={!projects.length}
-          title={activeProject?.title}
+          title={activeProject ? projectLabel(activeProject) : undefined}
           onChange={(event) => void selectProject(event.target.value || null)}
         >
           {!projects.length && <option value="">{t('topBar.noResearchProjectsYet')}</option>}
@@ -117,7 +120,7 @@ export function ProjectPicker({ compact = false }: { compact?: boolean }): JSX.E
             const count = campaigns.filter((c) => (c.projectId ?? c.id) === project.id).length
             return (
               <option key={project.id} value={project.id}>
-                {project.title}{count > 0 ? ` (${count})` : ''}
+                {projectLabel(project)}{count > 0 ? ` (${count})` : ''}
               </option>
             )
           })}

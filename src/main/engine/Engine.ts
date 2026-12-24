@@ -79,6 +79,9 @@ import { KnowledgeProposals } from '../knowledge/KnowledgeProposals'
 import { ChatService } from '../chat/ChatService'
 import { importProjectArchive, serializeProjectArchive } from '../memory/ProjectArchive'
 import { restoreProjectBackup, serializeProjectBackup } from '../memory/ProjectBackup'
+import { listShareableProjectFiles, serializeProjectShare } from '../memory/ProjectShare'
+import { previewProjectShareImport, importProjectShare } from '../memory/ProjectShareImport'
+import type { ProjectShareOptions } from '@shared/projectShare'
 import { literatureResearch, type LiteratureResearchStatus } from '@shared/literature'
 import { activeResearchRound, scopeCyclesCompleted } from '@shared/researchRounds'
 import { scopedMetaReviews } from '@shared/roadmap'
@@ -362,6 +365,27 @@ export class Engine {
 
   async restoreProjectBackup(raw: string, parent: string): Promise<Project> {
     const project = await restoreProjectBackup(this.store, raw, parent)
+    this.emit({ kind: 'project-upsert', project })
+    for (const campaign of this.store.listCampaigns().filter((study) => study.projectId === project.id)) {
+      this.emit({ kind: 'campaign-upsert', campaignId: campaign.id, campaign })
+    }
+    return project
+  }
+
+  listShareableProjectFiles(projectId: string) {
+    return listShareableProjectFiles(this.store, projectId)
+  }
+
+  exportProjectShare(projectId: string, options: ProjectShareOptions) {
+    return serializeProjectShare(this.store, projectId, options)
+  }
+
+  previewProjectShareImport(raw: string) {
+    return previewProjectShareImport(this.store, raw)
+  }
+
+  async restoreProjectShare(raw: string, parent: string, options: { allowDuplicate?: boolean }): Promise<Project> {
+    const project = await importProjectShare(this.store, raw, parent, options)
     this.emit({ kind: 'project-upsert', project })
     for (const campaign of this.store.listCampaigns().filter((study) => study.projectId === project.id)) {
       this.emit({ kind: 'campaign-upsert', campaignId: campaign.id, campaign })

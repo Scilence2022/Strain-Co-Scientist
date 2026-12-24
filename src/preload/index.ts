@@ -50,6 +50,9 @@ const api: PreloadBridge = {
   importProjectArchive: (...args) => ipcRenderer.invoke('importProjectArchive', ...args),
   exportProjectBackup: (projectId) => ipcRenderer.invoke('exportProjectBackup', projectId),
   restoreProjectBackup: () => ipcRenderer.invoke('restoreProjectBackup'),
+  listShareableProjectFiles: (projectId) => ipcRenderer.invoke('listShareableProjectFiles', projectId),
+  exportProjectShare: (...args) => ipcRenderer.invoke('exportProjectShare', ...args),
+  importProjectShare: () => ipcRenderer.invoke('importProjectShare'),
 
   regenerateOverview: (id) => ipcRenderer.invoke('regenerateOverview', id),
 
