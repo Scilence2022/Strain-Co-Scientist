@@ -233,12 +233,14 @@ export function experimentBrief(snapshot: CampaignSnapshot, designs: StrainDesig
         : ['No measurements recorded.']),
       '',
       '### References supplied with proposal',
+      'Bibliographic match only; claim support not assessed. Human review of the cited evidence is separate.',
       ...d.citations.map((r) => {
         const tag = r.verification ? ` [${r.verification.status}]` : ''
-        const doi = r.verification?.resolvedDoi && !r.url?.includes(r.verification.resolvedDoi)
+        const doi = r.verification?.resolvedDoi
           ? ` [DOI: ${r.verification.resolvedDoi}]`
           : ''
-        return `- ${r.title}${r.url ? ` (${r.url})` : ''}${tag}${doi}${r.note ? ` — ${r.note}` : ''}`
+        const metadata = r.verification ? ` [Source: ${r.verification.source}; checked: ${new Date(r.verification.checkedAt).toISOString()}]` : ''
+        return `- ${r.title}${r.url ? ` (${r.url})` : ''}${tag}${doi}${metadata}${r.note ? ` — ${r.note}` : ''}`
       }),
       ''
     )

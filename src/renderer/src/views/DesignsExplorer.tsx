@@ -704,6 +704,7 @@ export function DesignDrawer({
             <div className="detail-block">
               <h3>{t('designs.referencesSuppliedWithTheProposal', { count: design.citations.length })}</h3>
               <p className="hint">{t('designs.aListedReferenceIsASource')}</p>
+              <p className="hint">{t('citation.scope')}</p>
               {design.citations.length ? (
                 design.citations.map((c, i) => (
                   <div className="reference-item" key={i}>
@@ -732,10 +733,12 @@ export function DesignDrawer({
                         </span>
                       )}
                     </div>
-                    {c.verification?.note && (
+                    {c.verification && (
                       <div className="hint" style={{ fontSize: 'var(--fs-xs)' }}>
                         {c.verification.resolvedDoi ? `DOI: ${c.verification.resolvedDoi} · ` : ''}
-                        {c.verification.note}
+                        {t(`citation.source.${c.verification.source}`)} · {new Date(c.verification.checkedAt).toLocaleString(locale)}
+                        {c.verification.canonicalTitle && c.verification.canonicalTitle !== c.title ? ` · ${c.verification.canonicalTitle}` : ''}
+                        {c.verification.note ? ` · ${c.verification.note}` : ''}
                       </div>
                     )}
                     {c.note && <p className="prose">{c.note}</p>}

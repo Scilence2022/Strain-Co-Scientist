@@ -136,111 +136,111 @@ export async function verifyCitation(
   const doi = extractDoi(citation)
   const library = deps.libraryRecords ?? []
 
-  // 1) Offline check against project's curated literature library first.
-  for (const record of library) {
-    if (doi && record.doi && record.doi.toLowerCase() === doi) {
-      const sim = titleSimilarity(citation.title, record.title)
-      if (sim >= 0.45 || citation.title.toLowerCase().includes(doi)) {
-        return {
-          status: 'verified',
-          checkedAt,
-          resolvedDoi: record.doi.toLowerCase(),
-          canonicalTitle: record.title,
-          year: record.year,
-          source: 'library',
-          note: 'Matched saved project literature record by DOI'
-        }
-      }
-      return {
-        status: 'metadata-mismatch',
-        checkedAt,
-        resolvedDoi: record.doi.toLowerCase(),
-        canonicalTitle: record.title,
-        year: record.year,
-        source: 'library',
-        note: `DOI matches library record "${record.title}", which differs from the cited title`
-      }
-    }
-    if (record.title && titleSimilarity(citation.title, record.title) >= 0.72) {
-      return {
-        status: 'verified',
-        checkedAt,
-        resolvedDoi: record.doi?.toLowerCase(),
-        canonicalTitle: record.title,
-        year: record.year,
-        source: 'library',
-        note: 'Matched saved project literature record by title'
-      }
-    }
-  }
+  // Explicit identifiers are authoritative: never substitute a title match
+  // belonging to another identifier, including an earlier library record.
+  const checked = (source: CitationVerification['source'], note: string): CitationVerification =>
+    ({ status: 'unverified', checkedAt, resolvedDoi: doi, source, note })
+  const normalizeDoi = (value?: string): string | undefined =>
+    value?.trim().match(/^10\.\d{4,9}\/[^\s]+$/i)?.[0]?.toLowerCase()
+  const allDois = new Set([citation.url, citation.title, citation.note].flatMap(field =>
+    [...(field ?? '').matchAll(new RegExp(DOI_PATTERN.source, 'gi'))].map(match =>
+      match[0].replace(/[.)]+$/, '').toLowerCase())))
+  if (allDois.size > 1) return { ...checked('library', 'Conflicting DOIs supplied; bibliographic identity is ambiguous'), resolvedDoi: undefined }
 
-  // 2) Direct DOI verification via Crossref.
-  if (doi) {
-    const lookup = deps.lookupByDoi ?? lookupCitation
-    const result = await lookup(doi)
-    if (typeof result === 'string') {
-      return {
-        status: 'unverified',
-        checkedAt,
-        resolvedDoi: doi,
-        source: 'crossref',
-        note: result === 'not-found' ? 'DOI not found in Crossref' : 'Crossref lookup unavailable'
-      }
+  const matchIdentifier = (
+    candidate: { doi?: string; title?: string; year?: number; venue?: string },
+    source: CitationVerification['source']
+  ): CitationVerification => {
+    if (!doi || normalizeDoi(candidate.doi) !== doi) {
+      return checked(source, 'Returned DOI differs from the supplied DOI; identity was not substituted')
     }
-    const canonicalTitle = result.title
-    const titleIsJustDoi = citation.title.toLowerCase().includes(doi) || titleTokens(citation.title).size < 2
-    const matches = !canonicalTitle || titleIsJustDoi || titleSimilarity(citation.title, canonicalTitle) >= 0.45
+    const canonicalTitle = candidate.title?.trim()
+    if (!canonicalTitle || titleTokens(canonicalTitle).size === 0) {
+      return checked(source, 'Matching DOI lacks a bibliographic title; metadata cannot be verified')
+    }
+    const suppliedTitle = citation.title.replace(new RegExp(DOI_PATTERN.source, 'gi'), '')
+      .replace(/https?:\/\/(?:dx\.)?doi\.org\//gi, '').replace(/\bdoi\b/gi, '')
+    const titleIsJustDoi = Boolean(extractDoi({ title: citation.title })) && !/[\p{L}\p{N}]/u.test(suppliedTitle)
+    const matches = titleIsJustDoi || titleSimilarity(suppliedTitle, canonicalTitle) >= 0.45
     return {
       status: matches ? 'verified' : 'metadata-mismatch',
       checkedAt,
-      resolvedDoi: result.doi.toLowerCase(),
+      resolvedDoi: doi,
       canonicalTitle,
-      venue: result.venue,
-      year: result.years[0],
-      source: 'crossref',
-      note: matches
-        ? 'Verified against Crossref DOI record'
-        : `DOI resolves to "${canonicalTitle}" in Crossref, which differs from the cited title`
+      year: candidate.year,
+      venue: candidate.venue,
+      source,
+      note: matches ? 'Bibliographic record matches the supplied DOI' : 'DOI resolves to a different bibliographic title'
     }
   }
 
-  // 3) Bibliographic title lookup via Crossref, then Europe PMC fallback.
-  if (titleTokens(citation.title).size < 2) {
-    return {
-      status: 'unverified',
-      checkedAt,
-      source: 'crossref',
-      note: 'Title is too short or generic to verify automatically'
+  if (doi) {
+    const exact = library.filter(record => normalizeDoi(record.doi) === doi)
+    if (exact.length) {
+      const matches = exact.map(record => matchIdentifier(record, 'library'))
+      if (matches.some(result => result.status === 'metadata-mismatch')) {
+        return matches.find(result => result.status === 'metadata-mismatch')!
+      }
+      return matches.find(result => result.status === 'verified') ?? matches[0]
+    }
+    try {
+      const result = await (deps.lookupByDoi ?? lookupCitation)(doi)
+      if (typeof result === 'string') {
+        return checked('crossref', result === 'not-found' ? 'DOI not found in Crossref' : 'Crossref lookup unavailable')
+      }
+      return matchIdentifier({ ...result, year: result.years?.[0] }, 'crossref')
+    } catch {
+      return checked('crossref', 'Crossref lookup unavailable')
     }
   }
-  const crossrefSearch = deps.searchCrossref ?? searchCrossrefByTitle
-  const epmcSearch = deps.searchEuropePmc ?? searchEuropePmcByTitle
-  const candidates = await crossrefSearch(citation.title, deps.signal)
-  const pool = candidates.length ? candidates : await epmcSearch(citation.title, deps.signal)
 
-  let best: { candidate: SearchCandidate; sim: number } | undefined
-  for (const candidate of pool) {
-    const sim = titleSimilarity(citation.title, candidate.title)
-    if (!best || sim > best.sim) best = { candidate, sim }
-  }
-  if (best && best.sim >= 0.65) {
+  // A title-only match must identify one bibliographic record. Tied best
+  // scores with different or missing DOIs are ambiguous, not verified.
+  const matchTitle = (
+    pool: readonly { doi?: string; title: string; year?: number; venue?: string }[],
+    source: CitationVerification['source'],
+    threshold: number
+  ): CitationVerification | undefined => {
+    const scored = pool.filter(candidate => candidate.title?.trim()).map(candidate => ({
+      candidate, sim: titleSimilarity(citation.title, candidate.title)
+    })).sort((a, b) => b.sim - a.sim)
+    const best = scored[0]
+    if (!best || best.sim < threshold) return undefined
+    const tied = scored.filter(item => Math.abs(item.sim - best.sim) < 1e-9)
+    const identifiers = new Set(tied.map(item => normalizeDoi(item.candidate.doi)))
+    if (identifiers.size !== 1 || !normalizeDoi(best.candidate.doi)) {
+      return checked(source, 'Title match does not establish a unique DOI; manual bibliographic review required')
+    }
     return {
       status: 'verified',
       checkedAt,
-      resolvedDoi: best.candidate.doi,
+      resolvedDoi: normalizeDoi(best.candidate.doi),
       canonicalTitle: best.candidate.title,
       venue: best.candidate.venue,
       year: best.candidate.year,
-      source: best.candidate.source,
-      note: `Verified by title match via ${best.candidate.source === 'crossref' ? 'Crossref' : 'Europe PMC'}`
+      source,
+      note: 'Unique bibliographic DOI identified by title match'
     }
   }
-  return {
-    status: 'unverified',
-    checkedAt,
-    source: best?.candidate.source ?? 'crossref',
-    note: 'No matching bibliographic record found in Crossref or Europe PMC'
+
+  if (titleTokens(citation.title).size < 2) {
+    return checked('crossref', 'Title is too short or generic to verify automatically')
   }
+  const local = matchTitle(library, 'library', 0.72)
+  if (local) return local
+  try {
+    const crossref = await (deps.searchCrossref ?? searchCrossrefByTitle)(citation.title, deps.signal)
+    if (crossref.length) {
+      return matchTitle(crossref, 'crossref', 0.65) ??
+        checked('crossref', 'No matching bibliographic record found in Crossref')
+    }
+    const epmc = await (deps.searchEuropePmc ?? searchEuropePmcByTitle)(citation.title, deps.signal)
+    return matchTitle(epmc, 'europepmc', 0.65) ??
+      checked('europepmc', 'No matching bibliographic record found in Crossref or Europe PMC')
+  } catch {
+    return checked('crossref', 'Bibliographic lookup unavailable')
+  }
+
 }
 
 /**

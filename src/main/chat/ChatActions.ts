@@ -740,10 +740,11 @@ export async function verifyChatCitations(
         )
         return {
           title: res.canonicalTitle ?? doi,
-          doi: res.resolvedDoi ?? doi,
-          url: `https://doi.org/${res.resolvedDoi ?? doi}`,
+          doi,
+          url: `https://doi.org/${doi}`,
           status: res.status === 'verified' ? 'verified' : 'unverified',
           source: res.source,
+          checkedAt: res.checkedAt,
           canonicalTitle: res.canonicalTitle,
           year: res.year,
           venue: res.venue,
@@ -755,7 +756,8 @@ export async function verifyChatCitations(
           doi,
           url: `https://doi.org/${doi}`,
           status: 'unverified',
-          note: 'Citation verification failed'
+          checkedAt: Date.now(),
+          note: 'Bibliographic check failed'
         }
       }
     })
