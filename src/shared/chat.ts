@@ -210,6 +210,8 @@ export interface ChatActionProposal {
   summary: string
   payload: Record<string, unknown>
   status: 'pending' | 'applied' | 'dismissed' | 'failed' | 'copied'
+  /** Confirmation consumed before dispatch; not proof the write succeeded. */
+  confirmedAt?: number
   executedAt?: number
   resultSummary?: string
   error?: string

@@ -207,7 +207,11 @@ describe('assistant context for the study tree and project strains/plasmids', ()
     const missing = await confirm(engine, store, context, 'register-project-strain', {
       name: 'Invalid stock', source, plasmidIds: ['unknown-plasmid']
     })
-    expect(missing).toMatchObject({ status: 'failed', error: 'Plasmid not found in this project' })
+    expect(missing).toMatchObject({
+      status: 'failed',
+      error: 'Action outcome not confirmed. Check workspace state before requesting another proposal.'
+    })
+    expect(missing?.error).not.toContain('Plasmid not found in this project')
     expect(events.slice(before)).not.toContainEqual({ kind: 'project-assets-changed', projectId: project.id })
 
     const strain = await confirm(engine, store, context, 'register-project-strain', {

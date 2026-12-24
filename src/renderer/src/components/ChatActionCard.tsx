@@ -42,7 +42,7 @@ export function ChatActionCard({
           : 'badge'
 
   const previewRows = formatPayloadPreview(proposal.payload)
-  const canAct = proposal.status === 'pending' || proposal.status === 'failed'
+  const canAct = proposal.status === 'pending'
 
   return (
     <div className={`chat-action-card status-${proposal.status}`}>
