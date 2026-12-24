@@ -1240,6 +1240,7 @@ export const zhCN = {
   'projects.restoreBackup': '恢复项目备份',
   'projects.backupHint': '备份托管项目目录、研究、附件与项目聊天。不含全局设置、凭据和共享知识库。上限 100 MiB。',
   'projects.backupFailed': '项目备份或恢复失败。',
+  'projects.teamWorkspace': '团队工作区',
   'projects.shareProject': '分享项目（.sfproj）',
   'projects.importShare': '导入分享项目（.sfproj）',
   'projects.shareScopeHint': '包含已保存的项目结构、研究快照以及项目范围内的知识与书目信息。可选内容默认排除；分享包不等于完整备份。',

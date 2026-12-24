@@ -6,6 +6,7 @@ import {
 } from './domain'
 import { STUDY_OBJECTIVES } from './studyResearch'
 import type { IpcApiChannel } from './ipc'
+import { TeamConnectSchema, TeamClientRole, ProjectClientRole } from './teamWorkspaceClient'
 import { GEM_MODEL_HOSTS } from './gemModels'
 import { MAX_COMPLETION_TIMEOUT_SECONDS, MIN_COMPLETION_TIMEOUT_SECONDS, PROVIDER_IDS } from './providers'
 import { citationReviewInputSchema } from './citationReview'
@@ -337,6 +338,17 @@ const result = z.object({
 })
 
 /** Validate every renderer request at the privileged-process boundary. */
+const projectShareOptionsSchema = z.strictObject({
+    confirmedScope: z.literal(true),
+    includeChat: z.boolean(),
+    includeLiteratureAttachments: z.boolean(),
+    selectedFiles: z.array(z.string().min(1).max(1024).refine(
+      (name) => name.split('/').every((part) => !!part && part !== '.' && part !== '..') &&
+        name.normalize('NFC') === name && !/[\\:\x00-\x1f]/.test(name),
+      'Expected a relative managed-file path'
+    )).max(10_000)
+  }).refine((opts) => new Set(opts.selectedFiles).size === opts.selectedFiles.length, 'Duplicate selected files')
+
 export const ipcArguments = {
   getSettings: z.tuple([]), saveSettings: z.tuple([settingsSchema]),
   setNativeTheme: z.tuple([uiTheme]),
@@ -394,17 +406,24 @@ export const ipcArguments = {
   exportProjectBackup: z.tuple([id]),
   restoreProjectBackup: z.tuple([]),
   listShareableProjectFiles: z.tuple([id]),
-  exportProjectShare: z.tuple([id, z.strictObject({
-    confirmedScope: z.literal(true),
-    includeChat: z.boolean(),
-    includeLiteratureAttachments: z.boolean(),
-    selectedFiles: z.array(z.string().min(1).max(1024).refine(
-      (name) => name.split('/').every((part) => !!part && part !== '.' && part !== '..') &&
-        name.normalize('NFC') === name && !/[\\:\x00-\x1f]/.test(name),
-      'Expected a relative managed-file path'
-    )).max(10_000)
-  }).refine((opts) => new Set(opts.selectedFiles).size === opts.selectedFiles.length, 'Duplicate selected files')]),
+  exportProjectShare: z.tuple([id, projectShareOptionsSchema]),
   importProjectShare: z.tuple([]),
+  teamStatus: z.tuple([]),
+  teamConnect: z.tuple([TeamConnectSchema]),
+  teamDisconnect: z.tuple([]),
+  teamListTeams: z.tuple([]),
+  teamListProjects: z.tuple([id]),
+  teamListTeamMembers: z.tuple([id]),
+  teamListProjectMembers: z.tuple([id, id]),
+  teamCreateTeam: z.tuple([z.string().trim().min(1).max(120)]),
+  teamCreateProject: z.tuple([id, z.string().trim().min(1).max(120)]),
+  teamSetMember: z.union([z.tuple([id, z.null(), id, TeamClientRole.nullable()]), z.tuple([id, id, id, ProjectClientRole.nullable()])]),
+  teamListDrafts: z.tuple([id, id]),
+  teamListRevisions: z.tuple([id, id]),
+  teamUploadDraft: z.tuple([id, id, id, id.nullable(), projectShareOptionsSchema]),
+  teamPublishDraft: z.tuple([id, id, id]),
+  teamReconcile: z.tuple([id, id]),
+  teamImportRevision: z.tuple([id, id, id]),
   importProjectArchive: z.union([z.tuple([]), z.tuple([z.string().max(50_000_000).optional()])]),
   listProjects: z.tuple([]),
   createProject: z.tuple([projectInputSchema]),

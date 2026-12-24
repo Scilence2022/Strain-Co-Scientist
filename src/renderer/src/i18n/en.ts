@@ -1237,6 +1237,7 @@ export const en = {
   'projects.restoreBackup': 'Restore project backup',
   'projects.backupHint': 'Back up managed project folders, studies, attachments and project chat. Global settings, credentials and shared knowledge are excluded. Limit: 100 MiB.',
   'projects.backupFailed': 'Project backup or restore failed.',
+  'projects.teamWorkspace': 'Team Workspace',
   'projects.shareProject': 'Share project (.sfproj)',
   'projects.importShare': 'Import shared project (.sfproj)',
   'projects.shareScopeHint': 'Includes the saved project structure, study snapshots and scoped knowledge and bibliography. Optional content is excluded by default. This is a share package, not a complete backup.',
